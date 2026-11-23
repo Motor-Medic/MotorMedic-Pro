@@ -99,6 +99,83 @@ const SEVERITY_LABELS: Record<MorphSeverity, string> = {
   severe: "Severe"
 };
 
+/** State words used by the executive summary strip. States only, no verdict. */
+type ReadingState = "recorded" | "withheld" | "not_recorded";
+
+const READING_STATE_LABEL: Record<ReadingState, string> = {
+  recorded: "recorded",
+  withheld: "withheld",
+  not_recorded: "not recorded"
+};
+
+/** Per-reading state: absent is "not recorded", present-but-invalid is "withheld". */
+function readingState(value: number | undefined, valid: boolean): ReadingState {
+  if (value == null) return "not_recorded";
+  return valid ? "recorded" : "withheld";
+}
+
+/**
+ * Group state for the summary strip. A withheld reading is never hidden behind
+ * the recorded ones: any present-but-invalid reading makes the whole group
+ * "withheld", and only a group with no present reading at all is "not recorded".
+ */
+function groupState(
+  readings: readonly { value: number | undefined; valid: boolean }[]
+): ReadingState {
+  if (readings.every((reading) => reading.value == null)) return "not_recorded";
+  if (readings.some((reading) => reading.value != null && !reading.valid)) {
+    return "withheld";
+  }
+  return "recorded";
+}
+
+/** At most this many x-axis labels, so date labels never print on top of each other. */
+const MAX_CHART_X_TICKS = 8;
+
+/**
+ * X-axis tick values for a plotted series. One label per calendar date so two
+ * same-day samples never print the same label twice, thinned to evenly spaced
+ * dates when the window holds more dates than fit.
+ */
+export function chartXAxisTicks(labels: readonly string[]): string[] {
+  const unique = labels.filter(
+    (label, index) => labels.indexOf(label) === index
+  );
+  if (unique.length <= MAX_CHART_X_TICKS) return unique;
+  const stride = Math.ceil(unique.length / MAX_CHART_X_TICKS);
+  const ticks = unique.filter((_, index) => index % stride === 0);
+  const last = unique[unique.length - 1];
+  if (ticks[ticks.length - 1] !== last) ticks.push(last);
+  return ticks;
+}
+
+/**
+ * Morphology state grouping: layout/typography only. All three states use the
+ * existing neutral slate palette — no severity colour, no ranking.
+ */
+type MorphState = "observed" | "not_detected" | "not_reported";
+
+const MORPH_STATE_LABEL: Record<MorphState, string> = {
+  observed: "Observed",
+  not_detected: "Not detected",
+  not_reported: "Not reported"
+};
+
+const MORPH_STATE_TEXT: Record<MorphState, string> = {
+  observed: "text-slate-300",
+  not_detected: "text-slate-500",
+  not_reported: "text-slate-600"
+};
+
+const MORPH_CARD_STYLES: Record<MorphState, string> = {
+  observed:
+    "rounded-lg border border-slate-500 bg-slate-800/70 p-4 flex flex-col gap-1",
+  not_detected:
+    "rounded-lg border border-slate-700 bg-slate-800/30 p-4 flex flex-col gap-1",
+  not_reported:
+    "rounded-lg border border-dashed border-slate-700 bg-slate-800/20 p-4 flex flex-col gap-1"
+};
+
 function hasFerrographyData(s: OilSample): boolean {
   return (
     s.drLarge != null ||
@@ -126,6 +203,7 @@ export function OilFerrographyVarnishTab({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [timeRange, setTimeRange] = useState<SampleRange>("ALL");
+  const [historyOpen, setHistoryOpen] = useState(true);
 
   const loadSamples = useCallback(async () => {
     if (!assetId) {
@@ -250,18 +328,6 @@ export function OilFerrographyVarnishTab({
     (latest.drLarge != null && !isDrDensityValid(latest.drLarge)) ||
     (latest.drSmall != null && !isDrDensityValid(latest.drSmall));
 
-  const chartData = windowed.map((s) => ({
-    date: formatSampleDate(s.sampleDate, { month: "short", day: "numeric" }),
-    // Stored lab values only. Invalid readings stay in the table but never
-    // plot as a trend point, and nothing is zero-filled or averaged.
-    mpc: isMpcDeltaEValid(s.mpcDeltaE) ? (s.mpcDeltaE as number) : null,
-    ruler: isRulerPercentValid(s.rulerPercent)
-      ? (s.rulerPercent as number)
-      : null,
-    drLarge: isDrDensityValid(s.drLarge) ? (s.drLarge as number) : null,
-    drSmall: isDrDensityValid(s.drSmall) ? (s.drSmall as number) : null
-  }));
-
   const anyDrData = windowed.some(
     (s) => isDrDensityValid(s.drLarge) || isDrDensityValid(s.drSmall)
   );
@@ -299,6 +365,47 @@ export function OilFerrographyVarnishTab({
   const crossSignalPresent =
     latestIsoTriplet != null && (latestVarnishRecorded || latestDebrisRecorded);
 
+  // Executive summary strip — states only, computed from this row's stored
+  // readings. A withheld reading is never folded into "recorded".
+  const latestMorphologyRecorded =
+    latest.morphology != null && Object.keys(latest.morphology).length > 0;
+  const varnishSummaryState = groupState([
+    { value: latest.mpcDeltaE, valid: mpcValid },
+    { value: latest.rulerPercent, valid: rulerValid },
+    { value: latest.ucRating, valid: ucValid }
+  ]);
+  const morphologySummaryState: ReadingState = latestMorphologyRecorded
+    ? "recorded"
+    : "not_recorded";
+  const cleanlinessSummaryState: ReadingState =
+    latestIsoTriplet == null
+      ? "not_recorded"
+      : latestIsoValidation.valid
+        ? "recorded"
+        : "withheld";
+
+  const chartData = windowed.map((s) => ({
+    date: formatSampleDate(s.sampleDate, { month: "short", day: "numeric" }),
+    // Stored lab values only. Invalid readings stay in the table but never
+    // plot as a trend point, and nothing is zero-filled or averaged.
+    mpc: isMpcDeltaEValid(s.mpcDeltaE) ? (s.mpcDeltaE as number) : null,
+    ruler: isRulerPercentValid(s.rulerPercent)
+      ? (s.rulerPercent as number)
+      : null,
+    drLarge: isDrDensityValid(s.drLarge) ? (s.drLarge as number) : null,
+    drSmall: isDrDensityValid(s.drSmall) ? (s.drSmall as number) : null
+  }));
+
+  // One x-axis label per calendar date, thinned so labels never repeat densely.
+  const chartDateTicks = chartXAxisTicks(chartData.map((point) => point.date));
+  const plottableVarnishPoints = chartData.filter(
+    (point) => point.mpc != null || point.ruler != null
+  ).length;
+
+  const plottableDrPoints = chartData.filter(
+    (point) => point.drLarge != null || point.drSmall != null
+  ).length;
+
   return (
     <div className="space-y-6 p-4">
       <div>
@@ -335,6 +442,19 @@ export function OilFerrographyVarnishTab({
             </button>
           ))}
         </div>
+      </div>
+
+      {/* Executive summary strip — states only, no verdict, no scores. */}
+      <div className="mt-3 rounded-lg border border-slate-700 bg-slate-800/30 p-3">
+        <p className="text-sm text-slate-300 leading-relaxed">
+          Latest sample {formatSampleDate(latest.sampleDate)}:{" "}
+          <span className="font-semibold">varnish &amp; oxidation</span>{" "}
+          {READING_STATE_LABEL[varnishSummaryState]},{" "}
+          <span className="font-semibold">ferrography morphology</span>{" "}
+          {READING_STATE_LABEL[morphologySummaryState]},{" "}
+          <span className="font-semibold">cleanliness cross-check</span>{" "}
+          {READING_STATE_LABEL[cleanlinessSummaryState]}.
+        </p>
       </div>
 
       {invalidSamples.length > 0 && (
@@ -382,6 +502,10 @@ export function OilFerrographyVarnishTab({
             <div className="text-xs uppercase tracking-wide text-slate-500">
               MPC ΔE (ASTM D7843)
             </div>
+            <div className="text-[10px] text-slate-500 mt-0.5">
+              Reference — not this asset&apos;s verdict: ASTM D7843 membrane patch
+              colorimetry.
+            </div>
             <div
               className={`text-3xl font-bold ${
                 latest.mpcDeltaE == null
@@ -413,6 +537,10 @@ export function OilFerrographyVarnishTab({
           <div className={CARD_BASE}>
             <div className="text-xs uppercase tracking-wide text-slate-500">
               RULER % (ASTM D6971)
+            </div>
+            <div className="text-[10px] text-slate-500 mt-0.5">
+              Reference — not this asset&apos;s verdict: ASTM D6971 remaining
+              antioxidant.
             </div>
             <div
               className={`text-3xl font-bold ${
@@ -446,6 +574,10 @@ export function OilFerrographyVarnishTab({
             <div className="text-xs uppercase tracking-wide text-slate-500">
               Ultra-Centrifuge Rating{" "}
               <span className="normal-case text-slate-600">(0-8 scale)</span>
+            </div>
+            <div className="text-[10px] text-slate-500 mt-0.5">
+              Reference — not this asset&apos;s verdict: 0-8 ultracentrifuge
+              sediment rating.
             </div>
             <div
               className={`text-3xl font-bold ${
@@ -492,65 +624,78 @@ export function OilFerrographyVarnishTab({
             MPC ΔE and RULER % as reported. Missing or withheld readings leave a
             gap; nothing is zero-filled or averaged.
           </p>
-          <div className="h-80">
-            <ResponsiveContainer width="100%" height="100%">
-              <LineChart
-                data={chartData}
-                margin={{ top: 10, right: 24, left: 0, bottom: 0 }}
-              >
-                <CartesianGrid
-                  stroke="rgba(148,163,184,0.1)"
-                  strokeDasharray="3 3"
-                />
-                <XAxis dataKey="date" stroke="#94a3b8" fontSize={12} />
-                <YAxis
-                  yAxisId="left"
-                  stroke="#eab308"
-                  fontSize={12}
-                  width={48}
-                />
-                <YAxis
-                  yAxisId="right"
-                  orientation="right"
-                  stroke="#38bdf8"
-                  fontSize={12}
-                  width={48}
-                  domain={[0, 100]}
-                />
-                <Tooltip
-                  contentStyle={tooltipStyle}
-                  formatter={(value, name) => {
-                    if (value == null || !Number.isFinite(Number(value))) {
-                      return ["—", String(name)];
-                    }
-                    const n = Number(value);
-                    return name === "MPC ΔE"
-                      ? [`${n.toFixed(1)} ΔE`, String(name)]
-                      : [`${n.toFixed(0)}%`, String(name)];
-                  }}
-                />
-                <Legend />
-                <Line
-                  yAxisId="left"
-                  type="monotone"
-                  dataKey="mpc"
-                  name="MPC ΔE"
-                  stroke="#eab308"
-                  strokeWidth={2}
-                  dot={{ r: 3, fill: "#eab308" }}
-                />
-                <Line
-                  yAxisId="right"
-                  type="monotone"
-                  dataKey="ruler"
-                  name="RULER %"
-                  stroke="#38bdf8"
-                  strokeWidth={2}
-                  dot={{ r: 3, fill: "#38bdf8" }}
-                />
-              </LineChart>
-            </ResponsiveContainer>
-          </div>
+          {plottableVarnishPoints > 0 ? (
+            <>
+              <div className="h-80">
+                <ResponsiveContainer width="100%" height="100%">
+                  <LineChart
+                    data={chartData}
+                    margin={{ top: 10, right: 24, left: 0, bottom: 0 }}
+                  >
+                    <CartesianGrid
+                      stroke="rgba(148,163,184,0.1)"
+                      strokeDasharray="3 3"
+                    />
+                    <XAxis dataKey="date" ticks={chartDateTicks} stroke="#94a3b8" fontSize={12} />
+                    <YAxis
+                      yAxisId="left"
+                      stroke="#eab308"
+                      fontSize={12}
+                      width={48}
+                    />
+                    <YAxis
+                      yAxisId="right"
+                      orientation="right"
+                      stroke="#38bdf8"
+                      fontSize={12}
+                      width={48}
+                      domain={[0, 100]}
+                    />
+                    <Tooltip
+                      contentStyle={tooltipStyle}
+                      formatter={(value, name) => {
+                        if (value == null || !Number.isFinite(Number(value))) {
+                          return ["—", String(name)];
+                        }
+                        const n = Number(value);
+                        return name === "MPC ΔE"
+                          ? [`${n.toFixed(1)} ΔE`, String(name)]
+                          : [`${n.toFixed(0)}%`, String(name)];
+                      }}
+                    />
+                    <Legend />
+                    <Line
+                      yAxisId="left"
+                      type="monotone"
+                      dataKey="mpc"
+                      name="MPC ΔE"
+                      stroke="#eab308"
+                      strokeWidth={2}
+                      dot={{ r: 3, fill: "#eab308" }}
+                    />
+                    <Line
+                      yAxisId="right"
+                      type="monotone"
+                      dataKey="ruler"
+                      name="RULER %"
+                      stroke="#38bdf8"
+                      strokeWidth={2}
+                      dot={{ r: 3, fill: "#38bdf8" }}
+                    />
+                  </LineChart>
+                </ResponsiveContainer>
+              </div>
+              {plottableVarnishPoints < 2 && (
+                <p className="text-sm text-slate-500 mt-2">
+                  Single recorded sample — no trend implied.
+                </p>
+              )}
+            </>
+          ) : (
+            <p className="text-sm text-slate-500 mt-2">
+              Single recorded sample — no trend implied.
+            </p>
+          )}
         </div>
       </section>
 
@@ -615,7 +760,7 @@ export function OilFerrographyVarnishTab({
       </p>
 
       {/* DR densities over time — stored lab values only */}
-      {anyDrData && (
+      {plottableDrPoints > 0 ? (
         <div className="border border-slate-700 rounded-lg p-6 bg-slate-800/30">
           <h4 className="text-base font-semibold text-white mb-1">
             DR Densities Over Time
@@ -665,7 +810,16 @@ export function OilFerrographyVarnishTab({
               </LineChart>
             </ResponsiveContainer>
           </div>
+          {plottableDrPoints < 2 && (
+            <p className="text-sm text-slate-500 mt-2">
+              Single recorded sample — no trend implied.
+            </p>
+          )}
         </div>
+      ) : (
+        <p className="text-sm text-slate-500 mt-2">
+          Single recorded sample — no trend implied.
+        </p>
       )}
 
       {/* Wear particle morphology — categorical, presence only */}
@@ -675,31 +829,52 @@ export function OilFerrographyVarnishTab({
           listed, never ranked.
         </p>
 
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          {MORPH_CATEGORIES.map((cat) => {
-            const observation = latest.morphology?.[cat.key];
+        <div className="space-y-6">
+          {[
+            { state: "observed" as const, label: "Observed" },
+            { state: "not_detected" as const, label: "Not detected" },
+            { state: "not_reported" as const, label: "Not reported" }
+          ].map(({ state, label }) => {
+            const cats = MORPH_CATEGORIES.filter((cat) => {
+              const observation = latest.morphology?.[cat.key];
+              if (state === "observed") {
+                return observation != null && observation !== "not_detected";
+              }
+              if (state === "not_detected") {
+                return observation === "not_detected";
+              }
+              return observation == null;
+            });
             return (
-              <div key={cat.key} className={CARD_BASE}>
-                <div className="text-xs uppercase tracking-wide text-slate-500">
-                  {cat.label}
-                </div>
-                <div
-                  className={`text-xl font-bold ${
-                    observation ? "text-white" : "text-slate-600"
-                  }`}
-                >
-                  {observation == null
-                    ? "Not reported"
-                    : observation === "not_detected"
-                      ? "Not detected"
-                      : `Observed · ${SEVERITY_LABELS[observation]}`}
-                </div>
-                <div className="text-xs text-slate-500">
-                  {observation == null
-                    ? "—"
-                    : observation === "not_detected"
-                      ? "Operator-observed"
-                      : "Operator-observed · recorded label"}
+              <div key={state} className="space-y-2">
+                <h4 className="text-xs font-semibold uppercase tracking-wide text-slate-400">
+                  {label}
+                </h4>
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+                  {cats.map((cat) => {
+                    const observation = latest.morphology?.[cat.key];
+                    return (
+                      <div key={cat.key} className={MORPH_CARD_STYLES[state]}>
+                        <div className="text-xs uppercase tracking-wide text-slate-500">
+                          {cat.label}
+                        </div>
+                        <div className="text-xl font-bold text-slate-300">
+                          {observation == null
+                            ? "Not reported"
+                            : observation === "not_detected"
+                              ? "Not detected"
+                              : `Observed · ${SEVERITY_LABELS[observation]}`}
+                        </div>
+                        <div className="text-xs text-slate-500">
+                          {observation == null
+                            ? "—"
+                            : observation === "not_detected"
+                              ? "Operator-observed"
+                              : "Operator-observed · recorded label"}
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
             );
@@ -886,11 +1061,18 @@ export function OilFerrographyVarnishTab({
 
       {/* Group C — per-sample history, per-cell provenance */}
       <section className="space-y-3">
-        <h3 className="text-sm font-semibold uppercase tracking-wide text-slate-400">
-          Sample History
-        </h3>
-        <div className="overflow-x-auto border border-slate-700 rounded-lg">
-          <table className="w-full text-sm text-left text-slate-300">
+        <button
+          type="button"
+          onClick={() => setHistoryOpen((prev) => !prev)}
+          className="flex items-center gap-2 text-sm font-semibold text-slate-300 hover:text-white"
+          aria-expanded={historyOpen}
+        >
+          {historyOpen ? "▾" : "▸"}
+          Sample history ({windowed.length} samples)
+        </button>
+        {historyOpen && (
+          <div className="overflow-x-auto border border-slate-700 rounded-lg">
+            <table className="w-full text-sm text-left text-slate-300">
             <thead className="text-xs uppercase bg-slate-800 text-slate-400">
               <tr>
                 <th className="px-3 py-3">Sample</th>
@@ -1027,6 +1209,7 @@ export function OilFerrographyVarnishTab({
             field was not recorded on that sample.
           </p>
         </div>
+        )}
       </section>
     </div>
   );
