@@ -1,14 +1,18 @@
 /**
  * Ferrography & Varnish — Oil Analysis tab 4.
  *
- * Reads saved oil_samples only. DR indices are derived from drLarge/drSmall at
- * render time; every unmeasured field renders as "—" rather than a placeholder
- * number.
+ * Reads saved oil_samples only. Every unmeasured field renders as "—" rather
+ * than a placeholder number, and every recorded value carries its own
+ * provenance: Lab-reported, Operator-observed, Withheld, or "—".
  *
- * Every derived value is gated on the physical range of the readings it needs.
- * A stored DL/DS/MPC/RULER/UC value outside that range is still shown raw (it
- * is the lab record), but it cannot produce WPC/WSI/PLP, a band badge, the
- * varnish risk index or a morphology transition alert.
+ * Cards state facts only. There is no band badge, no varnish risk index, no
+ * severity colour and no morphology transition alert — a stored reading outside
+ * its physical range is still shown raw (it is the lab record) but is marked
+ * "Withheld" and produces no derived value.
+ *
+ * Charts plot stored numeric values only (MPC ΔE, RULER %, DL/DS densities).
+ * Missing or withheld readings leave a gap; nothing is zero-filled or averaged.
+ * Morphology is a per-sample presence list, never a ranked trend.
  *
  * There is no hours-to-onset projection here (SLICE-AQ): the panel was parked
  * with the Fluid Chemistry crossover projection. Readings and trends are
@@ -16,7 +20,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { AlertTriangle, ImageOff, Microscope, ShieldAlert } from "lucide-react";
+import { ImageOff, Microscope, ShieldAlert } from "lucide-react";
 import {
   CartesianGrid,
   Legend,
@@ -30,22 +34,17 @@ import {
 import {
   FERROGRAPHY_DATA_QUALITY_WARNING,
   MORPH_CATEGORIES,
-  detectMorphologyTransitions,
-  drFerroIndices,
+  formatIsoCode,
   formatSampleDate,
+  getIsoTriplet,
   isDrDensityValid,
   isMpcDeltaEValid,
   isRulerPercentValid,
   isUcRatingValid,
-  mpcBand,
   orderOilSamplesBySequence,
-  primaryMorphology,
-  rulerBand,
   validateFerrographySample,
-  varnishRiskIndex,
-  type MorphSeverity,
-  type MpcBand,
-  type RulerBand
+  validateIsoTriplet,
+  type MorphSeverity
 } from "../../lib/oilAnalysisMetrics";
 import { fetchOilSamples } from "../../lib/oilSampleRow";
 import { filterOilSamplesToWindow } from "../../lib/oilTribologyGuidance";
@@ -92,28 +91,6 @@ function dateKeyDaysAgo(days: number): string {
 const CARD_BASE =
   "rounded-lg border border-slate-700 bg-slate-800/40 p-4 flex flex-col gap-1";
 
-const MPC_BAND_STYLES: Record<MpcBand, string> = {
-  good: "border-green-500/40 bg-green-500/10 text-green-300",
-  monitor: "border-cyan-500/40 bg-cyan-500/10 text-cyan-300",
-  abnormal: "border-yellow-500/40 bg-yellow-500/10 text-yellow-300",
-  critical: "border-red-500/40 bg-red-500/10 text-red-300"
-};
-
-const RULER_BAND_STYLES: Record<RulerBand, string> = {
-  healthy: "border-green-500/40 bg-green-500/10 text-green-300",
-  monitor: "border-cyan-500/40 bg-cyan-500/10 text-cyan-300",
-  warning: "border-yellow-500/40 bg-yellow-500/10 text-yellow-300",
-  critical: "border-red-500/40 bg-red-500/10 text-red-300"
-};
-
-const SEVERITY_STYLES: Record<MorphSeverity, string> = {
-  not_detected: "border-slate-700 bg-slate-800/60 text-slate-500",
-  trace: "border-slate-600 bg-slate-700/40 text-slate-300",
-  mild: "border-cyan-500/40 bg-cyan-500/10 text-cyan-300",
-  moderate: "border-yellow-500/40 bg-yellow-500/10 text-yellow-300",
-  severe: "border-red-500/40 bg-red-500/10 text-red-300"
-};
-
 const SEVERITY_LABELS: Record<MorphSeverity, string> = {
   not_detected: "Not detected",
   trace: "Trace",
@@ -121,9 +98,6 @@ const SEVERITY_LABELS: Record<MorphSeverity, string> = {
   moderate: "Moderate",
   severe: "Severe"
 };
-
-const OUT_OF_RANGE_NOTE =
-  "Out of range — see data-quality warning";
 
 function hasFerrographyData(s: OilSample): boolean {
   return (
@@ -140,16 +114,6 @@ function hasFerrographyData(s: OilSample): boolean {
 function display(value: number | undefined, digits = 1, suffix = ""): string {
   if (value == null || !Number.isFinite(value)) return "—";
   return `${value.toFixed(digits)}${suffix}`;
-}
-
-function StatusBadge({ text, styles }: { text: string; styles: string }) {
-  return (
-    <span
-      className={`mt-1 inline-flex w-fit rounded-full border px-2.5 py-0.5 text-xs font-semibold uppercase tracking-wide ${styles}`}
-    >
-      {text}
-    </span>
-  );
 }
 
 export function OilFerrographyVarnishTab({
@@ -282,62 +246,24 @@ export function OilFerrographyVarnishTab({
   const mpcValid = isMpcDeltaEValid(latest.mpcDeltaE);
   const rulerValid = isRulerPercentValid(latest.rulerPercent);
   const ucValid = isUcRatingValid(latest.ucRating);
-  const drValid =
-    isDrDensityValid(latest.drLarge) && isDrDensityValid(latest.drSmall);
   const drFieldInvalid =
     (latest.drLarge != null && !isDrDensityValid(latest.drLarge)) ||
     (latest.drSmall != null && !isDrDensityValid(latest.drSmall));
-  const riskFieldInvalid =
-    (latest.mpcDeltaE != null && !mpcValid) ||
-    (latest.rulerPercent != null && !rulerValid);
 
-  const dr = drValid
-    ? drFerroIndices(latest.drLarge, latest.drSmall)
-    : null;
-  const riskIndex =
-    mpcValid && rulerValid
-      ? varnishRiskIndex(latest.mpcDeltaE, latest.rulerPercent)
-      : null;
-
-  // Morphology transitions anchor to the nearest earlier VALID sample that
-  // recorded morphology. An invalid record cannot anchor a "NEW" alert.
-  const previousMorphSample = (() => {
-    for (let i = windowed.length - 2; i >= 0; i -= 1) {
-      const candidate = windowed[i];
-      const morphology = candidate.morphology;
-      if (!morphology || Object.keys(morphology).length === 0) continue;
-      const validation = validateFerrographySample(candidate);
-      if (validation.present && !validation.valid) continue;
-      return candidate;
-    }
-    return null;
-  })();
-  const transitions =
-    latest.morphology && !latestInvalid
-      ? detectMorphologyTransitions(
-          previousMorphSample?.morphology ?? null,
-          latest.morphology
-        )
-      : [];
-
-  const chartData = windowed.map((s) => {
-    const rowDrValid =
-      isDrDensityValid(s.drLarge) && isDrDensityValid(s.drSmall);
-    const indices = rowDrValid ? drFerroIndices(s.drLarge, s.drSmall) : null;
-    return {
-      date: formatSampleDate(s.sampleDate, { month: "short", day: "numeric" }),
-      // Invalid readings stay in the table but never plot as a trend point.
-      mpc: isMpcDeltaEValid(s.mpcDeltaE) ? (s.mpcDeltaE as number) : null,
-      ruler: isRulerPercentValid(s.rulerPercent)
-        ? (s.rulerPercent as number)
-        : null,
-      wpc: indices?.wpc ?? null,
-      wsi: indices?.wsi ?? null
-    };
-  });
+  const chartData = windowed.map((s) => ({
+    date: formatSampleDate(s.sampleDate, { month: "short", day: "numeric" }),
+    // Stored lab values only. Invalid readings stay in the table but never
+    // plot as a trend point, and nothing is zero-filled or averaged.
+    mpc: isMpcDeltaEValid(s.mpcDeltaE) ? (s.mpcDeltaE as number) : null,
+    ruler: isRulerPercentValid(s.rulerPercent)
+      ? (s.rulerPercent as number)
+      : null,
+    drLarge: isDrDensityValid(s.drLarge) ? (s.drLarge as number) : null,
+    drSmall: isDrDensityValid(s.drSmall) ? (s.drSmall as number) : null
+  }));
 
   const anyDrData = windowed.some(
-    (s) => isDrDensityValid(s.drLarge) && isDrDensityValid(s.drSmall)
+    (s) => isDrDensityValid(s.drLarge) || isDrDensityValid(s.drSmall)
   );
 
   const tooltipStyle = {
@@ -348,27 +274,52 @@ export function OilFerrographyVarnishTab({
   const imageSamples = windowed.filter((s) => s.ferrographImageUrl);
   const compareImages = imageSamples.slice(-2);
 
+  // Cross-signal context exists only when ONE row carries both a cleanliness
+  // reading (ISO 4406) and a varnish or wear reading. Never stitched across
+  // rows, never carried forward from an earlier sample.
+  const latestIsoTriplet = getIsoTriplet(latest);
+  const latestIsoValidation = validateIsoTriplet(latestIsoTriplet);
+  const latestVarnishRecorded =
+    latest.mpcDeltaE != null ||
+    latest.rulerPercent != null ||
+    latest.ucRating != null;
+  const latestDebrisRecorded =
+    latest.drLarge != null ||
+    latest.drSmall != null ||
+    (latest.morphology != null && Object.keys(latest.morphology).length > 0);
+  // Footer provenance on the paired varnish/wear card: only the five numeric
+  // readings count as varnish/wear facts, so morphology alone does not make the
+  // footer claim a lab/operator reading exists.
+  const latestNumericWearRecorded =
+    latest.mpcDeltaE != null ||
+    latest.rulerPercent != null ||
+    latest.ucRating != null ||
+    latest.drLarge != null ||
+    latest.drSmall != null;
+  const crossSignalPresent =
+    latestIsoTriplet != null && (latestVarnishRecorded || latestDebrisRecorded);
+
   return (
     <div className="space-y-6 p-4">
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <h2 className="text-xl font-bold text-white">
-            Ferrography &amp; Varnish
-          </h2>
-          <p className="text-sm text-slate-400 mt-1">
-            Latest sample {formatSampleDate(latest.sampleDate)} ·{" "}
-            {latest.operatingHours.toLocaleString()} operating hours ·{" "}
-            {windowed.length} of {samples.length} samples in range
+      <div>
+        <h2 className="text-xl font-bold text-white">
+          Ferrography &amp; Varnish
+        </h2>
+        <p className="text-sm text-slate-400 mt-1">
+          Latest sample {formatSampleDate(latest.sampleDate)} ·{" "}
+          {latest.operatingHours.toLocaleString()} operating hours
+          {orderedSamples.indexOf(latest) >= 0
+            ? ` · sample #${orderedSamples.indexOf(latest) + 1}`
+            : ""}
+        </p>
+        {windowActive && (
+          <p className="text-xs text-slate-500 mt-1">
+            Window {effectiveStart || "open start"} &ndash;{" "}
+            {windowEnd || "open end"} · {windowed.length} of {samples.length}{" "}
+            samples in range
           </p>
-          {windowActive && (
-            <p className="text-xs text-slate-500 mt-1">
-              Window {effectiveStart || "open start"} &ndash;{" "}
-              {windowEnd || "open end"} · {windowed.length} of {samples.length}{" "}
-              samples in range
-            </p>
-          )}
-        </div>
-        <div className="flex flex-wrap gap-2">
+        )}
+        <div className="mt-3 flex flex-wrap gap-2">
           {RANGE_OPTIONS.map((range) => (
             <button
               key={range}
@@ -401,10 +352,10 @@ export function OilFerrographyVarnishTab({
                 ? "The latest sample"
                 : `${invalidSamples.length} sample${invalidSamples.length === 1 ? "" : "s"} in range`}{" "}
               reported ferrography / varnish values outside their physical range
-              {latestInvalid ? " (shown raw below)" : ""}. WPC/WSI/PLP, band
-              badges, the varnish risk index and morphology transition alerts
-              are suppressed for the affected readings. Re-check the lab report
-              before acting.
+              {latestInvalid ? " (shown raw below)" : ""}. Values that fail the
+              data-quality check are withheld for the affected readings; the
+              recorded lab values stay visible. Re-check the lab report before
+              acting.
             </p>
             {latestInvalid && latestValidation.issues.length > 0 && (
               <ul className="mt-1 list-disc pl-5 text-xs text-amber-200/80">
@@ -421,275 +372,125 @@ export function OilFerrographyVarnishTab({
         </div>
       )}
 
-      {/* Summary cards */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
-        <div className={CARD_BASE}>
-          <div className="text-xs uppercase tracking-wide text-slate-500">
-            MPC ΔE (ASTM D7843)
-          </div>
-          <div
-            className={`text-3xl font-bold ${
-              latest.mpcDeltaE != null ? "text-white" : "text-slate-600"
-            }`}
-          >
-            {display(latest.mpcDeltaE, 1)}
-          </div>
-          {mpcValid ? (
-            <StatusBadge
-              text={mpcBand(latest.mpcDeltaE as number)}
-              styles={MPC_BAND_STYLES[mpcBand(latest.mpcDeltaE as number)]}
-            />
-          ) : latest.mpcDeltaE != null ? (
-            <div className="text-xs text-amber-300">{OUT_OF_RANGE_NOTE}</div>
-          ) : (
-            <div className="text-xs text-slate-500">Not measured</div>
-          )}
-        </div>
-
-        <div className={CARD_BASE}>
-          <div className="text-xs uppercase tracking-wide text-slate-500">
-            RULER % (ASTM D6971)
-          </div>
-          <div
-            className={`text-3xl font-bold ${
-              latest.rulerPercent != null ? "text-white" : "text-slate-600"
-            }`}
-          >
-            {display(latest.rulerPercent, 0, "%")}
-          </div>
-          {rulerValid ? (
-            <StatusBadge
-              text={rulerBand(latest.rulerPercent as number)}
-              styles={RULER_BAND_STYLES[rulerBand(latest.rulerPercent as number)]}
-            />
-          ) : latest.rulerPercent != null ? (
-            <div className="text-xs text-amber-300">{OUT_OF_RANGE_NOTE}</div>
-          ) : (
-            <div className="text-xs text-slate-500">Not measured</div>
-          )}
-        </div>
-
-        <div className={CARD_BASE}>
-          <div className="text-xs uppercase tracking-wide text-slate-500">
-            Ultra-Centrifuge Rating{" "}
-            <span className="normal-case text-slate-600">(0-8 scale)</span>
-          </div>
-          <div
-            className={`text-3xl font-bold ${
-              latest.ucRating != null ? "text-white" : "text-slate-600"
-            }`}
-          >
-            {latest.ucRating != null ? latest.ucRating : "—"}
-            {latest.ucRating != null && (
-              <span className="ml-1 text-sm font-normal text-slate-400">
-                / 8
-              </span>
+      {/* Group A — Varnish & Oxidation Potential (facts only) */}
+      <section className="space-y-3">
+        <h3 className="text-sm font-semibold uppercase tracking-wide text-slate-400">
+          Varnish &amp; Oxidation Potential
+        </h3>
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
+          <div className={CARD_BASE}>
+            <div className="text-xs uppercase tracking-wide text-slate-500">
+              MPC ΔE (ASTM D7843)
+            </div>
+            <div
+              className={`text-3xl font-bold ${
+                latest.mpcDeltaE == null
+                  ? "text-slate-600"
+                  : mpcValid
+                    ? "text-white"
+                    : "text-amber-300"
+              }`}
+            >
+              {display(latest.mpcDeltaE, 1)}
+            </div>
+            {latest.mpcDeltaE == null ? (
+              <div className="text-xs text-slate-500">
+                MPC ΔE not recorded on latest sample — enter via Run Diagnostics
+                §5
+              </div>
+            ) : (
+              <>
+                <div className="text-xs text-slate-500">Lab-reported</div>
+                {!mpcValid && (
+                  <div className="text-xs text-amber-300">
+                    Withheld — reading outside the physical range (MPC ΔE ≥ 0)
+                  </div>
+                )}
+              </>
             )}
           </div>
-          <div className="text-xs text-slate-500">
-            {ucValid
-              ? "0-8 scale · 0 = clean, 8 = heavy insolubles"
-              : latest.ucRating != null
-                ? `${OUT_OF_RANGE_NOTE} (0-8 scale)`
-                : "Not measured (0-8 scale)"}
-          </div>
-        </div>
 
-        {/* DR ferrography */}
-        <div className={`${CARD_BASE} sm:col-span-2`}>
-          <div className="text-xs uppercase tracking-wide text-slate-500">
-            DR Ferrography
-          </div>
-          {dr ? (
-            <div className="mt-1 grid grid-cols-2 gap-3 sm:grid-cols-4">
-              <div>
-                <div className="text-[11px] uppercase text-slate-500">WPC</div>
-                <div className="text-xl font-bold text-white font-mono">
-                  {dr.wpc.toFixed(1)}
-                </div>
-              </div>
-              <div>
-                <div className="text-[11px] uppercase text-slate-500">WSI</div>
-                <div className="text-xl font-bold text-white font-mono">
-                  {dr.wsi.toFixed(0)}
-                </div>
-              </div>
-              <div>
-                <div className="text-[11px] uppercase text-slate-500">PLP</div>
-                <div className="text-xl font-bold text-white font-mono">
-                  {dr.plp}%
-                </div>
-              </div>
-              <div>
-                <div className="text-[11px] uppercase text-slate-500">
-                  DL/DS
-                </div>
-                <div className="text-xl font-bold text-white font-mono">
-                  {dr.dlDsRatio != null ? dr.dlDsRatio.toFixed(2) : "—"}
-                </div>
-              </div>
+          <div className={CARD_BASE}>
+            <div className="text-xs uppercase tracking-wide text-slate-500">
+              RULER % (ASTM D6971)
             </div>
-          ) : latest.drLarge != null || latest.drSmall != null ? (
-            <>
-              <div className="text-2xl font-bold text-slate-600">—</div>
-              <div
-                className={`text-xs ${drFieldInvalid ? "text-amber-300" : "text-slate-500"}`}
-              >
-                {drFieldInvalid ? OUT_OF_RANGE_NOTE : "Needs both DL and DS densities"}
-              </div>
-            </>
-          ) : (
-            <>
-              <div className="text-2xl font-bold text-slate-600">—</div>
-              <div className="text-xs text-slate-500">
-                Needs both DL and DS densities
-              </div>
-            </>
-          )}
-          <p className="mt-2 border-t border-slate-700/60 pt-2 font-mono text-[11px] leading-relaxed text-slate-500">
-            WPC = DL + DS | WSI = DL² - DS² | PLP = (DL - DS) / (DL + DS) × 100
-          </p>
-        </div>
-
-        {/* Composite varnish risk */}
-        <div className={CARD_BASE}>
-          <div className="text-xs uppercase tracking-wide text-slate-500">
-            Varnish Risk Index
-          </div>
-          {riskIndex != null ? (
-            <>
-              <div
-                className={`text-3xl font-bold ${
-                  riskIndex >= 70
-                    ? "text-red-400"
-                    : riskIndex >= 40
-                      ? "text-yellow-300"
-                      : "text-green-400"
-                }`}
-              >
-                {riskIndex}
-                <span className="ml-1 text-sm font-normal text-slate-400">
-                  / 100
-                </span>
-              </div>
-              <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-slate-700">
-                <div
-                  className={`h-full rounded-full ${
-                    riskIndex >= 70
-                      ? "bg-red-500"
-                      : riskIndex >= 40
-                        ? "bg-yellow-400"
-                        : "bg-green-500"
-                  }`}
-                  style={{ width: `${riskIndex}%` }}
-                />
-              </div>
-              <div className="text-xs text-slate-500">
-                Equal weight MPC and RULER depletion
-              </div>
-            </>
-          ) : riskFieldInvalid ? (
-            <>
-              <div className="text-2xl font-bold text-slate-600">—</div>
-              <div className="text-xs text-amber-300">
-                Withheld — reading failed the data-quality check
-              </div>
-            </>
-          ) : (
-            <>
-              <div className="text-2xl font-bold text-slate-600">—</div>
-              <div className="text-xs text-slate-500">
-                Insufficient data (needs MPC + RULER)
-              </div>
-            </>
-          )}
-        </div>
-      </div>
-
-      <p className="text-xs leading-relaxed text-slate-500">
-        MPC ΔE and RULER % band labels are guidance from the in-repo rubric
-        (mpcBand / rulerBand), not an OEM or lab-specific limit.
-      </p>
-
-      {/* Varnish potential trend */}
-      <div className="border border-slate-700 rounded-lg p-6 bg-slate-800/30">
-        <h3 className="text-lg font-semibold text-white mb-1">
-          Varnish Potential Trend
-        </h3>
-        <p className="text-sm text-slate-400 mb-4">
-          Varnish formed (MPC ΔE) against remaining antioxidant (RULER %)
-        </p>
-        <div className="h-80">
-          <ResponsiveContainer width="100%" height="100%">
-            <LineChart
-              data={chartData}
-              margin={{ top: 10, right: 24, left: 0, bottom: 0 }}
+            <div
+              className={`text-3xl font-bold ${
+                latest.rulerPercent == null
+                  ? "text-slate-600"
+                  : rulerValid
+                    ? "text-white"
+                    : "text-amber-300"
+              }`}
             >
-              <CartesianGrid
-                stroke="rgba(148,163,184,0.1)"
-                strokeDasharray="3 3"
-              />
-              <XAxis dataKey="date" stroke="#94a3b8" fontSize={12} />
-              <YAxis
-                yAxisId="left"
-                stroke="#eab308"
-                fontSize={12}
-                width={48}
-              />
-              <YAxis
-                yAxisId="right"
-                orientation="right"
-                stroke="#38bdf8"
-                fontSize={12}
-                width={48}
-                domain={[0, 100]}
-              />
-              <Tooltip
-                contentStyle={tooltipStyle}
-                formatter={(value, name) => {
-                  if (value == null || !Number.isFinite(Number(value))) {
-                    return ["—", String(name)];
-                  }
-                  const n = Number(value);
-                  return name === "MPC ΔE"
-                    ? [`${n.toFixed(1)} ΔE`, String(name)]
-                    : [`${n.toFixed(0)}%`, String(name)];
-                }}
-              />
-              <Legend />
-              <Line
-                yAxisId="left"
-                type="monotone"
-                dataKey="mpc"
-                name="MPC ΔE"
-                stroke="#eab308"
-                strokeWidth={2}
-                dot={{ r: 3, fill: "#eab308" }}
-                connectNulls
-              />
-              <Line
-                yAxisId="right"
-                type="monotone"
-                dataKey="ruler"
-                name="RULER %"
-                stroke="#38bdf8"
-                strokeWidth={2}
-                dot={{ r: 3, fill: "#38bdf8" }}
-                connectNulls
-              />
-            </LineChart>
-          </ResponsiveContainer>
-        </div>
-      </div>
+              {display(latest.rulerPercent, 0, "%")}
+            </div>
+            {latest.rulerPercent == null ? (
+              <div className="text-xs text-slate-500">
+                RULER % not recorded on latest sample — enter via Run
+                Diagnostics §5
+              </div>
+            ) : (
+              <>
+                <div className="text-xs text-slate-500">Lab-reported</div>
+                {!rulerValid && (
+                  <div className="text-xs text-amber-300">
+                    Withheld — reading outside the physical range (RULER 0–100%)
+                  </div>
+                )}
+              </>
+            )}
+          </div>
 
-      {/* DR ferrograph trend — only when valid DL/DS exist */}
-      {anyDrData && (
+          <div className={CARD_BASE}>
+            <div className="text-xs uppercase tracking-wide text-slate-500">
+              Ultra-Centrifuge Rating{" "}
+              <span className="normal-case text-slate-600">(0-8 scale)</span>
+            </div>
+            <div
+              className={`text-3xl font-bold ${
+                latest.ucRating == null
+                  ? "text-slate-600"
+                  : ucValid
+                    ? "text-white"
+                    : "text-amber-300"
+              }`}
+            >
+              {latest.ucRating != null ? latest.ucRating : "—"}
+              {latest.ucRating != null && (
+                <span className="ml-1 text-sm font-normal text-slate-400">
+                  / 8
+                </span>
+              )}
+            </div>
+            {latest.ucRating == null ? (
+              <div className="text-xs text-slate-500">
+                UC rating not recorded on latest sample — enter via Run
+                Diagnostics §5
+              </div>
+            ) : (
+              <>
+                <div className="text-xs text-slate-500">
+                  Lab-reported · 0 = clean, 8 = heavy insolubles
+                </div>
+                {!ucValid && (
+                  <div className="text-xs text-amber-300">
+                    Withheld — rating outside the physical range (0–8)
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+        </div>
+
+        {/* Recorded values over time — stored lab values only */}
         <div className="border border-slate-700 rounded-lg p-6 bg-slate-800/30">
-          <h3 className="text-lg font-semibold text-white mb-1">
-            DR Ferrograph Trend
-          </h3>
+          <h4 className="text-base font-semibold text-white mb-1">
+            Recorded Values Over Time
+          </h4>
           <p className="text-sm text-slate-400 mb-4">
-            Wear Particle Concentration and Wear Severity Index over time
+            MPC ΔE and RULER % as reported. Missing or withheld readings leave a
+            gap; nothing is zero-filled or averaged.
           </p>
           <div className="h-80">
             <ResponsiveContainer width="100%" height="100%">
@@ -704,38 +505,162 @@ export function OilFerrographyVarnishTab({
                 <XAxis dataKey="date" stroke="#94a3b8" fontSize={12} />
                 <YAxis
                   yAxisId="left"
-                  stroke="#a855f7"
+                  stroke="#eab308"
                   fontSize={12}
-                  width={52}
+                  width={48}
                 />
                 <YAxis
                   yAxisId="right"
                   orientation="right"
-                  stroke="#ef4444"
+                  stroke="#38bdf8"
                   fontSize={12}
-                  width={60}
+                  width={48}
+                  domain={[0, 100]}
                 />
-                <Tooltip contentStyle={tooltipStyle} />
+                <Tooltip
+                  contentStyle={tooltipStyle}
+                  formatter={(value, name) => {
+                    if (value == null || !Number.isFinite(Number(value))) {
+                      return ["—", String(name)];
+                    }
+                    const n = Number(value);
+                    return name === "MPC ΔE"
+                      ? [`${n.toFixed(1)} ΔE`, String(name)]
+                      : [`${n.toFixed(0)}%`, String(name)];
+                  }}
+                />
                 <Legend />
                 <Line
                   yAxisId="left"
                   type="monotone"
-                  dataKey="wpc"
-                  name="WPC"
-                  stroke="#a855f7"
+                  dataKey="mpc"
+                  name="MPC ΔE"
+                  stroke="#eab308"
                   strokeWidth={2}
-                  dot={{ r: 3, fill: "#a855f7" }}
-                  connectNulls
+                  dot={{ r: 3, fill: "#eab308" }}
                 />
                 <Line
                   yAxisId="right"
                   type="monotone"
-                  dataKey="wsi"
-                  name="WSI"
-                  stroke="#ef4444"
+                  dataKey="ruler"
+                  name="RULER %"
+                  stroke="#38bdf8"
                   strokeWidth={2}
-                  dot={{ r: 3, fill: "#ef4444" }}
-                  connectNulls
+                  dot={{ r: 3, fill: "#38bdf8" }}
+                />
+              </LineChart>
+            </ResponsiveContainer>
+          </div>
+        </div>
+      </section>
+
+      {/* Group B — Wear Debris & Ferrography Morphology (recorded values only) */}
+      <section className="space-y-3">
+        <h3 className="text-sm font-semibold uppercase tracking-wide text-slate-400">
+          Wear Debris &amp; Ferrography Morphology
+        </h3>
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
+          <div className={CARD_BASE}>
+            <div className="text-xs uppercase tracking-wide text-slate-500">
+              DR Ferrography Densities
+            </div>
+            <div className="mt-1 grid grid-cols-2 gap-3">
+              <div>
+                <div className="text-[11px] uppercase text-slate-500">DL</div>
+                <div
+                  className={`text-xl font-bold font-mono ${
+                    latest.drLarge == null
+                      ? "text-slate-600"
+                      : isDrDensityValid(latest.drLarge)
+                        ? "text-white"
+                        : "text-amber-300"
+                  }`}
+                >
+                  {display(latest.drLarge, 1)}
+                </div>
+              </div>
+              <div>
+                <div className="text-[11px] uppercase text-slate-500">DS</div>
+                <div
+                  className={`text-xl font-bold font-mono ${
+                    latest.drSmall == null
+                      ? "text-slate-600"
+                      : isDrDensityValid(latest.drSmall)
+                        ? "text-white"
+                        : "text-amber-300"
+                  }`}
+                >
+                  {display(latest.drSmall, 1)}
+                </div>
+              </div>
+            </div>
+            {latest.drLarge == null && latest.drSmall == null ? (
+              <div className="text-xs text-slate-500">
+                DR densities not recorded on latest sample — enter via Run
+                Diagnostics §5
+              </div>
+            ) : drFieldInvalid ? (
+              <div className="text-xs text-amber-300">
+                Withheld — reading outside the physical range (DR densities ≥ 0)
+              </div>
+            ) : (
+              <div className="text-xs text-slate-500">Lab-reported</div>
+            )}
+          </div>
+        </div>
+      <p className="text-xs leading-relaxed text-slate-500">
+        Reference — not this asset&apos;s verdict: the in-repo definitions are
+        WPC = DL + DS, WSI = DL² − DS², PLP = (DL − DS) / (DL + DS) × 100. Those
+        indices are arithmetic, never lab-reported, and are not scored here.
+      </p>
+
+      {/* DR densities over time — stored lab values only */}
+      {anyDrData && (
+        <div className="border border-slate-700 rounded-lg p-6 bg-slate-800/30">
+          <h4 className="text-base font-semibold text-white mb-1">
+            DR Densities Over Time
+          </h4>
+          <p className="text-sm text-slate-400 mb-4">
+            DL and DS densities as recorded. Derived WPC / WSI / PLP are not
+            plotted.
+          </p>
+          <div className="h-80">
+            <ResponsiveContainer width="100%" height="100%">
+              <LineChart
+                data={chartData}
+                margin={{ top: 10, right: 24, left: 0, bottom: 0 }}
+              >
+                <CartesianGrid
+                  stroke="rgba(148,163,184,0.1)"
+                  strokeDasharray="3 3"
+                />
+                <XAxis dataKey="date" stroke="#94a3b8" fontSize={12} />
+                <YAxis stroke="#a855f7" fontSize={12} width={52} />
+                <Tooltip
+                  contentStyle={tooltipStyle}
+                  formatter={(value, name) => {
+                    if (value == null || !Number.isFinite(Number(value))) {
+                      return ["—", String(name)];
+                    }
+                    return [`${Number(value).toFixed(1)}`, String(name)];
+                  }}
+                />
+                <Legend />
+                <Line
+                  type="monotone"
+                  dataKey="drLarge"
+                  name="DL"
+                  stroke="#a855f7"
+                  strokeWidth={2}
+                  dot={{ r: 3, fill: "#a855f7" }}
+                />
+                <Line
+                  type="monotone"
+                  dataKey="drSmall"
+                  name="DS"
+                  stroke="#38bdf8"
+                  strokeWidth={2}
+                  dot={{ r: 3, fill: "#38bdf8" }}
                 />
               </LineChart>
             </ResponsiveContainer>
@@ -743,54 +668,172 @@ export function OilFerrographyVarnishTab({
         </div>
       )}
 
-      {/* Wear particle morphology */}
-      <div className="border border-slate-700 rounded-lg p-6 bg-slate-800/30">
-        <h3 className="text-lg font-semibold text-white mb-1">
-          Wear Particle Morphology
-        </h3>
-        <p className="text-sm text-slate-400 mb-4">
+      {/* Wear particle morphology — categorical, presence only */}
+      <p className="text-sm text-slate-400">
           {MORPH_OBSERVATION_LABEL} — particle types recorded on the latest
-          ferrogram ({formatSampleDate(latest.sampleDate)})
+          ferrogram ({formatSampleDate(latest.sampleDate)}). Categories are
+          listed, never ranked.
         </p>
 
-        {transitions.length > 0 && (
-          <div className="mb-4 space-y-2">
-            {transitions.map((alert) => (
-              <div
-                key={alert}
-                className="flex items-start gap-3 rounded-lg border border-yellow-500/40 bg-yellow-500/10 p-3 text-yellow-300"
-              >
-                <AlertTriangle className="h-5 w-5 shrink-0 mt-0.5" />
-                <p className="text-sm">{alert}</p>
-              </div>
-            ))}
-          </div>
-        )}
-
-        {latest.morphology ? (
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            {MORPH_CATEGORIES.map((cat) => {
-              const severity = latest.morphology?.[cat.key];
-              return (
-                <div
-                  key={cat.key}
-                  className={`rounded-lg border p-3 ${severity ? SEVERITY_STYLES[severity] : SEVERITY_STYLES.not_detected}`}
-                >
-                  <div className="text-sm font-semibold">{cat.label}</div>
-                  <div className="mt-1 text-xs font-bold uppercase tracking-wide">
-                    {severity ? SEVERITY_LABELS[severity] : "Not reported"}
-                  </div>
-                  <div className="mt-1.5 text-xs opacity-70">{cat.meaning}</div>
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          {MORPH_CATEGORIES.map((cat) => {
+            const observation = latest.morphology?.[cat.key];
+            return (
+              <div key={cat.key} className={CARD_BASE}>
+                <div className="text-xs uppercase tracking-wide text-slate-500">
+                  {cat.label}
                 </div>
+                <div
+                  className={`text-xl font-bold ${
+                    observation ? "text-white" : "text-slate-600"
+                  }`}
+                >
+                  {observation == null
+                    ? "Not reported"
+                    : observation === "not_detected"
+                      ? "Not detected"
+                      : `Observed · ${SEVERITY_LABELS[observation]}`}
+                </div>
+                <div className="text-xs text-slate-500">
+                  {observation == null
+                    ? "—"
+                    : observation === "not_detected"
+                      ? "Operator-observed"
+                      : "Operator-observed · recorded label"}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+
+        <div className="rounded-lg border border-slate-700 bg-slate-800/30 p-4">
+          <div className="text-xs uppercase tracking-wide text-slate-500">
+            Morphology by Sample (presence only)
+          </div>
+          <ul className="mt-2 space-y-1 text-sm text-slate-300">
+            {windowed.map((s, idx) => {
+              const recorded =
+                s.morphology != null && Object.keys(s.morphology).length > 0;
+              const observed = MORPH_CATEGORIES.filter((cat) => {
+                const observation = s.morphology?.[cat.key];
+                return observation != null && observation !== "not_detected";
+              }).map((cat) => cat.label);
+              return (
+                <li
+                  key={s.id ?? `${s.sampleDate}-${idx}`}
+                  className="flex flex-wrap gap-x-2"
+                >
+                  <span className="text-slate-500">
+                    {formatSampleDate(s.sampleDate)}
+                  </span>
+                  <span>
+                    {!recorded
+                      ? "—"
+                      : observed.length > 0
+                        ? observed.join(", ")
+                        : "None observed"}
+                  </span>
+                </li>
               );
             })}
+          </ul>
+        </div>
+
+        <p className="text-xs leading-relaxed text-slate-500">
+          Reference — not this asset&apos;s verdict: these eight categories are
+          the ferrogram morphologies defined in the oil analysis types (rubbing,
+          cutting, spherical, fatigue chunk, severe sliding, corrosive,
+          non-metallic, fibers). Recorded labels are reproduced as observed;
+          they are not ordered or scored here.
+        </p>
+      </section>
+
+      {/* Cross-signal context — same sample only */}
+      <section className="space-y-3">
+        <h3 className="text-sm font-semibold uppercase tracking-wide text-slate-400">
+          Cross-Signal Context
+        </h3>
+        <p className="text-xs text-slate-500">
+          Cleanliness and varnish / wear readings read off the same sample row (
+          {formatSampleDate(latest.sampleDate)}). Nothing is joined across
+          samples.
+        </p>
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+          <div className={CARD_BASE}>
+            <div className="text-xs uppercase tracking-wide text-slate-500">
+              ISO 4406 (Cleanliness)
+            </div>
+            <div
+              className={`text-2xl font-bold font-mono ${
+                latestIsoTriplet == null
+                  ? "text-slate-600"
+                  : latestIsoValidation.valid
+                    ? "text-white"
+                    : "text-amber-300"
+              }`}
+            >
+              {formatIsoCode(latestIsoTriplet)}
+            </div>
+            {latestIsoTriplet == null ? (
+              <div className="text-xs text-slate-500">
+                ISO 4406 not recorded on this sample — nothing to pair
+              </div>
+            ) : !latestIsoValidation.valid ? (
+              <div className="text-xs text-amber-300">
+                Withheld — ISO 4406 code failed the validity check
+              </div>
+            ) : (
+              <div className="text-xs text-slate-500">Lab-reported</div>
+            )}
           </div>
-        ) : (
-          <p className="text-sm text-slate-500">
-            No morphology recorded for this sample.
-          </p>
-        )}
-      </div>
+
+          <div className={CARD_BASE}>
+            <div className="text-xs uppercase tracking-wide text-slate-500">
+              Varnish / Wear (Same Sample)
+            </div>
+            <div className="mt-1 space-y-0.5 font-mono text-sm text-slate-300">
+              <div>MPC ΔE {display(latest.mpcDeltaE, 1)}</div>
+              <div>RULER {display(latest.rulerPercent, 0, "%")}</div>
+              <div>
+                UC{" "}
+                {latest.ucRating != null ? `${latest.ucRating}/8` : "—"}
+              </div>
+              <div>
+                DL/DS {display(latest.drLarge, 1)} / {display(latest.drSmall, 1)}
+              </div>
+            </div>
+            <div className="text-xs text-slate-500">
+              {latestNumericWearRecorded
+                ? "Lab-reported / operator-observed"
+                : "—"}
+            </div>
+          </div>
+
+          <div className={CARD_BASE}>
+            <div className="text-xs uppercase tracking-wide text-slate-500">
+              Pairing
+            </div>
+            <div
+              className={`text-2xl font-bold ${
+                crossSignalPresent && latestIsoValidation.valid
+                  ? "text-white"
+                  : "text-slate-600"
+              }`}
+            >
+              {crossSignalPresent && latestIsoValidation.valid
+                ? "Both sides recorded"
+                : "—"}
+            </div>
+            <div className="text-xs text-slate-500">
+              {crossSignalPresent && !latestIsoValidation.valid
+                ? "Withheld — cleanliness side failed the validity check"
+                : crossSignalPresent
+                  ? "Both readings come from this row, not an earlier sample"
+                  : "Needs ISO 4406 and a varnish or wear reading on the same sample"}
+            </div>
+          </div>
+        </div>
+      </section>
 
       {/* Photomicrograph time machine */}
       <div className="border border-slate-700 rounded-lg p-6 bg-slate-800/30">
@@ -841,102 +884,150 @@ export function OilFerrographyVarnishTab({
         )}
       </div>
 
-      {/* Historical table */}
-      <div className="overflow-x-auto border border-slate-700 rounded-lg">
-        <table className="w-full text-sm text-left text-slate-300">
-          <thead className="text-xs uppercase bg-slate-800 text-slate-400">
-            <tr>
-              <th className="px-3 py-3">Date</th>
-              <th className="px-3 py-3">Hours</th>
-              <th className="px-3 py-3">DL</th>
-              <th className="px-3 py-3">DS</th>
-              <th className="px-3 py-3">WPC</th>
-              <th className="px-3 py-3">WSI</th>
-              <th className="px-3 py-3">PLP</th>
-              <th className="px-3 py-3 normal-case">MPC ΔE</th>
-              <th className="px-3 py-3">RULER</th>
-              <th className="px-3 py-3 normal-case">UC (0-8)</th>
-              <th className="px-3 py-3">Primary Morphology</th>
-            </tr>
-          </thead>
-          <tbody>
-            {windowed.map((s, idx) => {
-              const rowDrValid =
-                isDrDensityValid(s.drLarge) && isDrDensityValid(s.drSmall);
-              const indices = rowDrValid
-                ? drFerroIndices(s.drLarge, s.drSmall)
-                : null;
-              const primary = primaryMorphology(s.morphology);
-              const rowValidation = validateFerrographySample(s);
-              const rowInvalid =
-                rowValidation.present && !rowValidation.valid;
-              return (
-                <tr
-                  key={s.id ?? `${s.sampleDate}-${idx}`}
-                  className={`border-b border-slate-700 hover:bg-slate-800/50 ${
-                    rowInvalid ? "bg-amber-500/5" : ""
-                  }`}
-                >
-                  <td className="px-3 py-3">
-                    {formatSampleDate(s.sampleDate)}
-                    {rowInvalid && (
-                      <span
-                        className="ml-1 text-amber-400"
-                        title={FERROGRAPHY_DATA_QUALITY_WARNING}
+      {/* Group C — per-sample history, per-cell provenance */}
+      <section className="space-y-3">
+        <h3 className="text-sm font-semibold uppercase tracking-wide text-slate-400">
+          Sample History
+        </h3>
+        <div className="overflow-x-auto border border-slate-700 rounded-lg">
+          <table className="w-full text-sm text-left text-slate-300">
+            <thead className="text-xs uppercase bg-slate-800 text-slate-400">
+              <tr>
+                <th className="px-3 py-3">Sample</th>
+                <th className="px-3 py-3">Date</th>
+                <th className="px-3 py-3">Hours</th>
+                <th className="px-3 py-3">ISO 4406</th>
+                <th className="px-3 py-3 normal-case">MPC ΔE</th>
+                <th className="px-3 py-3">RULER</th>
+                <th className="px-3 py-3 normal-case">UC (0-8)</th>
+                <th className="px-3 py-3">DL</th>
+                <th className="px-3 py-3">DS</th>
+                <th className="px-3 py-3">Morphology</th>
+              </tr>
+            </thead>
+            <tbody>
+              {windowed.map((s, idx) => {
+                const iso = getIsoTriplet(s);
+                const isoValid = validateIsoTriplet(iso).valid;
+                const morphologyRecorded =
+                  s.morphology != null && Object.keys(s.morphology).length > 0;
+                const observedCategories = MORPH_CATEGORIES.filter((cat) => {
+                  const observation = s.morphology?.[cat.key];
+                  return observation != null && observation !== "not_detected";
+                }).map((cat) => cat.label);
+
+                const provenance = (value: number | undefined, valid: boolean) =>
+                  value == null ? "—" : valid ? "Lab-reported" : "Withheld";
+                const numericCell = (
+                  value: number | undefined,
+                  valid: boolean,
+                  digits: number,
+                  suffix = ""
+                ) => (
+                  <td className="px-3 py-3 align-top">
+                    <div
+                      className={`font-mono ${
+                        value == null
+                          ? "text-slate-600"
+                          : valid
+                            ? "text-slate-300"
+                            : "text-amber-300"
+                      }`}
+                    >
+                      {display(value, digits, suffix)}
+                    </div>
+                    <div className="mt-0.5 text-[10px] uppercase tracking-wide text-slate-500">
+                      {provenance(value, valid)}
+                    </div>
+                  </td>
+                );
+
+                return (
+                  <tr
+                    key={s.id ?? `${s.sampleDate}-${idx}`}
+                    className="border-b border-slate-700 hover:bg-slate-800/50"
+                  >
+                    <td className="px-3 py-3 align-top text-slate-400">
+                      {orderedSamples.indexOf(s) >= 0
+                        ? `#${orderedSamples.indexOf(s) + 1}`
+                        : "—"}
+                    </td>
+                    <td className="px-3 py-3 align-top">
+                      {formatSampleDate(s.sampleDate)}
+                    </td>
+                    <td className="px-3 py-3 align-top">
+                      {s.operatingHours.toLocaleString()}
+                    </td>
+                    <td className="px-3 py-3 align-top">
+                      <div
+                        className={`font-mono ${
+                          iso == null
+                            ? "text-slate-600"
+                            : isoValid
+                              ? "text-slate-300"
+                              : "text-amber-300"
+                        }`}
                       >
-                        ⚠
-                      </span>
+                        {formatIsoCode(iso)}
+                      </div>
+                      <div className="mt-0.5 text-[10px] uppercase tracking-wide text-slate-500">
+                        {iso == null
+                          ? "—"
+                          : isoValid
+                            ? "Lab-reported"
+                            : "Withheld"}
+                      </div>
+                    </td>
+                    {numericCell(s.mpcDeltaE, isMpcDeltaEValid(s.mpcDeltaE), 1)}
+                    {numericCell(
+                      s.rulerPercent,
+                      isRulerPercentValid(s.rulerPercent),
+                      0,
+                      "%"
                     )}
-                  </td>
-                  <td className="px-3 py-3">
-                    {s.operatingHours.toLocaleString()}
-                  </td>
-                  <td className="px-3 py-3 font-mono">
-                    {display(s.drLarge, 1)}
-                  </td>
-                  <td className="px-3 py-3 font-mono">
-                    {display(s.drSmall, 1)}
-                  </td>
-                  <td className="px-3 py-3 font-mono">
-                    {indices ? indices.wpc.toFixed(1) : "—"}
-                  </td>
-                  <td className="px-3 py-3 font-mono">
-                    {indices ? indices.wsi.toFixed(0) : "—"}
-                  </td>
-                  <td className="px-3 py-3 font-mono">
-                    {indices ? `${indices.plp}%` : "—"}
-                  </td>
-                  <td className="px-3 py-3 font-mono">
-                    {display(s.mpcDeltaE, 1)}
-                  </td>
-                  <td className="px-3 py-3 font-mono">
-                    {display(s.rulerPercent, 0, "%")}
-                  </td>
-                  <td className="px-3 py-3 font-mono">
-                    {s.ucRating != null ? s.ucRating : "—"}
-                  </td>
-                  <td className="px-3 py-3">
-                    {primary ? (
-                      <span
-                        className={`inline-flex rounded-full border px-2 py-0.5 text-xs font-semibold ${SEVERITY_STYLES[primary.severity]}`}
+                    <td className="px-3 py-3 align-top">
+                      <div
+                        className={`font-mono ${
+                          s.ucRating == null
+                            ? "text-slate-600"
+                            : isUcRatingValid(s.ucRating)
+                              ? "text-slate-300"
+                              : "text-amber-300"
+                        }`}
                       >
-                        {primary.label} · {SEVERITY_LABELS[primary.severity]}
-                      </span>
-                    ) : (
-                      "—"
-                    )}
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-        <p className="px-4 py-3 text-xs text-slate-500 border-t border-slate-700">
-          Rows with an amber marker carry a reading outside its physical range;
-          their WPC, WSI and PLP columns are withheld while the raw lab values
-          stay visible.
-        </p>
-      </div>
+                        {s.ucRating != null ? `${s.ucRating}/8` : "—"}
+                      </div>
+                      <div className="mt-0.5 text-[10px] uppercase tracking-wide text-slate-500">
+                        {provenance(s.ucRating, isUcRatingValid(s.ucRating))}
+                      </div>
+                    </td>
+                    {numericCell(s.drLarge, isDrDensityValid(s.drLarge), 1)}
+                    {numericCell(s.drSmall, isDrDensityValid(s.drSmall), 1)}
+                    <td className="px-3 py-3 align-top">
+                      <div className={morphologyRecorded ? "" : "text-slate-600"}>
+                        {morphologyRecorded
+                          ? observedCategories.length > 0
+                            ? observedCategories.join(", ")
+                            : "None observed"
+                          : "—"}
+                      </div>
+                      <div className="mt-0.5 text-[10px] uppercase tracking-wide text-slate-500">
+                        {morphologyRecorded ? "Operator-observed" : "—"}
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+          <p className="px-4 py-3 text-xs text-slate-500 border-t border-slate-700">
+            Each cell carries its own provenance. Withheld means the reading was
+            recorded but failed the physical-range check: the raw lab value
+            stays visible and no derived value is shown for it. — means the
+            field was not recorded on that sample.
+          </p>
+        </div>
+      </section>
     </div>
   );
 }

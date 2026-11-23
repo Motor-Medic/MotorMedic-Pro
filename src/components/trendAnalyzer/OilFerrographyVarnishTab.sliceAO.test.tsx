@@ -2,7 +2,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import React from "react";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { buildOilSampleSavePayload } from "../../lib/oilDiagnosticSave";
 import OilFerrographyVarnishTab from "./OilFerrographyVarnishTab";
@@ -16,6 +16,39 @@ function mockRows(rows: Row[]) {
     ok: true,
     json: async () => ({ samples: rows })
   });
+}
+
+/** A row with every ferrography / varnish / cleanliness field absent. */
+function emptyRow(overrides: Row = {}): Row {
+  return {
+    id: "sample-1",
+    asset_id: "asset-1",
+    sample_date: "2026-03-01",
+    operating_hours: 300,
+    iron: 20,
+    copper: 5,
+    chromium: 1,
+    lead: 2,
+    aluminum: 3,
+    silicon: 8,
+    dr_large: null,
+    dr_small: null,
+    mpc_delta_e: null,
+    ruler_percent: null,
+    uc_rating: null,
+    iso_4um: null,
+    iso_6um: null,
+    iso_14um: null,
+    morph_rubbing: null,
+    morph_cutting: null,
+    morph_spherical: null,
+    morph_fatigue_chunk: null,
+    morph_severe_sliding: null,
+    morph_corrosive: null,
+    morph_nonmetallic: null,
+    morph_fibers: null,
+    ...overrides
+  };
 }
 
 function rowFromPayload(
@@ -50,6 +83,11 @@ function rowFromPayload(
   };
 }
 
+function historyTable(): HTMLElement {
+  const tables = screen.getAllByRole("table");
+  return tables[tables.length - 1];
+}
+
 beforeEach(() => {
   vi.stubGlobal("fetch", fetchMock);
 });
@@ -61,7 +99,7 @@ afterEach(() => {
 });
 
 describe("OilFerrographyVarnishTab SLICE-AO", () => {
-  it("renders the saved MPC, RULER, DR and operator morphology on the tab", async () => {
+  it("renders the saved facts with per-card provenance and no severity label", async () => {
     const payload = buildOilSampleSavePayload(
       {
         mpcDeltaE: 28.4,
@@ -83,9 +121,15 @@ describe("OilFerrographyVarnishTab SLICE-AO", () => {
     expect(screen.getAllByText("42%").length).toBeGreaterThan(0);
     expect(screen.getAllByText("12.5").length).toBeGreaterThan(0);
     expect(screen.getAllByText("4.2").length).toBeGreaterThan(0);
-    expect(screen.getAllByText("16.7").length).toBeGreaterThan(0);
+    // Raw facts carry a provenance line, never a band/severity verdict.
+    expect(screen.getAllByText("Lab-reported").length).toBeGreaterThan(0);
+    expect(screen.queryByText(/^(good|monitor|abnormal|critical|healthy|warning)$/i)).toBeNull();
+    expect(screen.queryByText(/Varnish Risk Index/)).toBeNull();
+    expect(screen.queryByText("WPC")).toBeNull();
+
     expect(screen.getAllByText("Cutting Wear").length).toBeGreaterThan(0);
-    expect(screen.getAllByText("Moderate").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Observed · Moderate").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Operator-observed").length).toBeGreaterThan(0);
     // Categories the operator did not report stay "Not reported", not
     // "Not detected" (absence is not a measured negative).
     expect(screen.getAllByText("Not reported").length).toBeGreaterThan(0);
@@ -99,20 +143,14 @@ describe("OilFerrographyVarnishTab SLICE-AO", () => {
     expect(await screen.findByText("No Oil Analysis Data")).toBeTruthy();
     empty.unmount();
 
-    mockRows([
-      {
-        id: "iron-only",
-        asset_id: "asset-1",
-        sample_date: "2026-03-01",
-        operating_hours: 100,
-        iron: "12"
-      }
-    ]);
+    mockRows([emptyRow({ id: "iron-only", dr_large: null })]);
     const partial = render(<OilFerrographyVarnishTab assetId="asset-1" />);
     expect(
       await screen.findByText("No Ferrography or Varnish Data")
     ).toBeTruthy();
-    expect(screen.getByText(/none include MPC, RULER, DR ferrography/)).toBeTruthy();
+    expect(
+      screen.getByText(/none include MPC, RULER, DR ferrography/)
+    ).toBeTruthy();
     partial.unmount();
 
     const payload = buildOilSampleSavePayload(
@@ -125,39 +163,193 @@ describe("OilFerrographyVarnishTab SLICE-AO", () => {
     expect(await screen.findByText("Ferrography & Varnish")).toBeTruthy();
     expect(screen.queryByText("No Ferrography or Varnish Data")).toBeNull();
     expect(screen.getAllByText("19.5").length).toBeGreaterThan(0);
-    expect(screen.getAllByText("Fatigue Chunks").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Observed · Mild").length).toBeGreaterThan(0);
   });
 
-  it("keeps unmeasured fields null/“not measured” instead of rendering zero", async () => {
-    mockRows([
-      {
-        id: "mpc-only",
-        asset_id: "asset-1",
-        sample_date: "2026-03-01",
-        operating_hours: 100,
-        mpc_delta_e: "22.1",
-        ruler_percent: null,
-        dr_large: null,
-        dr_small: null,
-        morph_cutting: null
-      }
-    ]);
+  it("renders no synthetic zero for an all-empty sample", async () => {
+    mockRows([emptyRow()]);
+
+    render(<OilFerrographyVarnishTab assetId="asset-1" />);
+
+    // Not enough ferrography facts to draw the panel at all.
+    expect(
+      await screen.findByText("No Ferrography or Varnish Data")
+    ).toBeTruthy();
+    expect(screen.queryByText("0.0")).toBeNull();
+    expect(screen.queryByText("0%")).toBeNull();
+    expect(screen.queryByText("0.00")).toBeNull();
+  });
+
+  it("renders a partial sample as recorded value plus 'not recorded' hints", async () => {
+    mockRows([emptyRow({ id: "mpc-only", mpc_delta_e: "22.1" })]);
 
     render(<OilFerrographyVarnishTab assetId="asset-1" />);
 
     expect(await screen.findByText("Ferrography & Varnish")).toBeTruthy();
-    expect(screen.getAllByText("Not measured").length).toBeGreaterThan(0);
-    expect(screen.getByText("Needs both DL and DS densities")).toBeTruthy();
+    expect(screen.getAllByText("22.1").length).toBeGreaterThan(0);
     expect(
-      screen.getByText("No morphology recorded for this sample.")
+      screen.queryByText(/MPC ΔE not recorded on latest sample/)
+    ).toBeNull();
+    expect(
+      screen.getByText(/RULER % not recorded on latest sample — enter via Run/)
+    ).toBeTruthy();
+    expect(
+      screen.getByText(/UC rating not recorded on latest sample — enter via Run/)
+    ).toBeTruthy();
+    expect(
+      screen.getByText(/DR densities not recorded on latest sample/)
     ).toBeTruthy();
     expect(screen.queryByText("0%")).toBeNull();
     expect(screen.queryByText("0.0")).toBeNull();
   });
 
+  it("withholds the cross-signal pairing when the ISO code fails validity", async () => {
+    mockRows([
+      emptyRow({
+        id: "bad-iso",
+        iso_4um: 18,
+        iso_6um: 22,
+        iso_14um: 13,
+        mpc_delta_e: 12
+      })
+    ]);
+
+    render(<OilFerrographyVarnishTab assetId="asset-1" />);
+
+    expect(await screen.findByText("Ferrography & Varnish")).toBeTruthy();
+    expect(screen.getByText("Cross-Signal Context")).toBeTruthy();
+    expect(
+      screen.getByText("Withheld — ISO 4406 code failed the validity check")
+    ).toBeTruthy();
+    expect(
+      screen.getByText(
+        "Withheld — cleanliness side failed the validity check"
+      )
+    ).toBeTruthy();
+    expect(screen.queryByText("Both sides recorded")).toBeNull();
+  });
+
+  it("shows the cross-signal pairing when one row carries both sides", async () => {
+    mockRows([
+      emptyRow({
+        id: "both-sides",
+        iso_4um: 18,
+        iso_6um: 16,
+        iso_14um: 13,
+        mpc_delta_e: 12,
+        ruler_percent: 55
+      })
+    ]);
+
+    render(<OilFerrographyVarnishTab assetId="asset-1" />);
+
+    expect(await screen.findByText("Ferrography & Varnish")).toBeTruthy();
+    expect(screen.getByText("Both sides recorded")).toBeTruthy();
+    expect(screen.getAllByText("18/16/13").length).toBeGreaterThan(0);
+    expect(
+      screen.getByText("Both readings come from this row, not an earlier sample")
+    ).toBeTruthy();
+    expect(
+      screen.queryByText(/Needs ISO 4406 and a varnish or wear reading/)
+    ).toBeNull();
+    // The paired varnish card repeats the same row's facts.
+    expect(screen.getAllByText("MPC ΔE 12.0").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("RULER 55%").length).toBeGreaterThan(0);
+  });
+
+  it("renders '—' as the paired-card provenance when every numeric wear reading is absent", async () => {
+    mockRows([
+      emptyRow({
+        id: "morph-only",
+        iso_4um: 18,
+        iso_6um: 16,
+        iso_14um: 13,
+        morph_cutting: "mild"
+      })
+    ]);
+
+    render(<OilFerrographyVarnishTab assetId="asset-1" />);
+
+    expect(await screen.findByText("Ferrography & Varnish")).toBeTruthy();
+    const card = screen.getByText("Varnish / Wear (Same Sample)")
+      .parentElement as HTMLElement;
+    expect(card).not.toBeNull();
+    expect(within(card).getByText("—")).toBeTruthy();
+    expect(
+      within(card).queryByText("Lab-reported / operator-observed")
+    ).toBeNull();
+  });
+
+  it("keeps the lab/operator provenance when at least one numeric wear reading is present", async () => {
+    mockRows([
+      emptyRow({
+        id: "mpc-only",
+        iso_4um: 18,
+        iso_6um: 16,
+        iso_14um: 13,
+        mpc_delta_e: 12,
+        morph_cutting: "mild"
+      })
+    ]);
+
+    render(<OilFerrographyVarnishTab assetId="asset-1" />);
+
+    expect(await screen.findByText("Ferrography & Varnish")).toBeTruthy();
+    const card = screen.getByText("Varnish / Wear (Same Sample)")
+      .parentElement as HTMLElement;
+    expect(
+      within(card).getByText("Lab-reported / operator-observed")
+    ).toBeTruthy();
+  });
+
+  it("tags every history cell with its own provenance", async () => {
+    mockRows([
+      emptyRow({
+        id: "valid-row",
+        sample_date: "2026-02-01",
+        operating_hours: 200,
+        mpc_delta_e: 20,
+        ruler_percent: 40,
+        dr_large: 3,
+        dr_small: 1,
+        iso_4um: 17,
+        iso_6um: 15,
+        iso_14um: 12,
+        morph_cutting: "mild"
+      }),
+      emptyRow({
+        id: "bad-row",
+        sample_date: "2026-03-01",
+        operating_hours: 300,
+        mpc_delta_e: -1,
+        dr_small: -2
+      })
+    ]);
+
+    render(<OilFerrographyVarnishTab assetId="asset-1" />);
+
+    expect(await screen.findByText("Ferrography & Varnish")).toBeTruthy();
+    const table = within(historyTable());
+
+    // Row 1: lab values with lab provenance, morphology with operator provenance.
+    expect(table.getAllByText("Lab-reported").length).toBeGreaterThan(0);
+    expect(table.getAllByText("Operator-observed").length).toBeGreaterThan(0);
+    expect(table.getByText("Cutting Wear")).toBeTruthy();
+
+    // Row 2: recorded-but-invalid readings keep the raw value and are Withheld.
+    expect(table.getByText("-1.0")).toBeTruthy();
+    expect(table.getByText("-2.0")).toBeTruthy();
+    expect(table.getAllByText("Withheld").length).toBeGreaterThanOrEqual(2);
+    // Absent fields stay "—", never "0" or "Lab-reported".
+    expect(table.getAllByText("—").length).toBeGreaterThan(0);
+  });
+
   it("does not add new ASTM strings outside the tab's pre-existing citations", () => {
     const tabSource = readFileSync(
-      join(process.cwd(), "src/components/trendAnalyzer/OilFerrographyVarnishTab.tsx"),
+      join(
+        process.cwd(),
+        "src/components/trendAnalyzer/OilFerrographyVarnishTab.tsx"
+      ),
       "utf8"
     );
     const inputSource = readFileSync(

@@ -165,7 +165,7 @@ describe("Ferrography validity gate SLICE-AP (pure)", () => {
 });
 
 describe("OilFerrographyVarnishTab SLICE-AP validity gate", () => {
-  it("warns on DS=-3.0 and suppresses WPC/WSI/PLP while showing the raw value", async () => {
+  it("warns on DS=-3.0, keeps the raw value and withholds every derived index", async () => {
     mockRows([
       baseRow({ id: "bad-ds", dr_large: 4, dr_small: -3, mpc_delta_e: 19.5 })
     ]);
@@ -181,7 +181,12 @@ describe("OilFerrographyVarnishTab SLICE-AP validity gate", () => {
     expect(screen.getAllByText("-3.0").length).toBeGreaterThan(0);
     // Pre-fix this sample rendered PLP 400% and a WSI from squared negatives.
     expect(screen.queryByText("400%")).toBeNull();
-    expect(screen.getByText(/Out of range — see data-quality warning/)).toBeTruthy();
+    expect(screen.queryByText("WPC")).toBeNull();
+    expect(
+      screen.getByText(
+        "Withheld — reading outside the physical range (DR densities ≥ 0)"
+      )
+    ).toBeTruthy();
     expect(screen.queryByText("Needs both DL and DS densities")).toBeNull();
   });
 
@@ -195,35 +200,42 @@ describe("OilFerrographyVarnishTab SLICE-AP validity gate", () => {
     expect(await screen.findByText("Ferrography & Varnish")).toBeTruthy();
     expect(screen.getByText(/RULER % must sit between 0 and 100/)).toBeTruthy();
     expect(screen.getAllByText("-5%").length).toBeGreaterThan(0);
-    // rulerBand(-5) would be "critical"; the badge is suppressed.
+    // rulerBand(-5) would have been "critical"; no band or risk index exists.
     expect(screen.queryByText(/^critical$/i)).toBeNull();
+    expect(screen.queryByText(/Varnish Risk Index/)).toBeNull();
+    expect(screen.queryByText("/ 100")).toBeNull();
     expect(
-      screen.getAllByText(/Withheld — reading failed the data-quality check/)
-        .length
-    ).toBeGreaterThan(0);
+      screen.getByText(
+        "Withheld — reading outside the physical range (RULER 0–100%)"
+      )
+    ).toBeTruthy();
     // SLICE-AQ: the hours-to-onset projection family is parked, so no
     // projection copy renders at all.
     expect(screen.queryByText(/cannot project/i)).toBeNull();
     expect(screen.queryByText(/projected to cross/i)).toBeNull();
   });
 
-  it("renders derivations normally for in-range values", async () => {
+  it("renders recorded values normally for in-range values", async () => {
     mockRows([baseRow()]);
 
     render(<OilFerrographyVarnishTab assetId="asset-1" />);
 
     expect(await screen.findByText("Ferrography & Varnish")).toBeTruthy();
-    expect(screen.getAllByText("16.7").length).toBeGreaterThan(0);
-    expect(screen.getAllByText("139").length).toBeGreaterThan(0);
-    expect(screen.getAllByText("50%").length).toBeGreaterThan(0);
-    expect(screen.getAllByText("abnormal").length).toBeGreaterThan(0);
-    expect(screen.getAllByText("warning").length).toBeGreaterThan(0);
-    expect(screen.getByText("/ 100")).toBeTruthy();
+    expect(screen.getAllByText("28.4").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("42%").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("12.5").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("4.2").length).toBeGreaterThan(0);
+    expect(screen.getByText("/ 8")).toBeTruthy();
+    expect(screen.getAllByText("Lab-reported").length).toBeGreaterThan(0);
+    // Derived indices stay out of the panel; only the arithmetic definition
+    // is cited, tagged as reference.
+    expect(screen.queryByText("16.7")).toBeNull();
+    expect(screen.queryByText("139")).toBeNull();
+    expect(screen.queryByText("50%")).toBeNull();
+    expect(screen.getByText(/WPC = DL \+ DS/)).toBeTruthy();
     expect(
-      screen.getByText(
-        "WPC = DL + DS | WSI = DL² - DS² | PLP = (DL - DS) / (DL + DS) × 100"
-      )
-    ).toBeTruthy();
+      screen.getAllByText(/Reference — not this asset's verdict/).length
+    ).toBeGreaterThanOrEqual(2);
     expect(screen.queryByRole("alert")).toBeNull();
   });
 });
@@ -256,7 +268,8 @@ describe("OilFerrographyVarnishTab SLICE-AQ projection parked", () => {
     expect(await screen.findByText("Ferrography & Varnish")).toBeTruthy();
     // Descriptive readings and trends still render.
     expect(screen.getAllByText("28.0").length).toBeGreaterThan(0);
-    expect(screen.getByText("Varnish Potential Trend")).toBeTruthy();
+    expect(screen.getByText("Recorded Values Over Time")).toBeTruthy();
+    expect(screen.getByText("DR Densities Over Time")).toBeTruthy();
 
     // No projection / onset-hours / runway copy anywhere in the tab.
     expect(screen.queryByText("Varnish Onset Projection")).toBeNull();
@@ -322,60 +335,49 @@ describe("OilFerrographyVarnishTab SLICE-AP windowing lockstep", () => {
   });
 });
 
-describe("OilFerrographyVarnishTab SLICE-AP transition anchoring", () => {
-  it("anchors to the nearest earlier VALID morphology sample in sequence order", async () => {
+describe("OilFerrographyVarnishTab morphology presence list", () => {
+  it("lists observed categories per sample without ranking or transition alerts", async () => {
     mockRows([
+      baseRow({ id: "jan", sample_date: "2026-01-01", morph_cutting: "mild" }),
       baseRow({
-        id: "old-valid",
-        sample_date: "2026-01-01",
-        morph_cutting: "mild"
-      }),
-      baseRow({
-        id: "middle-invalid",
+        id: "feb",
         sample_date: "2026-02-01",
         dr_small: -3,
         morph_cutting: "severe"
       }),
-      baseRow({
-        id: "latest-valid",
-        sample_date: "2026-03-01",
-        morph_cutting: "severe"
-      })
+      baseRow({ id: "mar", sample_date: "2026-03-01", morph_cutting: "severe" })
     ]);
 
     render(<OilFerrographyVarnishTab assetId="asset-1" />);
 
     expect(await screen.findByText("Ferrography & Varnish")).toBeTruthy();
-    // If the invalid middle record anchored the comparison, this alert would
-    // not fire (severe → severe). The nearest earlier valid sample is mild.
     expect(
-      screen.getByText(/Cutting Wear escalated from mild to severe/)
+      screen.getByText("Morphology by Sample (presence only)")
     ).toBeTruthy();
+    // Every recorded sample contributes a presence line; nothing is escalated.
+    expect(screen.getAllByText("Cutting Wear").length).toBeGreaterThanOrEqual(3);
+    expect(screen.queryByText(/escalated/i)).toBeNull();
+    expect(screen.queryByText(/NEW Cutting Wear detected/)).toBeNull();
+    expect(screen.queryByText(/No morphology recorded for this sample/)).toBeNull();
   });
 
-  it("suppresses transition banners when the latest record fails validity", async () => {
+  it("numbers samples by deterministic sequence, not fetch order", async () => {
     mockRows([
+      baseRow({ id: "later", sample_date: "2026-03-01", operating_hours: 300 }),
       baseRow({
-        id: "old-valid",
+        id: "earlier",
         sample_date: "2026-01-01",
-        morph_cutting: "trace"
-      }),
-      baseRow({
-        id: "latest-invalid",
-        sample_date: "2026-02-01",
-        dr_small: -3,
-        morph_cutting: "severe"
+        operating_hours: 100
       })
     ]);
 
     render(<OilFerrographyVarnishTab assetId="asset-1" />);
 
     expect(await screen.findByText("Ferrography & Varnish")).toBeTruthy();
-    expect(screen.queryByText(/NEW Cutting Wear detected/)).toBeNull();
-    expect(screen.queryByText(/Cutting Wear escalated/)).toBeNull();
+    expect(screen.getAllByText(/sample #2/).length).toBeGreaterThan(0);
   });
 
-  it("uses the deterministic sequence helper rather than fetch order", () => {
+  it("keeps the ranked-severity machinery out of the tab source (grep-level)", () => {
     const source = readFileSync(
       join(
         process.cwd(),
@@ -384,7 +386,14 @@ describe("OilFerrographyVarnishTab SLICE-AP transition anchoring", () => {
       "utf8"
     );
     expect(source).toContain("orderOilSamplesBySequence");
-    expect(source).toContain("validation.present && !validation.valid");
+    expect(source).not.toContain("detectMorphologyTransitions");
+    expect(source).not.toContain("primaryMorphology");
+    expect(source).not.toContain("varnishRiskIndex");
+    expect(source).not.toContain("mpcBand");
+    expect(source).not.toContain("rulerBand");
+    expect(source).not.toContain("MPC_BAND_STYLES");
+    expect(source).not.toContain("RULER_BAND_STYLES");
+    expect(source).not.toContain("SEVERITY_STYLES");
   });
 });
 
