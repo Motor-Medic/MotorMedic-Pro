@@ -78,3 +78,14 @@ not before, and not "a bit more polish" after.
 
 &#x20;   it, and retention period.
 
+## PARKED — production deploy/auth (no feature deploys until cleared)
+DONE 2026-11-22: 034 applied to branch + production; role attributes/grants/denials certified; door-test ALL PASS;
+prod app-role password in Downloads\mm_app_prod_pw.txt; encoded URL in Downloads\mm_prod_url.txt;
+Render DATABASE_URL set to least-privilege URL (UNVERIFIED).
+1. Render login fails (demo/demo123): capture Render Logs during a sign-in attempt; deployed build is 25d old
+   (6c47f65) — compare its auth path/pepper against current server.ts.
+2. Once login works: confirm motormedic_app via pg_stat_statements (role-swap verification).
+3. Vercel: delete the manual DATABASE_URL we added; decommission the project (cannot serve the Express app).
+4. Delete helper scripts: set-role-password.mjs, door-test.mjs, make-url.mjs, set-demo-password.mjs.
+5. Branch cleanup: delete migration-rehearsal branch; reset local main to origin/main when security track closes.
+
