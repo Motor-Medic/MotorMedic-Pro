@@ -17,6 +17,7 @@ import { describe, expect, it } from "vitest";
 import {
   mapThermographyTranscription,
   mergeRadiometricIntoThermographyReport,
+  passesThermographyGate,
   type ThermographyReportData
 } from "./thermographyVisionExtractor";
 import {
@@ -236,5 +237,49 @@ describe("SLICE-THERMO-RAD — visual-reference-match model repoint (chain lock)
     for (const entry of THERMOGRAPHY_ANALYSIS_VISION_CHAIN) {
       expect(validKeys.has(entry.envKey)).toBe(true);
     }
+  });
+});
+
+describe("SLICE-THERMO-RAD — passesThermographyGate (sliceA0)", () => {
+  it("PASS on a real FLIR frame: brand + °C reach the gate via `extra`", () => {
+    const parsed = {
+      detected_technology: "THERMOGRAPHY",
+      data: {
+        thermography: { emissivity: 61.4, max_temp_c: 22.9, reference_temp_c: 20.6 }
+      },
+      extra: { brand: "FLIR", image_technology: "thermal", temperature_units: "°C" },
+      warnings: []
+    };
+    const result = passesThermographyGate(parsed);
+    expect(result.pass).toBe(true);
+    expect(result.brandCount).toBeGreaterThanOrEqual(1);
+  });
+
+  it("REJECT on an oil-shaped payload (ppm/viscosity/rpm, no thermal positives, no brand)", () => {
+    const parsed = {
+      detected_technology: "OIL ANALYSIS",
+      data: { oil: { wear_metals_Fe: 120, viscosity_cst: 40 } },
+      extra: {},
+      notes: "ppm viscosity rpm"
+    };
+    const result = passesThermographyGate(parsed);
+    expect(result.pass).toBe(false);
+    expect(result.positiveCount).toBe(0);
+    expect(result.brandCount).toBe(0);
+    expect(result.negativeCount).toBeGreaterThan(0);
+  });
+
+  it("PASS on a thermal payload with no brand but >=2 distinct positives (positive rule)", () => {
+    const parsed = {
+      detected_technology: "THERMAL IMAGING",
+      data: { thermography: { max_temp_c: 88 } },
+      extra: { image_technology: "infrared", temperature_units: "°C" },
+      warnings: []
+    };
+    const result = passesThermographyGate(parsed);
+    expect(result.pass).toBe(true);
+    expect(result.brandCount).toBe(0);
+    expect(result.positiveCount).toBeGreaterThanOrEqual(2);
+    expect(result.negativeCount).toBe(0);
   });
 });

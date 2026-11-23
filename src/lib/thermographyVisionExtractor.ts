@@ -555,12 +555,13 @@ const POSITIVE_THERMO_REGEX =
 const NEGATIVE_THERMO_REGEX =
   /\b(ppm|viscosity|cst|hz|rpm|mm\/s|in\/s|wear metals|blackstone|flashpoint|ohm|mΩ|inductance|phase angle)\b/gi;
 const BRAND_THERMO_REGEX =
-  /(flir|testo|opgal|fluke thermal|ir camera)(?![A-Za-z0-9])/gi;
+  /\b(flir|testo|opgal|fluke thermal|ir camera)\b/gi;
 
-function passesThermographyGate(parsed: Record<string, unknown>): {
+export function passesThermographyGate(parsed: Record<string, unknown>): {
   pass: boolean;
   positiveCount: number;
   negativeCount: number;
+  brandCount: number;
   details: string;
 } {
   const parts: string[] = [];
@@ -573,6 +574,16 @@ function passesThermographyGate(parsed: Record<string, unknown>): {
       if (r.header) parts.push(String(r.header));
       if (r.value != null) parts.push(String(r.value));
       if (r.unit_as_read) parts.push(String(r.unit_as_read));
+    }
+  }
+  // Vision models return brand / image_technology / temperature_units inside an
+  // `extra` object that is not part of `parsed`'s scalar fields, so pull those
+  // values into the gate's fullText as well.
+  const extra = parsed.extra;
+  if (extra && typeof extra === "object") {
+    for (const value of Object.values(extra)) {
+      if (typeof value === "string") parts.push(value);
+      else if (typeof value === "number" || typeof value === "boolean") parts.push(String(value));
     }
   }
   for (const [key, value] of Object.entries(parsed)) {
@@ -608,7 +619,7 @@ function passesThermographyGate(parsed: Record<string, unknown>): {
     brandCount >= 1 ||
     (positiveCount >= 2 && !(negativeCount > 0 && positiveCount < 2));
   const details = `positive=${positiveCount}(${[...positiveMatches].join(",")}), negative=${negativeCount}(${[...negativeMatches].join(",")}), brand=${brandCount}(${[...brandMatches].join(",")})`;
-  return { pass, positiveCount, negativeCount, details };
+  return { pass, positiveCount, negativeCount, brandCount, details };
 }
 
 /* ------------------------------------------------------------------ */
