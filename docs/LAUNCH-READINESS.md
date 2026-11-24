@@ -89,3 +89,65 @@ Render DATABASE_URL set to least-privilege URL (UNVERIFIED).
 4. Delete helper scripts: set-role-password.mjs, door-test.mjs, make-url.mjs, set-demo-password.mjs.
 5. Branch cleanup: delete migration-rehearsal branch; reset local main to origin/main when security track closes.
 
+## MCA follow-up tickets (2026-11-24)
+
+Five tickets from the Nov 23-24 MCA review. Each is a separate small slice with its own tests.
+None may edit masterVisionPrompt.ts, the vision extractors' gates, or routing.
+
+### MCA-4 — six-zone matrix from winding
+
+- **Symptom:** winding-only MCA records show the honest empty-state ("phase values stored, no
+  grouped-bar report") because McaSixFaultZoneMatrix renders only from a barChart record.
+- **Evidence:** local analysis_results rows f8a8a4f7… / b4d3564b… have peaks[0].winding populated
+  and no bar_chart; McaResultsDashboard.tsx MCA-3 fallback covers cards/zone-status/badge only.
+- **Scope boundary:** render zones 1-3 (Z, L, phase-angle) from winding triplets using existing
+  percentUnbalance / windingBalanceCalculator; zones 4-6 stay honestly absent; NEVER fabricate
+  a barChart object from triplets; provenance label "stored phase values".
+- **Acceptance criteria:** winding-only fixture renders three populated zones + three absent;
+  grouped-bar path unchanged; tests green.
+
+### MCA-4b — phaseR zero-sentinel (doctrine violation)
+
+- **Symptom:** unmeasured resistance is stored as [0,0,0] via MCA_WINDING_EMPTY
+  (mcaPersistence.ts), indistinguishable from a printed 0.
+- **Evidence:** row f8a8a4f7… winding.phaseR = [0,0,0] while the source report has no
+  resistance column.
+- **Scope boundary:** absent metrics persist as null triplets; readers treat null as absent and
+  all-zero as absent for imbalance; decide explicitly how existing rows are handled (no silent
+  history rewrite).
+- **Acceptance criteria:** new saves store null for absent metrics; UI shows "not recorded",
+  never 0%; regression test.
+
+### phaseR zero-sentinel note — see MCA-4b
+
+### ratedHp provenance
+
+- **Symptom:** saved record carries ratedHp: 100 while the results header says "motor HP not
+  recorded for this asset".
+- **Evidence:** row f8a8a4f7… winding.ratedHp = 100.
+- **Scope boundary:** locate the source of the 100 (seed/default vs asset nameplate);
+  financial/BOM cards must consume only verified nameplate HP; remove invented defaults.
+- **Acceptance criteria:** HP absent ⇒ cards withhold with "input not captured"; HP present ⇒
+  traceable to nameplate field; test.
+
+### Withheld-input wording
+
+- **Symptom:** Financial Impact / Resistive Imbalance Cost / BOM / Winding Contamination say
+  "not recorded for this asset", conflating missing inputs with an asset having no data.
+- **Evidence:** the four cards share the same "not recorded for this asset" string for a missing
+  input and for an asset with no stored data.
+- **Scope boundary:** wording only + entry path: "input not captured — enter nameplate
+  (kV / HP / frame)" linking to the field that supplies it; values stay withheld.
+- **Acceptance criteria:** copy distinguishes the two states; no computation added; render test.
+
+### Bar-chart provenance lost on refresh
+
+- **Symptom:** after a hard refresh the client cache restores scalar form values only; Run then
+  saves a winding-only record, dropping mca_bar_chart and its axis-read tolerance disclosure.
+- **Evidence:** Nov 23 live-session rows carry bar_chart=true; Nov 24 post-refresh rows carry
+  bar_chart=false with identical images.
+- **Scope boundary:** persist the barChart object with the form cache or re-attach it from the
+  extraction result at save time; grouped-bar provenance must survive refresh.
+- **Acceptance criteria:** upload → refresh → Run still stores bar_chart + tolerance disclosure;
+  regression test; no change to the locked masterVisionPrompt.
+
