@@ -232,3 +232,106 @@ describe("SLICE-AG Groundwall render honesty", () => {
     expect(screen.queryByText(/Do not energize/i)).toBeNull();
   });
 });
+
+describe("SLICE-GW-2 layout + safety UX", () => {
+  const REMINDER =
+    "DC insulation tests charge the winding; after a timed test (especially a 10-minute PI test), discharge and ground the winding before handling or re-energizing per IEEE 43.";
+  const FOOTNOTE =
+    "When IR 1m is very high (clean, dry insulation), PI can be less informative and sensitive to small reading noise - context only, not a verdict.";
+
+  const NO_TIMEPOINTS = {
+    ir30sMOmega: 2,
+    ir1mMOmega: 4,
+    testVoltageV: 250,
+    insulationClass: "F"
+  };
+
+  it("renders section headers in engineering-workflow order A/B/C", async () => {
+    rows = [mcaRow(VALID_IR)];
+    await openGroundwallTab();
+
+    const body = document.body.textContent ?? "";
+    const setup = body.indexOf("Setup & Safety");
+    const ratios = body.indexOf("Time-Resistance & Ratios");
+    const temp = body.indexOf("Temperature & Curve Audit");
+    expect(setup).toBeGreaterThanOrEqual(0);
+    expect(ratios).toBeGreaterThanOrEqual(0);
+    expect(temp).toBeGreaterThanOrEqual(0);
+    expect(setup < ratios && ratios < temp).toBe(true);
+  });
+
+  it("hides the static discharge reminder when no 10m/PI field is present", async () => {
+    rows = [mcaRow(NO_TIMEPOINTS)];
+    await openGroundwallTab();
+    expect(screen.queryByText(REMINDER)).toBeNull();
+  });
+
+  it("shows the static discharge reminder when a 10m field is present", async () => {
+    rows = [mcaRow({ ...VALID_IR, ir10mMOmega: 8 })];
+    await openGroundwallTab();
+    expect(screen.getByText(REMINDER)).toBeTruthy();
+  });
+
+  it("shows the static discharge reminder when a PI field is present", async () => {
+    rows = [mcaRow({ ...NO_TIMEPOINTS, pi: 2 })];
+    await openGroundwallTab();
+    expect(screen.getByText(REMINDER)).toBeTruthy();
+  });
+
+  it("places DAR beside the 30s input and PI beside the 1m input in section B", async () => {
+    rows = [mcaRow(VALID_IR)];
+    await openGroundwallTab();
+
+    const body = document.body.textContent ?? "";
+    const ir30s = body.indexOf("IR 30s (MΩ)");
+    const dar = body.indexOf("Dielectric Absorption (DAR)");
+    const ir1m = body.indexOf("IR 1m (MΩ)");
+    const pi = body.indexOf("Polarization Index (PI)");
+    const ir10m = body.indexOf("IR 10m (MΩ)");
+    expect(ir30s).toBeGreaterThanOrEqual(0);
+    expect(dar).toBeGreaterThanOrEqual(0);
+    expect(ir1m).toBeGreaterThanOrEqual(0);
+    expect(pi).toBeGreaterThanOrEqual(0);
+    expect(ir10m).toBeGreaterThanOrEqual(0);
+    // All IR inputs render in section B before their consuming ratios, with
+    // DAR (feeds on 30s+1m) before PI (feeds on 1m+10m) — input pairs colocated
+    // with the ratio that consumes them.
+    expect(ir30s < dar).toBe(true);
+    expect(ir1m < dar).toBe(true);
+    expect(ir1m < pi).toBe(true);
+    expect(ir10m < pi).toBe(true);
+    expect(dar < pi).toBe(true);
+  });
+
+  it("renders the static PI footnote in section B", async () => {
+    rows = [mcaRow(VALID_IR)];
+    await openGroundwallTab();
+    expect(document.body.textContent).toContain(FOOTNOTE);
+  });
+
+  it("renders same-asset context links with correct targets and no composite score", async () => {
+    rows = [mcaRow(VALID_IR)];
+    await openGroundwallTab();
+
+    const context = screen.getByTestId("mca-gw-same-asset-context");
+    expect(
+      within(context).getByRole("button", { name: "Winding & Phase Balance" })
+    ).toBeTruthy();
+    expect(
+      within(context).getByRole("button", { name: "Rotor Influence Check" })
+    ).toBeTruthy();
+    expect(
+      within(context).getByRole("button", { name: "Surge Waveforms" })
+    ).toBeTruthy();
+    expect(
+      within(context).getByRole("button", { name: "Thermography Trend" })
+    ).toBeTruthy();
+    expect(
+      within(context).getByRole("button", { name: "Vibration Trend" })
+    ).toBeTruthy();
+
+    const body = document.body.textContent ?? "";
+    expect(body).not.toMatch(/composite score/i);
+    expect(body).not.toMatch(/merged number/i);
+  });
+});

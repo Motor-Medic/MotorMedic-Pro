@@ -3219,6 +3219,75 @@ export default function TrendAnalyzer({
     };
   }, [mcaRecord.groundwall]);
 
+  /** Readiness banner composed only from stored fields. */
+  const gwReadinessBanner = (
+    presence: {
+      ir1mPresent: boolean;
+      ir10mPresent: boolean;
+      testVoltagePresent: boolean;
+      windingTempPresent: boolean;
+    },
+    result: { dataQuality: { valid: boolean } },
+    guard: { applicable: boolean }
+  ) => {
+    const irMissing = !presence.ir1mPresent;
+    const testVoltageMissing = !presence.testVoltagePresent;
+    const tempMissing = !presence.windingTempPresent;
+    const classMissing = !mcaGwSnapshot.insulationClass;
+    const noVoltageRating = !mcaRatedVoltageV;
+
+    const bullets: string[] = [];
+    if (irMissing) bullets.push("IR 1m not stored — verdict withheld");
+    if (testVoltageMissing) bullets.push("Test voltage not stored — leakage & ceiling guard omitted");
+    if (tempMissing) bullets.push("Winding temp not stored — IR shown uncorrected (kt=1)");
+    if (classMissing) bullets.push("Insulation class not stored — Class F assumed for PI minimum");
+    if (noVoltageRating) bullets.push("Nameplate voltage not stored — IEEE 43 verdict unavailable");
+
+    if (!result.dataQuality.valid) {
+      return (
+        <>
+          <span className="text-amber-400 font-semibold">
+            Not ready — IR data quality
+          </span>
+          {bullets.length > 0 && (
+            <ul className="mt-1 text-[10px] text-amber-100/80 list-disc list-inside space-y-0.5">
+              {bullets.map((b, i) => (
+                <li key={i}>{b}</li>
+              ))}
+            </ul>
+          )}
+          <p className="text-[10px] text-amber-100/70 mt-1">
+            PI, DAR, leakage, and the IEEE 43 energize verdict are suppressed
+            until a valid absorption sequence is stored.
+          </p>
+        </>
+      );
+    }
+
+    if (bullets.length === 0) {
+      return (
+        <>
+          <span className="text-emerald-400 font-semibold">Ready</span>
+          <p className="text-[10px] text-emerald-100/80 mt-1">
+            All stored groundwall inputs present; verdicts computed from stored
+            values only.
+          </p>
+        </>
+      );
+    }
+
+    return (
+      <>
+        <span className="text-slate-300 font-semibold">Partial</span>
+        <ul className="mt-1 text-[10px] text-slate-400 list-disc list-inside space-y-0.5">
+          {bullets.map((b, i) => (
+            <li key={i}>{b}</li>
+          ))}
+        </ul>
+      </>
+    );
+  };
+
   /** Honesty provenance vocabulary for groundwall metrics. */
   const GW_PROV_RECORDED = "recorded";
   const gwProvDerived = (formula: string): string =>
@@ -9499,6 +9568,86 @@ export default function TrendAnalyzer({
                     </p>
                   </div>
 
+                  {/* Section A — Setup & Safety */}
+                  <div className="mb-6 rounded-xl border border-amber-700/40 bg-amber-500/5 px-4 py-3">
+                    <p className="text-[10px] font-bold uppercase tracking-widest text-slate-500 mb-3">
+                      Setup & Safety
+                    </p>
+
+                    {/* Static discharge reminder — shown only when a 10m or PI field is present */}
+                    {(mcaGwSnapshot.ir10mMOmega > 0 || mcaGwSnapshot.reportPi != null) && (
+                      <div
+                        className="mb-3 rounded-lg border border-slate-700 bg-slate-900/60 px-3 py-2 text-xs text-slate-300"
+                      >
+                        <p className="font-semibold text-slate-200 mb-1">
+                          Static discharge reminder
+                        </p>
+                        <p className="leading-relaxed">
+                          DC insulation tests charge the winding; after a timed
+                          test (especially a 10-minute PI test), discharge and
+                          ground the winding before handling or re-energizing
+                          per IEEE 43.
+                        </p>
+                      </div>
+                    )}
+
+                    {mcaGwVoltageGuard.applicable && (
+                      <div
+                        data-testid="mca-gw-voltage-guard"
+                        className={`mb-3 rounded-xl border px-4 py-3 ${
+                          mcaGwVoltageGuard.overVoltage
+                            ? "border-red-500/40 bg-red-500/10"
+                            : "border-slate-700 bg-slate-900/60"
+                        }`}
+                      >
+                        <p
+                          className={`text-sm font-semibold ${
+                            mcaGwVoltageGuard.overVoltage
+                              ? "text-red-200"
+                              : "text-slate-200"
+                          }`}
+                        >
+                          IEEE 43 test-voltage ceiling{" "}
+                          {mcaGwVoltageGuard.overVoltage ? "exceeded" : "check"}
+                        </p>
+                        <p
+                          className={`text-xs mt-1 ${
+                            mcaGwVoltageGuard.overVoltage
+                              ? "text-red-100/80"
+                              : "text-slate-400"
+                          }`}
+                        >
+                          {mcaGwVoltageGuard.message}
+                        </p>
+                        <p className="text-[10px] text-slate-500 mt-1">
+                          {mcaGwVoltageGuard.provenance}
+                        </p>
+                      </div>
+                    )}
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <label className="flex flex-col gap-1">
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                          Insulation Class
+                        </span>
+                        <select
+                          value={mcaGwSnapshot.insulationClass ?? ""}
+                          onChange={(e) =>
+                            updateMcaGwField("insulationClass", e.target.value)}
+                          className="bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white focus:border-amber-500 outline-none"
+                        >
+                          <option value="">
+                            Not stored — Class F assumed for PI minimum
+                          </option>
+                          <option value="A">Class A (PI ≥ 1.5)</option>
+                          <option value="B">Class B (PI ≥ 2.0)</option>
+                          <option value="F">Class F (PI ≥ 2.0)</option>
+                          <option value="H">Class H (PI ≥ 2.0)</option>
+                        </select>
+                      </label>
+                    </div>
+                  </div>
+
                   <div className="flex flex-wrap items-center gap-2">
                     <input
                       ref={mcaPdfInputRef}
@@ -9619,11 +9768,23 @@ export default function TrendAnalyzer({
                 </div>
               )}
 
-              <div className={`${CARD} mb-6`}>
-                <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-                  <p className="text-[10px] font-bold uppercase tracking-widest text-slate-500">
-                    Groundwall IR Input Grid
-                  </p>
+                  {/* Section B — Time-Resistance & Ratios */}
+                  <div className="mb-6 rounded-xl border border-amber-700/40 bg-amber-500/5 px-4 py-3">
+                    <p className="text-[10px] font-bold uppercase tracking-widest text-slate-500 mb-3">
+                      Time-Resistance & Ratios
+                    </p>
+                    <p className="text-[10px] text-slate-400 mb-3">
+                      IR inputs sit beside the ratio they feed. DAR compares 1m
+                      to 30s; PI compares 10m to 1m. Withheld labels name the
+                      exact missing timepoint.
+                    </p>
+                  </div>
+
+                  <div className={`${CARD} mb-6`}>
+                    <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                      <p className="text-[10px] font-bold uppercase tracking-widest text-slate-500">
+                        Groundwall IR Input Grid
+                      </p>
                   <p className="text-[10px] text-slate-500">
                     {mcaExtractLoaded
                       ? `PDF · ${formatMcaPdfLabel(mcaExtractFormat)}`
@@ -9664,26 +9825,6 @@ export default function TrendAnalyzer({
                       />
                     </label>
                   ))}
-                  <label className="flex flex-col gap-1">
-                    <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
-                      Insulation Class
-                    </span>
-                    <select
-                      value={mcaGwSnapshot.insulationClass ?? ""}
-                      onChange={(e) =>
-                        updateMcaGwField("insulationClass", e.target.value)
-                      }
-                      className="bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white focus:border-amber-500 outline-none"
-                    >
-                      <option value="">
-                        Not stored — Class F assumed for PI minimum
-                      </option>
-                      <option value="A">Class A (PI ≥ 1.5)</option>
-                      <option value="B">Class B (PI ≥ 2.0)</option>
-                      <option value="F">Class F (PI ≥ 2.0)</option>
-                      <option value="H">Class H (PI ≥ 2.0)</option>
-                    </select>
-                  </label>
                 </div>
                 <p className="text-[10px] text-slate-500 mt-3">
                   {hasMcaGwData
@@ -9701,40 +9842,6 @@ export default function TrendAnalyzer({
                     : ""}
                 </p>
               </div>
-
-              {mcaGwVoltageGuard.applicable && (
-                <div
-                  data-testid="mca-gw-voltage-guard"
-                  className={`mb-6 rounded-xl border px-4 py-3 ${
-                    mcaGwVoltageGuard.overVoltage
-                      ? "border-red-500/40 bg-red-500/10"
-                      : "border-slate-700 bg-slate-900/60"
-                  }`}
-                >
-                  <p
-                    className={`text-sm font-semibold ${
-                      mcaGwVoltageGuard.overVoltage
-                        ? "text-red-200"
-                        : "text-slate-200"
-                    }`}
-                  >
-                    IEEE 43 test-voltage ceiling{" "}
-                    {mcaGwVoltageGuard.overVoltage ? "exceeded" : "check"}
-                  </p>
-                  <p
-                    className={`text-xs mt-1 ${
-                      mcaGwVoltageGuard.overVoltage
-                        ? "text-red-100/80"
-                        : "text-slate-400"
-                    }`}
-                  >
-                    {mcaGwVoltageGuard.message}
-                  </p>
-                  <p className="text-[10px] text-slate-500 mt-1">
-                    {mcaGwVoltageGuard.provenance}
-                  </p>
-                </div>
-              )}
 
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
                 <div className={CARD}>
@@ -9803,6 +9910,23 @@ export default function TrendAnalyzer({
                 </div>
                 <div className={CARD}>
                   <p className="text-[10px] font-bold uppercase tracking-widest text-slate-500 mb-2">
+                    Dielectric Absorption (DAR)
+                  </p>
+                  <p className="text-2xl font-bold text-amber-400 font-mono">
+                    {hasMcaGwData && mcaGwResult.dar != null
+                      ? mcaGwResult.dar.toFixed(2)
+                      : "---"}
+                  </p>
+                  <p className="text-xs text-slate-500 mt-1">
+                    {hasMcaGwData
+                      ? !mcaGwResult.dataQuality.valid
+                        ? "Suppressed — IR data quality"
+                        : mcaGwResult.darStatus
+                      : "Awaiting Data"}
+                  </p>
+                </div>
+                <div className={CARD}>
+                  <p className="text-[10px] font-bold uppercase tracking-widest text-slate-500 mb-2">
                     Polarization Index (PI)
                   </p>
                   <p className="text-2xl font-bold text-amber-400 font-mono">
@@ -9845,23 +9969,6 @@ export default function TrendAnalyzer({
                 </div>
                 <div className={CARD}>
                   <p className="text-[10px] font-bold uppercase tracking-widest text-slate-500 mb-2">
-                    Dielectric Absorption (DAR)
-                  </p>
-                  <p className="text-2xl font-bold text-amber-400 font-mono">
-                    {hasMcaGwData && mcaGwResult.dar != null
-                      ? mcaGwResult.dar.toFixed(2)
-                      : "---"}
-                  </p>
-                  <p className="text-xs text-slate-500 mt-1">
-                    {hasMcaGwData
-                      ? !mcaGwResult.dataQuality.valid
-                        ? "Suppressed — IR data quality"
-                        : mcaGwResult.darStatus
-                      : "Awaiting Data"}
-                  </p>
-                </div>
-                <div className={CARD}>
-                  <p className="text-[10px] font-bold uppercase tracking-widest text-slate-500 mb-2">
                     Leakage Current
                   </p>
                   <p
@@ -9887,6 +9994,20 @@ export default function TrendAnalyzer({
                       : "Awaiting Data · derived from 1m IR (V/R)"}
                   </p>
                 </div>
+              </div>
+
+              {/* PI footnote — static reference, no computation */}
+              <p className="text-[10px] text-slate-400 mb-3">
+                When IR 1m is very high (clean, dry insulation), PI can be less
+                informative and sensitive to small reading noise - context only,
+                not a verdict.
+              </p>
+
+              {/* Section C — Temperature & Curve Audit */}
+              <div className="mb-6 rounded-xl border border-amber-700/40 bg-amber-500/5 px-4 py-3">
+                <p className="text-[10px] font-bold uppercase tracking-widest text-slate-500 mb-3">
+                  Temperature & Curve Audit
+                </p>
               </div>
 
               <details
@@ -10020,6 +10141,57 @@ export default function TrendAnalyzer({
                       </p>
                     </div>
                   )}
+                </div>
+              </div>
+
+              {/* Cross-signal context: same-asset sibling & trend views — links only */}
+              <div
+                data-testid="mca-gw-same-asset-context"
+                className={`${CARD} mb-6`}
+              >
+                <p className="text-[10px] font-bold uppercase tracking-widest text-slate-500 mb-2">
+                  Same-asset context
+                </p>
+                <div className="flex flex-wrap items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setMcaMode("winding")}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-semibold border border-slate-600 bg-slate-900 text-slate-300 hover:border-amber-400/50 hover:text-amber-200 cursor-pointer"
+                  >
+                    Winding &amp; Phase Balance
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMcaMode("rotor")}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-semibold border border-slate-600 bg-slate-900 text-slate-300 hover:border-purple-400/50 hover:text-purple-200 cursor-pointer"
+                  >
+                    Rotor Influence Check
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMcaMode("surge")}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-semibold border border-slate-600 bg-slate-900 text-slate-300 hover:border-emerald-400/50 hover:text-emerald-200 cursor-pointer"
+                  >
+                    Surge Waveforms
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setTrendTech("thermography")}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-semibold border border-slate-600 bg-slate-900 text-slate-300 hover:border-red-400/50 hover:text-red-200 cursor-pointer"
+                  >
+                    Thermography Trend
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setTrendTech("vibration")}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-semibold border border-slate-600 bg-slate-900 text-slate-300 hover:border-yellow-400/50 hover:text-yellow-200 cursor-pointer"
+                  >
+                    Vibration Trend
+                  </button>
+                  <p className="text-[10px] text-slate-500 mt-2 italic ml-1">
+                    Cross-tab presence only — no merged score, no combined
+                    figures, no new queries.
+                  </p>
                 </div>
               </div>
             </>
