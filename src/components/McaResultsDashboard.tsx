@@ -1,4 +1,4 @@
-import React, { useMemo } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import CmmsPayloadBridge from "./diagnostics/CmmsPayloadBridge";
 import { useDiagnosticsIntelligence } from "../lib/diagnostics/useDiagnosticsIntelligence";
 import McaSixFaultZoneMatrix from "./reports/McaSixFaultZoneMatrix";
@@ -6,6 +6,15 @@ import {
   deriveMcaSixFaultZones,
   type McaBarChartRecord
 } from "../lib/mca/mcaBarChart";
+import {
+  fetchAnalysisResults,
+  type SavedAnalysisResult
+} from "../lib/analysisPersistence";
+import {
+  extractMcaWindingFromSaved,
+  mcaTripletHasData
+} from "../lib/mca/mcaPersistence";
+import { percentUnbalance } from "../lib/mca/windingBalanceCalculator";
 import {
   MCA_IR_CITATION,
   MCA_DEFAULT_SCORE_PROVENANCE,
@@ -19,6 +28,27 @@ import {
 
 const NEUTRAL_BADGE_CLASS =
   "bg-slate-500/15 border-slate-500/40 text-slate-400";
+
+/**
+ * Provenance for a winding-only record: the phase triplets are stored values,
+ * vision-extracted from the report — not the sample dataset and not a
+ * grouped-bar report.
+ */
+const WINDING_STORED_PROVENANCE = "stored phase values - vision-extracted";
+
+/** Honest empty state when phase values exist but no grouped-bar report was stored. */
+const WINDING_NO_GROUPED_BAR =
+  "Phase values are stored for this run, but no grouped-bar report was stored — the six-zone matrix needs the grouped-bar record.";
+
+/**
+ * % unbalance from one stored phase triplet. An all-zero triplet is the
+ * unmeasured sentinel, not a real 0% imbalance: it stays absent (null).
+ */
+function tripletUnbalance(
+  triplet: [number, number, number]
+): number | null {
+  return mcaTripletHasData(triplet) ? percentUnbalance(triplet) : null;
+}
 
 function StaticActionBar({
   onNewAnalysis,
@@ -85,6 +115,12 @@ export interface McaResultsDashboardProps {
   engineerName?: string;
   /** Grouped-bar MCA record persisted with this run (stored values only). */
   barChart?: McaBarChartRecord | null;
+  /**
+   * Saved analysis row for this run. Winding-only records carry their phase
+   * triplets here (peaks[0].winding) even when no grouped-bar report exists.
+   * When omitted, the dashboard resolves the row from savedAnalysisId.
+   */
+  selectedAnalysis?: SavedAnalysisResult | null;
   onNewAnalysis: () => void;
   onSaveWorkOrder: () => void;
   onToast?: (message: string, type?: "success" | "info" | "warning" | "error") => void;
@@ -106,11 +142,41 @@ export default function McaResultsDashboard({
   savedAnalysisId = null,
   engineerName,
   barChart = null,
+  selectedAnalysis: selectedAnalysisProp = null,
   onNewAnalysis,
   onToast
 }: McaResultsDashboardProps) {
   const motorHP: number | null = null;
   const recommendReplace = motorHP != null && motorHP < 100;
+
+  // Winding-only runs persist phase triplets with no grouped-bar record. The
+  // caller may pass the saved row directly; otherwise resolve it from the
+  // persisted id so the cards are not left empty after a save.
+  const [resolvedAnalysis, setResolvedAnalysis] =
+    useState<SavedAnalysisResult | null>(null);
+  useEffect(() => {
+    if (selectedAnalysisProp || !savedAnalysisId || !assetId) return;
+    let cancelled = false;
+    void fetchAnalysisResults({ asset_id: assetId })
+      .then((rows) => {
+        if (cancelled) return;
+        setResolvedAnalysis(
+          rows.find((row) => row.id === savedAnalysisId) ?? null
+        );
+      })
+      .catch(() => {
+        if (!cancelled) setResolvedAnalysis(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedAnalysisProp, savedAnalysisId, assetId]);
+
+  const selectedAnalysis = selectedAnalysisProp ?? resolvedAnalysis;
+  const winding = useMemo(
+    () => extractMcaWindingFromSaved(selectedAnalysis),
+    [selectedAnalysis]
+  );
 
   // Grouped-bar stored values are the same source the six-zone matrix reads.
   // Computed locally on purpose: the tab and dashboard stay siblings with no
@@ -125,34 +191,109 @@ export default function McaResultsDashboard({
       .filter((n): n is number => typeof n === "number");
     return values.length ? Math.max(...values) : null;
   }, [barChartZones]);
-  const effectiveImbalance = barChartImbalance;
+
+  // Winding fallback: same triplets the tab uses, all-zero triplets treated as
+  // absent (unmeasured sentinel) so they can never read as a measured 0%.
+  const windingZUnbalance = useMemo(
+    () => tripletUnbalance(winding.phaseZ),
+    [winding]
+  );
+  const windingLUnbalance = useMemo(
+    () => tripletUnbalance(winding.phaseL),
+    [winding]
+  );
+  const windingAngleUnbalance = useMemo(
+    () => tripletUnbalance(winding.phaseFi),
+    [winding]
+  );
+  const windingImbalance = useMemo(() => {
+    if (!winding.fromTelemetry) return null;
+    const values = [winding.phaseR, winding.phaseL, winding.phaseZ]
+      .map(tripletUnbalance)
+      .filter((n): n is number => n != null);
+    return values.length ? Math.max(...values) : null;
+  }, [winding]);
+
+  // Bar-chart path stays primary; winding fills only the hole it leaves.
+  const effectiveImbalance = barChartImbalance ?? windingImbalance;
   const zZone = barChartZones.find((zone) => zone.id === "zone-z-0");
   const angleZone = barChartZones.find((zone) => zone.id === "zone-angle-0");
   const lZone = barChartZones.find((zone) => zone.id === "zone-l-0");
 
+  const windingOnly = barChartZones.length === 0 && winding.fromTelemetry;
+  const windingZoneRows = useMemo(() => {
+    if (!winding.fromTelemetry) return [];
+    const z = tripletUnbalance(winding.phaseZ);
+    const l = tripletUnbalance(winding.phaseL);
+    return [
+      {
+        id: "winding-r",
+        label: "Phase resistance (R) unbalance",
+        unbalance: tripletUnbalance(winding.phaseR),
+        severity: null
+      },
+      {
+        id: "winding-z",
+        label: "Impedance (Z) unbalance",
+        unbalance: z,
+        severity: z != null ? evaluateMcaSeverity(z) : null
+      },
+      {
+        id: "winding-l",
+        label: "Inductance (L) unbalance",
+        unbalance: l,
+        severity: l != null ? evaluateMcaSeverity(l) : null
+      },
+      {
+        id: "winding-angle",
+        label: "Phase-angle unbalance",
+        unbalance: tripletUnbalance(winding.phaseFi),
+        severity: null
+      }
+    ];
+  }, [winding]);
+
   const statorVerdict = useMemo(() => {
-    const impedance = zZone?.unbalance_pct ?? null;
-    const angle = angleZone?.unbalance_pct ?? null;
+    const impedance = windingOnly
+      ? windingZUnbalance
+      : zZone?.unbalance_pct ?? null;
+    const angle = windingOnly
+      ? windingAngleUnbalance
+      : angleZone?.unbalance_pct ?? null;
+    // Winding triplets yield a % spread for the angle metric; the grouped-bar
+    // record stores a deviation in degrees.
+    const angleLabel = windingOnly
+      ? "phase-angle unbalance"
+      : "phase-angle deviation";
+    const angleUnit = windingOnly ? "%" : "°";
     if (impedance == null && angle == null) return null;
     if (impedance == null || angle == null) {
       const present =
         impedance != null
           ? `impedance imbalance ${impedance.toFixed(1)}%`
-          : `phase-angle deviation ${(angle as number).toFixed(1)}°`;
+          : `${angleLabel} ${(angle as number).toFixed(1)}${angleUnit}`;
       return `Threshold not evaluable - ${present} only; the other input is not recorded.`;
     }
     if (impedance > 3 && angle > 2) {
-      return `Fault pattern present: impedance imbalance ${impedance.toFixed(1)}% > 3% and phase-angle deviation ${angle.toFixed(1)}° > 2°.`;
+      return `Fault pattern present: impedance imbalance ${impedance.toFixed(1)}% > 3% and ${angleLabel} ${angle.toFixed(1)}${angleUnit} > 2${angleUnit}.`;
     }
-    return `No stator winding fault pattern: impedance imbalance ${impedance.toFixed(1)}% (threshold > 3%) and phase-angle deviation ${angle.toFixed(1)}° (threshold > 2°).`;
-  }, [zZone, angleZone]);
+    return `No stator winding fault pattern: impedance imbalance ${impedance.toFixed(1)}% (threshold > 3%) and ${angleLabel} ${angle.toFixed(1)}${angleUnit} (threshold > 2${angleUnit}).`;
+  }, [
+    windingOnly,
+    windingZUnbalance,
+    windingAngleUnbalance,
+    zZone,
+    angleZone
+  ]);
 
   const rotorVerdict = useMemo(() => {
-    const inductance = lZone?.unbalance_pct ?? null;
+    const inductance = windingOnly
+      ? windingLUnbalance
+      : lZone?.unbalance_pct ?? null;
     if (inductance == null) return null;
     const bracket = evaluateMcaSeverity(inductance);
     return `Inductance imbalance ${inductance.toFixed(1)}% - ${bracket.clazz} (${bracket.action}); confirm rotor bars with a dynamic-rotation test.`;
-  }, [lZone]);
+  }, [windingOnly, windingLUnbalance, lZone]);
 
   // Load saved records for fusion, prognosis, sign-off and CMMS context
   const {
@@ -232,7 +373,10 @@ export default function McaResultsDashboard({
             Motor Health Matrix (Six Fault Zones)
           </h3>
           <span className="inline-flex rounded border border-cyan-500/30 bg-cyan-500/10 px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-cyan-300 break-words">
-            {barChart?.provenance ?? DIAGNOSE_SAMPLE_DATASET}
+            {barChart?.provenance ??
+              (winding.fromTelemetry
+                ? WINDING_STORED_PROVENANCE
+                : DIAGNOSE_SAMPLE_DATASET)}
           </span>
         </div>
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
@@ -242,7 +386,9 @@ export default function McaResultsDashboard({
             ) : (
               <div className="h-80 w-full flex items-center justify-center rounded-lg border border-dashed border-slate-700 bg-slate-950/40 px-4 text-center">
                 <p className="text-xs text-slate-500">
-                  No fault zone data captured — run an MCA analysis to populate the health matrix.
+                  {winding.fromTelemetry
+                    ? WINDING_NO_GROUPED_BAR
+                    : "No fault zone data captured — run an MCA analysis to populate the health matrix."}
                 </p>
               </div>
             )}
@@ -289,6 +435,33 @@ export default function McaResultsDashboard({
                   ))}
                 </ul>
               </>
+            ) : windingZoneRows.length > 0 ? (
+              <>
+                <p className="text-[11px] text-slate-500">
+                  Max stored phase unbalance:{" "}
+                  <span className="font-mono text-slate-300">
+                    {effectiveImbalance != null
+                      ? `${effectiveImbalance.toFixed(2)}%`
+                      : "not recorded"}
+                  </span>
+                </p>
+                <ul className="space-y-1.5">
+                  {windingZoneRows.map((row) => (
+                    <li
+                      key={row.id}
+                      className="flex items-start justify-between gap-2 text-xs"
+                    >
+                      <span className="text-slate-300">{row.label}</span>
+                      <span className="text-right font-mono text-slate-400 shrink-0">
+                        {row.unbalance != null
+                          ? `${row.unbalance}%`
+                          : "not recorded"}
+                        {row.severity ? ` · ${row.severity.clazz}` : ""}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </>
             ) : (
               <p className="text-xs text-slate-500 italic">
                 No zone status recorded — zone scores appear after a measured MCA run.
@@ -303,7 +476,7 @@ export default function McaResultsDashboard({
         <div className="flex flex-wrap items-center gap-3 mb-5">
           <h3 className="text-lg font-bold text-white">Automated Fault Algorithms</h3>
           <span className="inline-flex rounded border border-cyan-500/30 bg-cyan-500/10 px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-cyan-300 break-words">
-            {DIAGNOSE_SAMPLE_DATASET}
+            {windingOnly ? WINDING_STORED_PROVENANCE : DIAGNOSE_SAMPLE_DATASET}
           </span>
         </div>
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
