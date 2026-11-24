@@ -456,7 +456,7 @@ const POSITIVE_MCA_REGEX =
 const NEGATIVE_MCA_REGEX =
   /\b(ppm|viscosity|cst|hz|rpm|mm\/s|in\/s|wear metals|blackstone|flashpoint)\b/gi;
 
-function passesMcaGate(parsed: Record<string, unknown>): {
+export function passesMcaGate(parsed: Record<string, unknown>): {
   pass: boolean;
   positiveCount: number;
   negativeCount: number;
@@ -487,6 +487,42 @@ function passesMcaGate(parsed: Record<string, unknown>): {
     parts.push("impedance", "inductance", "phase angle");
   }
 
+  // MCA-exclusive marker scan over raw_table headers and parsed.extra keys.
+  // When >= 2 unambiguous MCA-exclusive markers are present, they count as
+  // positive markers and hz/rpm frequency-axis tokens are treated as neutral
+  // (not negative), so a real MCA sweep report is not suppressed by its own
+  // axis. Oil/vibration/MCA-absent payloads without these markers are
+  // unaffected — hz/rpm still count as negative for them.
+  const mcaExclusiveMarkers = new Set<string>();
+  const considerMcaMarker = (token: string): void => {
+    const t = String(token ?? "")
+      .toLowerCase()
+      .replace(/[):]/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+    if (!t) return;
+    if (/(^|[^a-z0-9])(resistance[ _]?(ab|bc|ca))([^a-z0-9]|$)/.test(t)) mcaExclusiveMarkers.add("resistance_ab");
+    else if (/(^|[^a-z0-9])(z[ _]?ohm)([^a-z0-9]|$)/.test(t)) mcaExclusiveMarkers.add("z_ohm");
+    else if (/(^|[^a-z0-9])(l[ _]?mh)([^a-z0-9]|$)/.test(t)) mcaExclusiveMarkers.add("l_mh");
+    else if (/(^|[^a-z0-9])(rotor[ _]?deg)([^a-z0-9]|$)/.test(t)) mcaExclusiveMarkers.add("rotor_deg");
+    else if (/(^|[^a-z0-9])(phase[ _]?angle)([^a-z0-9]|$)/.test(t)) mcaExclusiveMarkers.add("phase_angle");
+    else if (/(^|[^a-z0-9])(fault[ _]?index|f\/i|i\/f)([^a-z0-9]|$)/.test(t)) mcaExclusiveMarkers.add("fault_index");
+  };
+
+  if (Array.isArray(rawTable)) {
+    for (const row of rawTable) {
+      if (!row || typeof row !== "object") continue;
+      const r = row as McaTranscriptionRow;
+      considerMcaMarker(r.header ?? null);
+    }
+  }
+  const parsedExtra = (parsed as { extra?: unknown }).extra;
+  if (parsedExtra && typeof parsedExtra === "object" && !Array.isArray(parsedExtra)) {
+    for (const key of Object.keys(parsedExtra)) considerMcaMarker(key);
+  }
+
+  const mcaExclusivePresent = mcaExclusiveMarkers.size >= 2;
+
   const fullText = parts.join(" ");
 
   const positiveMatches = new Set<string>();
@@ -494,10 +530,22 @@ function passesMcaGate(parsed: Record<string, unknown>): {
   while ((match = POSITIVE_MCA_REGEX.exec(fullText)) !== null) {
     positiveMatches.add(match[0].toLowerCase());
   }
+  // MCA-exclusive markers found in headers/extra keys count as positive
+  // markers so the gate reaches positiveCount >= 2 for real MCA reports.
+  if (mcaExclusivePresent) {
+    for (const marker of mcaExclusiveMarkers) positiveMatches.add(marker);
+  }
   const positiveCount = positiveMatches.size;
 
+  // When MCA-exclusive markers are present, hz/rpm are neutral (frequency-axis
+  // tokens of an MCA sweep). Otherwise hz/rpm remain negative markers that
+  // help reject oil/vibration/MCA-absent payloads.
+  const negativeRegex = mcaExclusivePresent
+    ? /\b(ppm|viscosity|cst|mm\/s|in\/s|wear metals|blackstone|flashpoint)\b/gi
+    : NEGATIVE_MCA_REGEX;
+
   const negativeMatches = new Set<string>();
-  while ((match = NEGATIVE_MCA_REGEX.exec(fullText)) !== null) {
+  while ((match = negativeRegex.exec(fullText)) !== null) {
     negativeMatches.add(match[0].toLowerCase());
   }
   const negativeCount = negativeMatches.size;

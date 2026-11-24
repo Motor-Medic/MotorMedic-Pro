@@ -26,6 +26,7 @@ import type {
   OilReportMetals,
   OilReportOperatingParams
 } from "../types/oilVision";
+import type { McaVisionExtractResult } from "./mcaVisionExtractor";
 import {
   MASTER_VISION_PROMPT,
   type MasterField
@@ -34,6 +35,7 @@ import {
   buildVisionPromptForPurpose,
   type VisionPurpose
 } from "./vision/mcaGroupedBarPrompt";
+import { finalizeMcaFromParses } from "./mcaVisionExtractor";
 
 export const OIL_VISION_API_PATH = "/api/oil-analysis/vision-extract";
 
@@ -985,6 +987,53 @@ function rawTableLooksLikeOil(rows: unknown): boolean {
   return found.size >= 3;
 }
 
+/**
+ * Deterministic MCA-exclusive marker scan for raw_table headers AND parsed.extra keys.
+ *
+ * Returns true only when >= 2 distinct MCA-exclusive markers are present, so a
+ * stray token cannot trigger it. Markers:
+ *   resistance_ab / resistance_bc / resistance_c, z_ohm, l_mh, rotor_deg,
+ *   phase_angle, fault_index / f/i / i/f
+ *
+ * Mirrors rawTableLooksLikeOil but for MCA: this is the deterministic second
+ * path beside an explicit detected_technology: "MCA".
+ */
+function rawTableLooksLikeMca(rows: unknown, extra: unknown): boolean {
+  const found = new Set<string>();
+
+  const consider = (token: string): void => {
+    const t = String(token ?? "")
+      .toLowerCase()
+      .replace(/[):]/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+    if (!t) return;
+    if (/(^|[^a-z0-9])(resistance[ _]?(ab|bc|ca))([^a-z0-9]|$)/.test(t)) found.add("resistance_ab");
+    else if (/(^|[^a-z0-9])(z[ _]?ohm)([^a-z0-9]|$)/.test(t)) found.add("z_ohm");
+    else if (/(^|[^a-z0-9])(l[ _]?mh)([^a-z0-9]|$)/.test(t)) found.add("l_mh");
+    else if (/(^|[^a-z0-9])(rotor[ _]?deg)([^a-z0-9]|$)/.test(t)) found.add("rotor_deg");
+    else if (/(^|[^a-z0-9])(phase[ _]?angle)([^a-z0-9]|$)/.test(t)) found.add("phase_angle");
+    else if (/(^|[^a-z0-9])(fault[ _]?index|f\/i|i\/f)([^a-z0-9]|$)/.test(t)) found.add("fault_index");
+  };
+
+  // Scan raw_table headers.
+  if (Array.isArray(rows)) {
+    for (const raw of rows) {
+      if (!raw || typeof raw !== "object") continue;
+      const row = raw as { header?: string | null };
+      consider(row.header ?? null);
+    }
+  }
+
+  // Scan parsed.extra keys.
+  if (extra && typeof extra === "object" && !Array.isArray(extra)) {
+    const e = extra as Record<string, unknown>;
+    for (const key of Object.keys(e)) consider(key);
+  }
+
+  return found.size >= 2;
+}
+
 // Legacy OIL_VISION_PROMPT retired — the live server path uses MASTER_VISION_PROMPT (verbatim) only.
 
 function stripMarkdownJsonFences(raw: string): string {
@@ -1470,7 +1519,7 @@ export async function extractOilReportFromImageBase64(input: {
   fileName?: string | null;
   models?: string[];
   maxTokens?: number;
-}): Promise<OilVisionExtractResult> {
+}): Promise<OilVisionExtractResult | McaVisionExtractResult> {
   const startTime = logPipelineStart("oilVisionExtractor", {
     fileName: input.fileName || null
   });
@@ -2334,7 +2383,7 @@ export function finalizeOilFromParses(
   parses: MasterVisionParse[],
   lastError: unknown,
   input: { imageBase64: string; fileName?: string | null; models?: string[]; maxTokens?: number }
-): OilVisionExtractResult {
+): OilVisionExtractResult | McaVisionExtractResult {
   const startTime = logPipelineStart("oilVisionExtractor", {
     fileName: input.fileName || null
   });
@@ -2370,7 +2419,24 @@ export function finalizeOilFromParses(
     ? primary.parsed.detected_technology.toUpperCase()
     : null;
   const rawTableRows = (primary.parsed as Record<string, unknown>).raw_table;
+  const parsedExtra = (primary.parsed as Record<string, unknown>).extra;
   const looksLikeOil = rawTableLooksLikeOil(rawTableRows);
+
+  // Deterministic MCA override: when the model labels the report VIBRATION or
+  // UNKNOWN but raw_table headers / extra keys carry unambiguous MCA-exclusive
+  // markers (>= 2), route to the MCA finalizer instead of rejecting as non-OIL.
+  // OIL / THERMO / ULTRASOUND and a true vibration report (no MCA markers) are
+  // untouched — this is a narrow, marker-gated override only.
+  if (
+    (detectedTech === "VIBRATION" || detectedTech === "UNKNOWN") &&
+    rawTableLooksLikeMca(rawTableRows, parsedExtra)
+  ) {
+    console.info(
+      `[vision] mca deterministic override: label was ${detectedTech ?? "null"}, MCA markers present`
+    );
+    return finalizeMcaFromParses(parses, lastError, input);
+  }
+
   const autoFillAllowed = detectedTech === "OIL" || looksLikeOil;
   if (!autoFillAllowed) {
     logPipelineFail(

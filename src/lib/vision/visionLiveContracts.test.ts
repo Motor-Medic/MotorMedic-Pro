@@ -22,6 +22,7 @@ import {
   type MasterVisionParse
 } from "../oilVisionExtractor";
 import { finalizeMcaFromParses } from "../mcaVisionExtractor";
+import type { OilReportData } from "../../types/oilVision";
 import {
   MCA_BAR_CHART_PROVENANCE,
   type McaBarChartRecord
@@ -68,19 +69,23 @@ describe("SLICE-VISION-LIVE-2 recorded oil tabular replay", () => {
     if (!outcome.success) return;
 
     const data = outcome.data;
+    if (!data || data.detectedTechnology !== "OIL") {
+      throw new Error(`expected oil result, got ${JSON.stringify(outcome.data)}`);
+    }
+    const oilData = data as OilReportData;
     // Measured Results column — NOT the 100/50/30/25/15 limit column.
-    expect(data.metals.iron).toBe(10);
-    expect(data.metals.copper).toBe(5);
-    expect(data.metals.chromium).toBe(1);
-    expect(data.metals.lead).toBe(2);
-    expect(data.metals.aluminum).toBe(3);
-    expect(data.metals.silicon).toBe(8);
-    expect(data.metals.tin).toBe(1);
-    expect(data.fluidProperties.viscosity40C).toBe(46);
-    expect(data.fluidProperties.acidNumber).toBe(1.2);
-    expect(data.fluidProperties.oxidation).toBe(0.11);
-    expect(data.metals.iron).not.toBe(100);
-    expect(data.metals.copper).not.toBe(50);
+    expect(oilData.metals.iron).toBe(10);
+    expect(oilData.metals.copper).toBe(5);
+    expect(oilData.metals.chromium).toBe(1);
+    expect(oilData.metals.lead).toBe(2);
+    expect(oilData.metals.aluminum).toBe(3);
+    expect(oilData.metals.silicon).toBe(8);
+    expect(oilData.metals.tin).toBe(1);
+    expect(oilData.fluidProperties.viscosity40C).toBe(46);
+    expect(oilData.fluidProperties.acidNumber).toBe(1.2);
+    expect(oilData.fluidProperties.oxidation).toBe(0.11);
+    expect(oilData.metals.iron).not.toBe(100);
+    expect(oilData.metals.copper).not.toBe(50);
 
     // Provenance: the recorded rung/model is what the payload reports.
     expect(data.model).toBe(recorded.model);
