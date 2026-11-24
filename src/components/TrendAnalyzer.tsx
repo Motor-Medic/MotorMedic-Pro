@@ -3205,6 +3205,27 @@ export default function TrendAnalyzer({
 
   const hasMcaGwData = hasMcaSsotGroundwall(mcaRecord) || mcaGwResult.hasData;
 
+  /** Presence of stored groundwall fields (absent vs recorded-zero distinction). */
+  const mcaGwFieldPresence = useMemo(() => {
+    const gw = mcaRecord.groundwall;
+    return {
+      ir1mPresent: gw.ir_1m != null,
+      ir30sPresent: gw.ir_30s != null,
+      ir10mPresent: gw.ir_10m != null,
+      testVoltagePresent: gw.test_voltage != null,
+      windingTempPresent: gw.winding_temp_c != null,
+      reportPiPresent: gw.pi != null,
+      reportDarPresent: gw.dar != null
+    };
+  }, [mcaRecord.groundwall]);
+
+  /** Honesty provenance vocabulary for groundwall metrics. */
+  const GW_PROV_RECORDED = "recorded";
+  const gwProvDerived = (formula: string): string =>
+    `derived from stored values (${formula})`;
+  const gwProvWithheld = (field: string): string => `withheld - missing ${field}`;
+  const gwProvBlocked = (check: string): string => `blocked - ${check}`;
+
   const mcaExtractLoaded =
     mcaRecord.meta.source === "pdf" || mcaRecord.meta.source === "vision";
   const mcaMetaSource = mcaRecord.meta.source;
@@ -9465,6 +9486,19 @@ export default function TrendAnalyzer({
                         : ""}
                     </p>
                   </div>
+
+                  {/* Readiness banner — composed only from stored fields */}
+                  <div
+                    className="mt-3 rounded-xl border border-slate-700 bg-slate-900/60 px-3 py-2 text-xs text-slate-300"
+                  >
+                    <p className="font-semibold text-slate-200 mb-1">
+                      Readiness
+                    </p>
+                    <p className="leading-relaxed">
+                      {gwReadinessBanner(mcaGwFieldPresence, mcaGwResult, mcaGwVoltageGuard)}
+                    </p>
+                  </div>
+
                   <div className="flex flex-wrap items-center gap-2">
                     <input
                       ref={mcaPdfInputRef}
@@ -9710,9 +9744,18 @@ export default function TrendAnalyzer({
                       : "IR (raw, uncorrected)"}
                   </p>
                   <p className="text-2xl font-bold text-amber-400 font-mono">
-                    {hasMcaGwData
-                      ? `${mcaGwResult.ir40MOmega.toFixed(1)} MΩ`
-                      : "---"}
+                    {!mcaGwFieldPresence.ir1mPresent
+                      ? "---"
+                      : `${mcaGwResult.ir40MOmega.toFixed(1)} MΩ`}
+                  </p>
+                  <p className="text-[10px] text-slate-500 mt-1">
+                    {!mcaGwFieldPresence.ir1mPresent
+                      ? gwProvWithheld("IR 1m")
+                      : !mcaGwResult.dataQuality.valid
+                        ? gwProvBlocked("IR data quality")
+                        : !mcaGwFieldPresence.windingTempPresent
+                          ? GW_PROV_RECORDED
+                          : gwProvDerived("R40 = kt × R_T")}
                   </p>
                   {hasMcaGwData ? (
                     mcaGwResult.irIeeePass != null &&
@@ -9763,7 +9806,11 @@ export default function TrendAnalyzer({
                     Polarization Index (PI)
                   </p>
                   <p className="text-2xl font-bold text-amber-400 font-mono">
-                    {hasMcaGwData && mcaGwResult.pi != null
+                    {mcaGwResult.pi != null &&
+                    (mcaGwFieldPresence.reportPiPresent ||
+                      (mcaGwFieldPresence.ir10mPresent &&
+                        mcaGwFieldPresence.ir1mPresent &&
+                        mcaGwResult.dataQuality.valid))
                       ? mcaGwResult.pi.toFixed(2)
                       : "---"}
                     {hasMcaGwData &&
