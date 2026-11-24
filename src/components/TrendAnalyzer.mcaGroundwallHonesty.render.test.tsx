@@ -379,3 +379,70 @@ describe("SLICE-GW-2 layout + safety UX", () => {
     expect(body).not.toMatch(/merged number/i);
   });
 });
+
+describe("SLICE-GW-4 sentinel presence + restore GW-1 curve checklist", () => {
+  it("(a) sentinel record: dashes everywhere, no 0.0 MΩ / 0.00 µA / recorded, banner lists all four gaps, checklist all missing", async () => {
+    rows = [mcaRow({})];
+    await openGroundwallTab();
+
+    const body = document.body.textContent ?? "";
+
+    // Leakage value shows dashes
+    expect(screen.getByTestId("mca-gw-leakage-value").textContent).toBe("---");
+
+    // No "0.0 MΩ", no "0.00 µA" anywhere
+    expect(body).not.toContain("0.0 MΩ");
+    expect(body).not.toContain("0.00 µA");
+
+    // The absent message is "withheld - not recorded" (not a "recorded" provenance label)
+    expect(body).toContain("withheld - not recorded");
+
+    // Banner lists all four gaps (30s/1m/10m + winding temp) + ceiling blocked
+    expect(body).toContain("IR 30s not recorded — gap");
+    expect(body).toContain("IR 1m not recorded — gap");
+    expect(body).toContain("IR 10m not recorded — gap");
+    expect(body).toContain("Winding temp not recorded — gap");
+    expect(body).toContain("Ceiling: blocked");
+    expect(body).toContain("Partial");
+
+    // Curve checklist: all ticks missing
+    expect(body).toContain("IR 30s");
+    expect(body).toContain("IR 1m");
+    expect(body).toContain("IR 10m");
+    const missingCount = (body.match(/missing/g) ?? []).length;
+    expect(missingCount).toBeGreaterThanOrEqual(3);
+  });
+
+  it("(b) genuine recorded-zero: IR card shows 0.0 'recorded', leakage 'blocked - division by zero'", async () => {
+    rows = [mcaRow({ ir1mMOmega: 0, testVoltageV: 250, insulationClass: "F" })];
+    await openGroundwallTab();
+
+    const body = document.body.textContent ?? "";
+    expect(body).toContain("0.0 MΩ");
+    expect(body).toContain("recorded");
+    expect(screen.getByTestId("mca-gw-leakage-caveat").textContent).toContain(
+      "blocked - division by zero (IR 1m recorded 0)"
+    );
+    expect(screen.getByTestId("mca-gw-leakage-value").textContent).toBe("---");
+  });
+
+  it("(c) positive-IR record: numeric derived leakage with derived label", async () => {
+    rows = [
+      mcaRow({
+        ir30sMOmega: 2,
+        ir1mMOmega: 4,
+        ir10mMOmega: 8,
+        testVoltageV: 250,
+        insulationClass: "F"
+      })
+    ];
+    await openGroundwallTab();
+
+    expect(screen.getByTestId("mca-gw-leakage-value").textContent).toBe(
+      "62.50 μA"
+    );
+    expect(screen.getByTestId("mca-gw-leakage-caveat").textContent).toContain(
+      "Derived from 1m IR (V/R)"
+    );
+  });
+});

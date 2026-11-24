@@ -3110,10 +3110,15 @@ export default function TrendAnalyzer({
     [mcaWindingParams, mcaWindingResult, hasMcaWindingData]
   );
 
-  const mcaGwSnapshot = useMemo(
-    () => mcaGroundwallFromSsot(mcaRecord.groundwall),
-    [mcaRecord.groundwall]
-  );
+  const mcaGwSnapshot = useMemo(() => {
+    const base = mcaGroundwallFromSsot(mcaRecord.groundwall);
+    // Groundwall data counts as telemetry-sourced only when the domain was
+    // populated from a telemetry record (not manual/PDF/vision entry).
+    const fromTelemetry =
+      mcaRecord.meta.source === "telemetry" &&
+      Object.keys(mcaRecord.groundwall).length > 0;
+    return { ...base, fromTelemetry };
+  }, [mcaRecord.groundwall, mcaRecord.meta.source]);
 
   /**
    * Nameplate voltage is stored on the component kinematics (and, for newer
@@ -3222,43 +3227,49 @@ export default function TrendAnalyzer({
 
   const hasMcaGwData = hasMcaSsotGroundwall(mcaRecord) || mcaGwResult.hasData;
 
+  /**
+   * Presence helper: a groundwall metric counts as recorded ONLY when it arrived
+   * via telemetry, the field is non-null, and it is not the absent-sentinel
+   * (ir30s/1m/10m equal to 0 while fromTelemetry is false). A genuine recorded
+   * zero (fromTelemetry true, value 0) is still recorded.
+   */
+  const gwIsRecorded = useCallback(
+    (value: number | null | undefined): boolean =>
+      mcaGwSnapshot.fromTelemetry && value != null,
+    [mcaGwSnapshot.fromTelemetry]
+  );
+
   /** Presence of stored groundwall fields (absent vs recorded-zero distinction). */
   const mcaGwFieldPresence = useMemo(() => {
-    const gw = mcaRecord.groundwall;
     return {
-      ir1mPresent: gw.ir_1m != null,
-      ir30sPresent: gw.ir_30s != null,
-      ir10mPresent: gw.ir_10m != null,
-      testVoltagePresent: gw.test_voltage != null,
-      windingTempPresent: gw.winding_temp_c != null,
-      reportPiPresent: gw.pi != null,
-      reportDarPresent: gw.dar != null
+      ir1mPresent: gwIsRecorded(mcaGwSnapshot.ir1mMOmega),
+      ir30sPresent: gwIsRecorded(mcaGwSnapshot.ir30sMOmega),
+      ir10mPresent: gwIsRecorded(mcaGwSnapshot.ir10mMOmega),
+      testVoltagePresent: gwIsRecorded(mcaGwSnapshot.testVoltageV),
+      windingTempPresent: gwIsRecorded(mcaGwSnapshot.windingTempC),
+      reportPiPresent: gwIsRecorded(mcaGwSnapshot.reportPi),
+      reportDarPresent: gwIsRecorded(mcaGwSnapshot.reportDar)
     };
-  }, [mcaRecord.groundwall]);
+  }, [mcaGwSnapshot, gwIsRecorded]);
 
   /** Readiness banner composed only from stored fields. */
   const gwReadinessBanner = (
     presence: {
+      ir30sPresent: boolean;
       ir1mPresent: boolean;
       ir10mPresent: boolean;
-      testVoltagePresent: boolean;
       windingTempPresent: boolean;
     },
     result: { dataQuality: { valid: boolean } },
     guard: { applicable: boolean }
   ) => {
-    const irMissing = !presence.ir1mPresent;
-    const testVoltageMissing = !presence.testVoltagePresent;
-    const tempMissing = !presence.windingTempPresent;
-    const classMissing = !mcaGwSnapshot.insulationClass;
-    const noVoltageRating = !mcaRatedVoltageV;
-
     const bullets: string[] = [];
-    if (irMissing) bullets.push("IR 1m not stored — verdict withheld");
-    if (testVoltageMissing) bullets.push("Test voltage not stored — leakage & ceiling guard omitted");
-    if (tempMissing) bullets.push("Winding temp not stored — IR shown uncorrected (kt=1)");
-    if (classMissing) bullets.push("Insulation class not stored — Class F assumed for PI minimum");
-    if (noVoltageRating) bullets.push("Nameplate voltage not stored — IEEE 43 verdict unavailable");
+    if (!presence.ir30sPresent) bullets.push("IR 30s not recorded — gap");
+    if (!presence.ir1mPresent) bullets.push("IR 1m not recorded — gap");
+    if (!presence.ir10mPresent) bullets.push("IR 10m not recorded — gap");
+    if (!presence.windingTempPresent) bullets.push("Winding temp not recorded — gap");
+
+    const ceiling = guard.applicable ? "verified" : "blocked";
 
     if (!result.dataQuality.valid) {
       return (
@@ -3301,6 +3312,9 @@ export default function TrendAnalyzer({
             <li key={i}>{b}</li>
           ))}
         </ul>
+        <p className="text-[10px] text-slate-400 mt-1">
+          Ceiling: {ceiling}
+        </p>
       </>
     );
   };
@@ -9573,18 +9587,6 @@ export default function TrendAnalyzer({
                     </p>
                   </div>
 
-                  {/* Readiness banner — composed only from stored fields */}
-                  <div
-                    className="mt-3 rounded-xl border border-slate-700 bg-slate-900/60 px-3 py-2 text-xs text-slate-300"
-                  >
-                    <p className="font-semibold text-slate-200 mb-1">
-                      Readiness
-                    </p>
-                    <p className="leading-relaxed">
-                      {gwReadinessBanner(mcaGwFieldPresence, mcaGwResult, mcaGwVoltageGuard)}
-                    </p>
-                  </div>
-
                   {/* Section A — Setup & Safety */}
                   <div className="mb-6 rounded-xl border border-amber-700/40 bg-amber-500/5 px-4 py-3">
                     <p className="text-[10px] font-bold uppercase tracking-widest text-slate-500 mb-3">
@@ -9766,6 +9768,18 @@ export default function TrendAnalyzer({
                 </div>
               )}
 
+              {/* Readiness banner — composed only from stored fields */}
+              <div
+                className="mt-3 rounded-xl border border-slate-700 bg-slate-900/60 px-3 py-2 text-xs text-slate-300"
+              >
+                <p className="font-semibold text-slate-200 mb-1">
+                  Readiness
+                </p>
+                <p className="leading-relaxed">
+                  {gwReadinessBanner(mcaGwFieldPresence, mcaGwResult, mcaGwVoltageGuard)}
+                </p>
+              </div>
+
               {hasMcaGwData && !mcaGwResult.dataQuality.valid && (
                 <div
                   data-testid="mca-gw-data-quality-warning"
@@ -9886,7 +9900,7 @@ export default function TrendAnalyzer({
                   </p>
                   <p className="text-[10px] text-slate-500 mt-1">
                     {!mcaGwFieldPresence.ir1mPresent
-                      ? gwProvWithheld("IR 1m")
+                      ? "withheld - not recorded"
                       : !mcaGwResult.dataQuality.valid
                         ? gwProvBlocked("IR data quality")
                         : !mcaGwFieldPresence.windingTempPresent
@@ -10010,6 +10024,8 @@ export default function TrendAnalyzer({
                   >
                     {hasMcaGwData &&
                     mcaGwResult.dataQuality.valid &&
+                    gwIsRecorded(mcaGwSnapshot.ir1mMOmega) &&
+                    mcaGwSnapshot.ir1mMOmega > 0 &&
                     mcaGwSnapshot.testVoltageV > 0
                       ? `${mcaGwResult.leakageCurrentUA.toFixed(2)} μA`
                       : "---"}
@@ -10021,9 +10037,13 @@ export default function TrendAnalyzer({
                     {hasMcaGwData
                       ? !mcaGwResult.dataQuality.valid
                         ? "Suppressed by data-quality gate — derived from the same suspect 1m IR (V/R)"
-                        : mcaGwSnapshot.testVoltageV > 0
-                          ? `Derived from 1m IR (V/R) @ ${mcaGwSnapshot.testVoltageV} V DC — not an independent leakage measurement`
-                          : "Derived from 1m IR (V/R) — requires a test voltage"
+                        : !gwIsRecorded(mcaGwSnapshot.ir1mMOmega)
+                          ? "withheld - missing IR 1m"
+                          : mcaGwSnapshot.ir1mMOmega === 0
+                            ? "blocked - division by zero (IR 1m recorded 0)"
+                            : mcaGwSnapshot.testVoltageV > 0
+                              ? `Derived from 1m IR (V/R) @ ${mcaGwSnapshot.testVoltageV} V DC — not an independent leakage measurement`
+                              : "Derived from 1m IR (V/R) — requires a test voltage"
                       : "Awaiting Data · derived from 1m IR (V/R)"}
                   </p>
                 </div>
@@ -10167,11 +10187,47 @@ export default function TrendAnalyzer({
                       </LineChart>
                     </ResponsiveContainer>
                   ) : (
-                    <div className="h-full flex flex-col items-center justify-center text-center px-6 border border-dashed border-amber-500/20 rounded-lg bg-slate-950/40">
+                    <div className="h-full flex flex-col items-center justify-center text-center px-6 border border-dashed border-amber-500/20 rounded-lg bg-slate-950/40 gap-2">
                       <Shield className="h-6 w-6 text-amber-500/50 mb-2" />
-                      <p className="text-sm text-slate-400">
-                        Upload PDF or enter values to view curve
+                      <p className="text-sm text-slate-400 mb-3">
+                        Polarization curve inputs
                       </p>
+                      <div className="grid grid-cols-3 gap-2 text-xs">
+                        <div className="flex flex-col items-center gap-0.5">
+                          <span className="text-slate-400">IR 30s</span>
+                          {gwIsRecorded(mcaGwSnapshot.ir30sMOmega) ? (
+                            <Check className="h-3 w-3 text-emerald-400" />
+                          ) : (
+                            <span className="text-slate-600">missing</span>
+                          )}
+                        </div>
+                        <div className="flex flex-col items-center gap-0.5">
+                          <span className="text-slate-400">IR 1m</span>
+                          {gwIsRecorded(mcaGwSnapshot.ir1mMOmega) ? (
+                            <Check className="h-3 w-3 text-emerald-400" />
+                          ) : (
+                            <span className="text-slate-600">missing</span>
+                          )}
+                        </div>
+                        <div className="flex flex-col items-center gap-0.5">
+                          <span className="text-slate-400">IR 10m</span>
+                          {gwIsRecorded(mcaGwSnapshot.ir10mMOmega) ? (
+                            <Check className="h-3 w-3 text-emerald-400" />
+                          ) : (
+                            <span className="text-slate-600">missing</span>
+                          )}
+                        </div>
+                        {mcaGwResult.tempCorrected && (
+                          <div className="flex flex-col items-center gap-0.5">
+                            <span className="text-slate-400">Winding temp</span>
+                            {gwIsRecorded(mcaGwSnapshot.windingTempC) ? (
+                              <Check className="h-3 w-3 text-emerald-400" />
+                            ) : (
+                              <span className="text-slate-600">missing</span>
+                            )}
+                          </div>
+                        )}
+                      </div>
                     </div>
                   )}
                 </div>
