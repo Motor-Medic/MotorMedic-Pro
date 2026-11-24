@@ -184,7 +184,12 @@ describe("SLICE-AG Groundwall render honesty", () => {
     expect(leakage.textContent).toContain("Suppressed");
     expect(screen.getByTestId("mca-gw-leakage-value").textContent).toBe("---");
 
-    expect(screen.queryByTestId("mca-gw-voltage-guard")).toBeNull();
+    // GW-3c: no nameplate voltage stored → cannot-verify banner; no kV figure in this output
+    const guard = screen.getByTestId("mca-gw-voltage-guard");
+    expect(guard.textContent).toContain("cannot verify - nameplate kV not stored");
+    const body = document.body.textContent ?? "";
+    expect(body).not.toContain("0.46 kV");
+    expect(body).not.toContain("1.46 M");
 
     const drawer = screen.getByTestId("mca-gw-kt-drawer");
     expect(drawer.textContent).toContain("R40 = kt");
@@ -205,6 +210,7 @@ describe("SLICE-AG Groundwall render honesty", () => {
     expect(guard.textContent).toContain("exceeded");
     expect(guard.textContent).toContain("IEEE 43 maximum 500 V DC");
     expect(guard.textContent).toContain("0.46 kV");
+    expect(guard.textContent).toContain("nameplate (stored: kinematics)");
 
     const badge = screen.getByTestId("mca-gw-threshold-badge");
     expect(badge.textContent).toContain("IEEE 43 PASS");
@@ -217,9 +223,12 @@ describe("SLICE-AG Groundwall render honesty", () => {
     expect(screen.queryByText(/Do not energize/i)).toBeNull();
   });
 
-  it("omits the voltage guard and the verdict when nameplate voltage is absent", async () => {
+  it("renders 'cannot verify - nameplate kV not stored' when nameplate voltage is absent", async () => {
     rows = [mcaRow(VALID_IR)];
     await openGroundwallTab();
+
+    const guard = await screen.findByTestId("mca-gw-voltage-guard");
+    expect(guard.textContent).toContain("cannot verify - nameplate kV not stored");
 
     const badge = await screen.findByTestId("mca-gw-threshold-badge");
     expect(badge.textContent).toContain("No IEEE 43 verdict");
@@ -228,8 +237,43 @@ describe("SLICE-AG Groundwall render honesty", () => {
     const provenance = screen.getByTestId("mca-gw-threshold-provenance");
     expect(provenance.textContent).toContain("No nameplate voltage stored");
 
-    expect(screen.queryByTestId("mca-gw-voltage-guard")).toBeNull();
+    const body = document.body.textContent ?? "";
+    expect(body).not.toContain("0.46 kV");
+    expect(body).not.toContain("1.46 M");
+
     expect(screen.queryByText(/Do not energize/i)).toBeNull();
+  });
+
+  it("badges 'withheld - missing IR readings' (not 'nameplate voltage not stored') when kV is stored via kinematics but IR is absent", async () => {
+    saveEquipmentStore(storeWithVoltage("460 V"));
+    rows = [mcaRow({ insulationClass: "F", testVoltageV: 250 })];
+    await openGroundwallTab();
+
+    const guard = screen.getByTestId("mca-gw-voltage-guard");
+    expect(guard.textContent).toContain("0.46 kV");
+    expect(guard.textContent).toContain("nameplate (stored: kinematics)");
+
+    const badge = screen.getByTestId("mca-gw-threshold-badge");
+    expect(badge.textContent).toContain("withheld - missing IR readings");
+    expect(badge.textContent).not.toContain("nameplate voltage not stored");
+  });
+
+  it("GW-3c consistency: no fixture state renders a kV figure together with 'nameplate voltage not stored'", async () => {
+    const states: Array<{ store: EquipmentStore; row: Row }> = [
+      { store: storeWithVoltage("460 V"), row: mcaRow({ insulationClass: "F", testVoltageV: 250 }) },
+      { store: storeWithVoltage("460 V"), row: mcaRow(VALID_IR) },
+      { store: storeWithVoltage(), row: mcaRow(VALID_IR) }
+    ];
+    for (const { store, row } of states) {
+      saveEquipmentStore(store);
+      rows = [row];
+      cleanup();
+      await openGroundwallTab();
+      const body = document.body.textContent ?? "";
+      expect(
+        !(body.includes("0.46 kV") && body.includes("nameplate voltage not stored"))
+      ).toBe(true);
+    }
   });
 });
 

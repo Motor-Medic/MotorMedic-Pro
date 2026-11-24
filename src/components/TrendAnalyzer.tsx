@@ -3118,8 +3118,10 @@ export default function TrendAnalyzer({
   /**
    * Nameplate voltage is stored on the component kinematics (and, for newer
    * saves, in MCA groundwall telemetry). Never inferred from test voltage.
+   * nameplateKvSource records which store supplied the value so the ceiling
+   * banner can disclose it without guessing.
    */
-  const mcaRatedVoltageV = useMemo(() => {
+  const mcaRatedVoltage = useMemo(() => {
     // Use the selected component; when the asset has exactly one component
     // its stored kinematics are unambiguous. Never pick among several.
     const component =
@@ -3131,18 +3133,33 @@ export default function TrendAnalyzer({
       string,
       unknown
     > | null;
-    return parseRatedVoltageVolts(
+    const raw =
       mcaRecord.groundwall.rated_voltage_v ??
-        mcaGwSnapshot.ratedVoltageV ??
-        kinematics?.voltage ??
-        null
-    );
+      mcaGwSnapshot.ratedVoltageV ??
+      kinematics?.voltage ??
+      null;
+    let nameplateKvSource: "record" | "snapshot" | "kinematics" | null = null;
+    if (raw != null) {
+      nameplateKvSource =
+        mcaRecord.groundwall.rated_voltage_v != null
+          ? "record"
+          : mcaGwSnapshot.ratedVoltageV != null
+            ? "snapshot"
+            : "kinematics";
+    }
+    return {
+      value: parseRatedVoltageVolts(raw),
+      source: nameplateKvSource
+    };
   }, [
     selectedComp,
     selectedAsset,
     mcaRecord.groundwall.rated_voltage_v,
     mcaGwSnapshot.ratedVoltageV
   ]);
+
+  const mcaRatedVoltageV = mcaRatedVoltage.value;
+  const nameplateKvSource = mcaRatedVoltage.source;
 
   const mcaGwResult = useMemo(() => {
     const computed = calculateGroundwallInsulation({
@@ -9591,7 +9608,7 @@ export default function TrendAnalyzer({
                       </div>
                     )}
 
-                    {mcaGwVoltageGuard.applicable && (
+                    {(mcaGwVoltageGuard.applicable || mcaRatedVoltageV == null) && (
                       <div
                         data-testid="mca-gw-voltage-guard"
                         className={`mb-3 rounded-xl border px-4 py-3 ${
@@ -9607,21 +9624,33 @@ export default function TrendAnalyzer({
                               : "text-slate-200"
                           }`}
                         >
-                          IEEE 43 test-voltage ceiling{" "}
-                          {mcaGwVoltageGuard.overVoltage ? "exceeded" : "check"}
+                          {mcaRatedVoltageV != null
+                            ? `IEEE 43 test-voltage ceiling ${
+                                mcaGwVoltageGuard.overVoltage
+                                  ? "exceeded"
+                                  : "check"
+                              }`
+                            : "cannot verify - nameplate kV not stored"}
                         </p>
-                        <p
-                          className={`text-xs mt-1 ${
-                            mcaGwVoltageGuard.overVoltage
-                              ? "text-red-100/80"
-                              : "text-slate-400"
-                          }`}
-                        >
-                          {mcaGwVoltageGuard.message}
-                        </p>
-                        <p className="text-[10px] text-slate-500 mt-1">
-                          {mcaGwVoltageGuard.provenance}
-                        </p>
+                        {mcaRatedVoltageV != null && (
+                          <>
+                            <p
+                              className={`text-xs mt-1 ${
+                                mcaGwVoltageGuard.overVoltage
+                                  ? "text-red-100/80"
+                                  : "text-slate-400"
+                              }`}
+                            >
+                              {mcaGwVoltageGuard.message}
+                            </p>
+                            <p className="text-[10px] text-slate-500 mt-1">
+                              {mcaGwVoltageGuard.provenance}
+                            </p>
+                            <p className="text-[10px] text-slate-500 mt-1">
+                              nameplate (stored: {nameplateKvSource})
+                            </p>
+                          </>
+                        )}
                       </div>
                     )}
 
@@ -9883,9 +9912,13 @@ export default function TrendAnalyzer({
                         data-testid="mca-gw-threshold-badge"
                         className="mt-2 inline-flex px-2 py-0.5 rounded border text-[10px] font-bold tracking-wide bg-slate-800/80 border-slate-700 text-slate-400"
                       >
-                        {mcaGwResult.dataQuality.valid
-                          ? "No IEEE 43 verdict — nameplate voltage not stored"
-                          : "IEEE 43 verdict withheld — IR data quality"}
+                        {mcaRatedVoltageV == null
+                          ? mcaGwResult.dataQuality.valid
+                            ? "No IEEE 43 verdict — nameplate voltage not stored"
+                            : "IEEE 43 verdict withheld — IR data quality"
+                          : !mcaGwResult.dataQuality.valid
+                            ? "IEEE 43 verdict withheld — IR data quality"
+                            : "withheld - missing IR readings"}
                       </span>
                     )
                   ) : (
