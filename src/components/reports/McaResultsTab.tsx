@@ -27,6 +27,7 @@ import {
   extractMcaBarChartFromSaved,
 } from "../../lib/mca/mcaPersistence";
 import { percentUnbalance } from "../../lib/mca/windingBalanceCalculator";
+import { deriveMcaSixFaultZones } from "../../lib/mca/mcaBarChart";
 import McaSixFaultZoneMatrix from "./McaSixFaultZoneMatrix";
 
 export interface McaResultsTabProps {
@@ -110,10 +111,30 @@ export default function McaResultsTab({ selectedAnalysis }: McaResultsTabProps) 
     return maxUb;
   }, [winding]);
 
+  // --- Grouped-bar fallback (same tested derivation as the six-zone matrix) ---
+  const barChartZones = useMemo(
+    () => (barChart ? deriveMcaSixFaultZones(barChart) : []),
+    [barChart],
+  );
+  const barChartImbalance = useMemo(() => {
+    const u = barChartZones
+      .map((z) => z.unbalance_pct)
+      .filter((n): n is number => typeof n === "number");
+    return u.length ? Math.max(...u) : null;
+  }, [barChartZones]);
+
+  // Single effective source: stored -> winding triplets -> grouped-bar zones.
+  // Provenance stays a label; the bar-chart fallback is additive and only
+  // fills the hole where the printed table left the winding triplets empty.
+  const effectiveImbalance =
+    storedImbalance ?? computedImbalance ?? barChartImbalance;
+
   // --- Audit verdict ---
   const audit = useMemo(() => {
-    if (storedImbalance == null && computedImbalance == null)
+    if (effectiveImbalance == null)
       return "imbalance unavailable - per-phase values not recorded";
+    if (storedImbalance == null && computedImbalance == null)
+      return `derived from grouped-bar zones (${effectiveImbalance.toFixed(1)}%)`;
     if (storedImbalance == null)
       return `derived from phase values (${computedImbalance?.toFixed(1)}%)`;
     if (computedImbalance == null)
@@ -121,17 +142,15 @@ export default function McaResultsTab({ selectedAnalysis }: McaResultsTabProps) 
     return Math.abs(storedImbalance - computedImbalance) < 0.05
       ? "stored matches computed"
       : `stored (${storedImbalance.toFixed(1)}%) vs computed (${computedImbalance.toFixed(1)}%) - stored uses different definition`;
-  }, [storedImbalance, computedImbalance]);
+  }, [storedImbalance, computedImbalance, effectiveImbalance]);
 
   // --- Bracket classification ---
   const bracket = useMemo(
     () =>
-      storedImbalance != null
-        ? evaluateMcaSeverity(storedImbalance)
-        : computedImbalance != null
-          ? evaluateMcaSeverity(computedImbalance)
-          : null,
-    [storedImbalance, computedImbalance],
+      effectiveImbalance != null
+        ? evaluateMcaSeverity(effectiveImbalance)
+        : null,
+    [effectiveImbalance],
   );
 
   // --- PI interpretation ---
@@ -278,17 +297,17 @@ export default function McaResultsTab({ selectedAnalysis }: McaResultsTabProps) 
             </p>
             <p
               className={`text-sm font-mono font-bold mt-0.5 ${
-                storedImbalance != null
-                  ? storedImbalance > 4
+                effectiveImbalance != null
+                  ? effectiveImbalance > 4
                     ? "text-red-400"
-                    : storedImbalance > 2
+                    : effectiveImbalance > 2
                       ? "text-amber-400"
                       : "text-white"
                   : "text-slate-500 italic"
               }`}
             >
-              {storedImbalance != null
-                ? `${storedImbalance.toFixed(1)}%`
+              {effectiveImbalance != null
+                ? `${effectiveImbalance.toFixed(1)}%`
                 : "not recorded"}
             </p>
           </div>
@@ -350,7 +369,7 @@ export default function McaResultsTab({ selectedAnalysis }: McaResultsTabProps) 
             <p className="text-xs font-bold text-slate-300 uppercase tracking-widest mb-1">
               MCA Severity Evaluation
             </p>
-            {storedImbalance == null && computedImbalance == null ? (
+            {effectiveImbalance == null ? (
               <p className="text-xs text-slate-400 italic">
                 imbalance unavailable - per-phase values not recorded; no
                 severity class claimed.
@@ -358,7 +377,7 @@ export default function McaResultsTab({ selectedAnalysis }: McaResultsTabProps) 
             ) : bracket ? (
               <>
                 <p className="text-xs text-slate-300">
-                  {(storedImbalance ?? computedImbalance)?.toFixed(1)}%:{" "}
+                  {effectiveImbalance.toFixed(1)}%:{" "}
                   <span
                     className={`inline-block rounded border px-1.5 py-0.5 text-[9px] font-bold uppercase ${sevTone(bracket.clazz)}`}
                   >

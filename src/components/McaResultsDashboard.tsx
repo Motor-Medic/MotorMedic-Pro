@@ -1,8 +1,11 @@
-import React from "react";
+import React, { useMemo } from "react";
 import CmmsPayloadBridge from "./diagnostics/CmmsPayloadBridge";
 import { useDiagnosticsIntelligence } from "../lib/diagnostics/useDiagnosticsIntelligence";
 import McaSixFaultZoneMatrix from "./reports/McaSixFaultZoneMatrix";
-import type { McaBarChartRecord } from "../lib/mca/mcaBarChart";
+import {
+  deriveMcaSixFaultZones,
+  type McaBarChartRecord
+} from "../lib/mca/mcaBarChart";
 import {
   MCA_IR_CITATION,
   MCA_DEFAULT_SCORE_PROVENANCE,
@@ -10,7 +13,8 @@ import {
   DIAGNOSE_NOT_RECORDED,
   DIAGNOSE_NOT_RECORDED_FOR_ASSET,
   DIAGNOSE_NORMALIZATION_NOT_APPLIED,
-  DIAGNOSE_SAMPLE_DATASET
+  DIAGNOSE_SAMPLE_DATASET,
+  evaluateMcaSeverity
 } from "../lib/maintenance/prescriptiveDictionary";
 
 const NEUTRAL_BADGE_CLASS =
@@ -108,6 +112,48 @@ export default function McaResultsDashboard({
   const motorHP: number | null = null;
   const recommendReplace = motorHP != null && motorHP < 100;
 
+  // Grouped-bar stored values are the same source the six-zone matrix reads.
+  // Computed locally on purpose: the tab and dashboard stay siblings with no
+  // new import edge or shared-state module between them.
+  const barChartZones = useMemo(
+    () => (barChart ? deriveMcaSixFaultZones(barChart) : []),
+    [barChart]
+  );
+  const barChartImbalance = useMemo(() => {
+    const values = barChartZones
+      .map((zone) => zone.unbalance_pct)
+      .filter((n): n is number => typeof n === "number");
+    return values.length ? Math.max(...values) : null;
+  }, [barChartZones]);
+  const effectiveImbalance = barChartImbalance;
+  const zZone = barChartZones.find((zone) => zone.id === "zone-z-0");
+  const angleZone = barChartZones.find((zone) => zone.id === "zone-angle-0");
+  const lZone = barChartZones.find((zone) => zone.id === "zone-l-0");
+
+  const statorVerdict = useMemo(() => {
+    const impedance = zZone?.unbalance_pct ?? null;
+    const angle = angleZone?.unbalance_pct ?? null;
+    if (impedance == null && angle == null) return null;
+    if (impedance == null || angle == null) {
+      const present =
+        impedance != null
+          ? `impedance imbalance ${impedance.toFixed(1)}%`
+          : `phase-angle deviation ${(angle as number).toFixed(1)}°`;
+      return `Threshold not evaluable - ${present} only; the other input is not recorded.`;
+    }
+    if (impedance > 3 && angle > 2) {
+      return `Fault pattern present: impedance imbalance ${impedance.toFixed(1)}% > 3% and phase-angle deviation ${angle.toFixed(1)}° > 2°.`;
+    }
+    return `No stator winding fault pattern: impedance imbalance ${impedance.toFixed(1)}% (threshold > 3%) and phase-angle deviation ${angle.toFixed(1)}° (threshold > 2°).`;
+  }, [zZone, angleZone]);
+
+  const rotorVerdict = useMemo(() => {
+    const inductance = lZone?.unbalance_pct ?? null;
+    if (inductance == null) return null;
+    const bracket = evaluateMcaSeverity(inductance);
+    return `Inductance imbalance ${inductance.toFixed(1)}% - ${bracket.clazz} (${bracket.action}); confirm rotor bars with a dynamic-rotation test.`;
+  }, [lZone]);
+
   // Load saved records for fusion, prognosis, sign-off and CMMS context
   const {
     loading: intelLoading,
@@ -186,7 +232,7 @@ export default function McaResultsDashboard({
             Motor Health Matrix (Six Fault Zones)
           </h3>
           <span className="inline-flex rounded border border-cyan-500/30 bg-cyan-500/10 px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-cyan-300 break-words">
-            {DIAGNOSE_SAMPLE_DATASET}
+            {barChart?.provenance ?? DIAGNOSE_SAMPLE_DATASET}
           </span>
         </div>
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
@@ -216,9 +262,38 @@ export default function McaResultsDashboard({
             <p className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-1">
               Zone Status
             </p>
-            <p className="text-xs text-slate-500 italic">
-              No zone status recorded — zone scores appear after a measured MCA run.
-            </p>
+            {barChartZones.length > 0 ? (
+              <>
+                <p className="text-[11px] text-slate-500">
+                  Max stored zone unbalance:{" "}
+                  <span className="font-mono text-slate-300">
+                    {effectiveImbalance != null
+                      ? `${effectiveImbalance.toFixed(2)}%`
+                      : "not recorded"}
+                  </span>
+                </p>
+                <ul className="space-y-1.5">
+                  {barChartZones.map((zone) => (
+                    <li
+                      key={zone.id}
+                      className="flex items-start justify-between gap-2 text-xs"
+                    >
+                      <span className="text-slate-300">{zone.label}</span>
+                      <span className="text-right font-mono text-slate-400 shrink-0">
+                        {zone.unbalance_pct != null
+                          ? `${zone.unbalance_pct}%`
+                          : "descriptive"}
+                        {zone.severity ? ` · ${zone.severity.clazz}` : ""}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </>
+            ) : (
+              <p className="text-xs text-slate-500 italic">
+                No zone status recorded — zone scores appear after a measured MCA run.
+              </p>
+            )}
           </div>
         </div>
       </section>
@@ -239,8 +314,12 @@ export default function McaResultsDashboard({
             <p className="text-[11px] text-slate-400 leading-relaxed break-words">
               Logic: Impedance Imbalance &gt; 3% AND Phase Angle Deviation &gt; 2°
             </p>
-            <p className="text-sm font-bold text-slate-400 break-words">
-              {DIAGNOSE_NOT_RECORDED_FOR_ASSET}
+            <p
+              className={`text-sm font-bold break-words ${
+                statorVerdict ? "text-slate-200" : "text-slate-400"
+              }`}
+            >
+              {statorVerdict ?? DIAGNOSE_NOT_RECORDED_FOR_ASSET}
             </p>
           </div>
 
@@ -251,8 +330,12 @@ export default function McaResultsDashboard({
             <p className="text-[11px] text-slate-400 leading-relaxed break-words">
               Logic: Inductance variance during Dynamic Rotation test.
             </p>
-            <p className="text-sm font-bold text-slate-400 break-words">
-              {DIAGNOSE_NOT_RECORDED_FOR_ASSET}
+            <p
+              className={`text-sm font-bold break-words ${
+                rotorVerdict ? "text-slate-200" : "text-slate-400"
+              }`}
+            >
+              {rotorVerdict ?? DIAGNOSE_NOT_RECORDED_FOR_ASSET}
             </p>
           </div>
 
