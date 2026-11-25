@@ -3333,6 +3333,11 @@ const gwIsRecorded = useCallback(
   const gwProvWithheld = (field: string): string => `withheld - missing ${field}`;
   const gwProvBlocked = (check: string): string => `blocked - ${check}`;
 
+  /** RIC provenance labels — reuses the Groundwall recorded/withheld vocabulary. */
+  const ricProvDerived = (formula: string): string =>
+    `derived from stored series (${formula})`;
+  const ricProvWithheld = "withheld - missing RIC series";
+
   const mcaExtractLoaded =
     mcaRecord.meta.source === "pdf" || mcaRecord.meta.source === "vision";
   const mcaMetaSource = mcaRecord.meta.source;
@@ -10307,6 +10312,12 @@ const gwIsRecorded = useCallback(
                       {ricData.length} RIC points
                       {mcaPdfFileName ? ` · ${mcaPdfFileName}` : ""}
                     </p>
+                    <span
+                      data-testid="mca-ric-header-provenance"
+                      className="text-[10px] font-semibold border rounded px-2 py-0.5 inline-block text-emerald-300 border-emerald-500/40"
+                    >
+                      {GW_PROV_RECORDED}
+                    </span>
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
                     <input
@@ -10386,6 +10397,9 @@ const gwIsRecorded = useCallback(
                       </p>
                       <p className="text-xs text-slate-500 max-w-md">
                         Auto-extract angle vs L12 / L23 / L31 from text PDF or vision screenshot.
+                      </p>
+                      <p className="text-xs text-slate-500 mt-2">
+                        withheld - no RIC series stored
                       </p>
                     </>
                   )}
@@ -10552,8 +10566,8 @@ const gwIsRecorded = useCallback(
                   </p>
                   <p className="text-xs text-slate-500 mt-1">
                     {hasRicData
-                      ? `L12 ${ricResult!.variationL12.toFixed(2)}% · L23 ${ricResult!.variationL23.toFixed(2)}% · L31 ${ricResult!.variationL31.toFixed(2)}%`
-                      : "Awaiting Data"}
+                      ? ricProvDerived("peak-to-peak inductance variation %")
+                      : ricProvWithheld}
                   </p>
                 </div>
                 <div className={CARD}>
@@ -10566,7 +10580,9 @@ const gwIsRecorded = useCallback(
                       : "---"}
                   </p>
                   <p className="text-xs text-slate-500 mt-1">
-                    Mean phase peak-to-peak variation
+                    {hasRicData
+                      ? ricProvDerived("mean phase peak-to-peak variation")
+                      : ricProvWithheld}
                   </p>
                 </div>
                 <div className={CARD}>
@@ -10580,10 +10596,8 @@ const gwIsRecorded = useCallback(
                   </p>
                   <p className="text-xs text-slate-500 mt-1">
                     {hasRicData
-                      ? ricResult!.peakVarianceErratic
-                        ? "Erratic signature"
-                        : "Stable signature"
-                      : "Awaiting Data"}
+                      ? ricProvDerived("peak variance")
+                      : ricProvWithheld}
                   </p>
                 </div>
                 <div className={CARD}>
@@ -10597,12 +10611,10 @@ const gwIsRecorded = useCallback(
                   </p>
                   <p className="text-xs text-slate-500 mt-1">
                     {hasRicData && ricResult!.degradationPercent != null
-                      ? ricResult!.degradationFlagged
-                        ? "Flagged · shift > 2%"
-                        : "Within 2% band"
-                      : hasRicHistoricalBaseline
-                        ? "Enable Compare to Baseline"
-                        : "No historical RIC baseline stored"}
+                      ? `derived vs oldest stored trace (${new Date(
+                          ricHistoricalBaseline!.timestamp
+                        ).toLocaleDateString()})`
+                      : "No historical RIC baseline stored"}
                   </p>
                 </div>
               </div>
@@ -10623,6 +10635,9 @@ const gwIsRecorded = useCallback(
                           Lmax {ricResult!.inductanceRatio.max.toFixed(3)} mH ·
                           Lmin {ricResult!.inductanceRatio.min.toFixed(3)} mH
                         </p>
+                        <p className="text-xs text-slate-500 mt-1">
+                          {ricProvDerived("inductance ratio Lmax/Lmin")}
+                        </p>
                         <p
                           data-testid="mca-ric-ratio-source"
                           className="text-[11px] text-slate-500 mt-2"
@@ -10642,6 +10657,9 @@ const gwIsRecorded = useCallback(
                           {ricResult!.spatialSecondHarmonic.l23.toFixed(3)} mH ·
                           L31{" "}
                           {ricResult!.spatialSecondHarmonic.l31.toFixed(3)} mH
+                        </p>
+                        <p className="text-xs text-slate-500 mt-1">
+                          {ricProvDerived("spatial 2nd harmonic")}
                         </p>
                         <p
                           data-testid="mca-ric-spatial-fft-source"
@@ -10692,7 +10710,10 @@ const gwIsRecorded = useCallback(
 
               <div className={`${CARD} mb-6`}>
                 <p className="text-[10px] font-bold uppercase tracking-widest text-slate-500 mb-3">
-                  Linear RIC Trace — Inductance vs Rotor Angle
+                  Linear RIC Trace — Inductance vs Rotor Angle{" "}
+                  {ricApplySmoothing
+                    ? "· smoothed (derived from stored angles)"
+                    : "· raw stored angles"}
                 </p>
                 <div className="h-72 relative">
                   {hasRicData ? (
