@@ -150,6 +150,7 @@ import {
   mcaTripletHasData,
   normalizeMcaOperatorSnapshot
 } from "../lib/mca/mcaPersistence";
+import { sanitizeMcaBarChartRecord } from "../lib/mca/mcaBarChart";
 import { mergeMcaOperatorSnapshots } from "../lib/mca/mcaSsot";
 import { buildBridgeContext, fetchPlanningBundle, type PlanningBundle } from "../lib/diagnostics/cmmsPayload";
 import type { SavedFaultItem } from "../lib/analysisPersistence";
@@ -1428,6 +1429,48 @@ function severityMeta(s: Severity) {
 /* Page                                                                       */
 /* ========================================================================== */
 
+/**
+ * Build McaOperatorSnapshot from a saved MCA peak.
+ *
+ * Restores the grouped-bar record stored on the peak (or its embedded
+ * telemetry_data) through the same sanitizer used at save time; absent
+ * stays null — nothing is fabricated. Module-level so it can be unit-tested
+ * independently of the Diagnose component.
+ */
+export function buildMcaSnapshotFromPeak(mcaPeak: any): McaOperatorSnapshot {
+  return {
+    mode: "mca",
+    windingConfig: mcaPeak.windingConfig,
+    ratedHp: mcaPeak.ratedHp ?? mcaPeak.rated_hp,
+    ratedVoltage: mcaPeak.ratedVoltage ?? mcaPeak.rated_voltage,
+    windingTempC: mcaPeak.windingTempC ?? mcaPeak.winding_temp_c,
+    ambientTempC: mcaPeak.ambientTempC,
+    insulationClass: mcaPeak.insulationClass ?? mcaPeak.insulation_class,
+    testVoltageV: mcaPeak.testVoltageV ?? mcaPeak.test_voltage_v,
+    phases: mcaPeak.phases,
+    phaseR: mcaPeak.phaseR ?? mcaPeak.phase_r,
+    phaseL: mcaPeak.phaseL ?? mcaPeak.phase_l,
+    phaseZ: mcaPeak.phaseZ ?? mcaPeak.phase_z,
+    phaseFi: mcaPeak.phaseFi ?? mcaPeak.phase_fi,
+    phaseIF: mcaPeak.phaseIF ?? mcaPeak.phase_if,
+    ir15sMOmega: mcaPeak.ir15sMOmega ?? mcaPeak.ir_15s,
+    ir30sMOmega: mcaPeak.ir30sMOmega ?? mcaPeak.ir_30s,
+    ir1mMOmega: mcaPeak.ir1mMOmega ?? mcaPeak.ir_1m,
+    ir10mMOmega: mcaPeak.ir10mMOmega ?? mcaPeak.ir_10m,
+    megohms: mcaPeak.megohms,
+    reportPi: mcaPeak.reportPi ?? mcaPeak.report_pi,
+    reportDar: mcaPeak.reportDar ?? mcaPeak.report_dar,
+    ricData: mcaPeak.ricData,
+    surgeData: mcaPeak.surgeData,
+    surgeTestVoltageV: mcaPeak.surgeTestVoltageV ?? mcaPeak.surge_test_voltage_v,
+    surgeEar: mcaPeak.surgeEar,
+    barChart: sanitizeMcaBarChartRecord(
+      mcaPeak.bar_chart ?? mcaPeak.barChart ?? mcaPeak.telemetry_data?.bar_chart
+    ),
+    extractMeta: mcaPeak.extractMeta,
+  };
+}
+
 export default function Diagnose({
   user,
   onSaveReport,
@@ -2198,38 +2241,6 @@ export default function Diagnose({
     if (!selectedAsset || !browseComponent) return;
     applyComponentKinematics(selectedAsset, browseComponent);
   }, [selectedAsset, browseComponent, applyComponentKinematics]);
-
-// Helper to build McaOperatorSnapshot from a saved MCA peak
-function buildMcaSnapshotFromPeak(mcaPeak: any): McaOperatorSnapshot {
-  return {
-    mode: "mca",
-    windingConfig: mcaPeak.windingConfig,
-    ratedHp: mcaPeak.ratedHp ?? mcaPeak.rated_hp,
-    ratedVoltage: mcaPeak.ratedVoltage ?? mcaPeak.rated_voltage,
-    windingTempC: mcaPeak.windingTempC ?? mcaPeak.winding_temp_c,
-    ambientTempC: mcaPeak.ambientTempC,
-    insulationClass: mcaPeak.insulationClass ?? mcaPeak.insulation_class,
-    testVoltageV: mcaPeak.testVoltageV ?? mcaPeak.test_voltage_v,
-    phases: mcaPeak.phases,
-    phaseR: mcaPeak.phaseR ?? mcaPeak.phase_r,
-    phaseL: mcaPeak.phaseL ?? mcaPeak.phase_l,
-    phaseZ: mcaPeak.phaseZ ?? mcaPeak.phase_z,
-    phaseFi: mcaPeak.phaseFi ?? mcaPeak.phase_fi,
-    phaseIF: mcaPeak.phaseIF ?? mcaPeak.phase_if,
-    ir15sMOmega: mcaPeak.ir15sMOmega ?? mcaPeak.ir_15s,
-    ir30sMOmega: mcaPeak.ir30sMOmega ?? mcaPeak.ir_30s,
-    ir1mMOmega: mcaPeak.ir1mMOmega ?? mcaPeak.ir_1m,
-    ir10mMOmega: mcaPeak.ir10mMOmega ?? mcaPeak.ir_10m,
-    megohms: mcaPeak.megohms,
-    reportPi: mcaPeak.reportPi ?? mcaPeak.report_pi,
-    reportDar: mcaPeak.reportDar ?? mcaPeak.report_dar,
-    ricData: mcaPeak.ricData,
-    surgeData: mcaPeak.surgeData,
-    surgeTestVoltageV: mcaPeak.surgeTestVoltageV ?? mcaPeak.surge_test_voltage_v,
-    surgeEar: mcaPeak.surgeEar,
-    extractMeta: mcaPeak.extractMeta,
-  };
-}
 
 const loadMcaData = async (cancelledRef: { current: boolean }) => {
   try {
