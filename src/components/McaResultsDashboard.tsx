@@ -26,6 +26,7 @@ import {
   EMPTY_MCA_SSOT,
   mcaSsotFromSaved
 } from "../lib/mca/mcaSsot";
+import { buildMcaAuditTrail } from "../lib/mca/mcaAuditTrail";
 import {
   MCA_IR_CITATION,
   MCA_DEFAULT_SCORE_PROVENANCE,
@@ -55,7 +56,7 @@ const COMPLETENESS_ROWS = [
  */
 export type McaSectionProvenance = "vision" | "stored" | "sample";
 
-function mcaSectionProvenance(
+export function mcaSectionProvenance(
   hasBarChart: boolean,
   hasWinding: boolean
 ): McaSectionProvenance {
@@ -115,7 +116,7 @@ function StaticActionBar({
           onClick={onExportPdf}
           className="border border-slate-700 text-white hover:bg-slate-800 px-4 py-2 rounded-lg text-sm cursor-pointer transition-colors"
         >
-          Export PDF
+          Export Report JSON (audit trail)
         </button>
         <button
           type="button"
@@ -366,15 +367,23 @@ export default function McaResultsDashboard({
   });
 
   const handleExportPdf = () => {
-    const reportData = { type: "mca_pdf_report", timestamp: new Date().toISOString() };
+    const auditTrail = buildMcaAuditTrail(
+      selectedAnalysis,
+      selectedAnalysis?.created_at ?? null
+    );
+    const reportData = {
+      type: "mca_audit_report",
+      timestamp: new Date().toISOString(),
+      auditTrail
+    };
     const blob = new Blob([JSON.stringify(reportData, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `MCA-Report-${Date.now()}.json`;
+    a.download = `MCA-AuditReport-${Date.now()}.json`;
     a.click();
     URL.revokeObjectURL(url);
-    onToast?.("MCA PDF report export initiated", "info");
+    onToast?.("MCA audit-report export initiated", "info");
   };
 
   const handleManagerReport = () => {

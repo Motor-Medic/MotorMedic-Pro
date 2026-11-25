@@ -10,8 +10,8 @@
  * when neither exists.
  */
 import React from "react";
-import { cleanup, render, screen, within } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import McaResultsDashboard, {
   MCA_SECTION_PROVENANCE_LABELS
@@ -454,5 +454,52 @@ describe("TA-C2c — completeness & confidence is single-sourced into CMMS", () 
     expect(within(card).getByText("100 ± 0")).toBeTruthy();
     expect(within(card).queryByText(/missing:/)).toBeNull();
     expect(cmmsFieldValue("HEALTH_SCORE")).toBe("100");
+  });
+});
+
+describe("TA-C3b — export names JSON, not PDF, and ships the audit trail", () => {
+  const originalUrl = globalThis.URL;
+  afterEach(() => {
+    vi.stubGlobal("URL", originalUrl);
+  });
+
+  it("labels the export button JSON (never PDF) and exports a payload containing auditTrail", async () => {
+    let capturedBlob: Blob | null = null;
+    const createObjectURL = vi.fn((blob: Blob) => {
+      capturedBlob = blob;
+      return "mock-url";
+    });
+    vi.stubGlobal("URL", {
+      ...(globalThis as unknown as { URL: typeof URL }).URL,
+      createObjectURL,
+      revokeObjectURL: vi.fn(() => {})
+    });
+
+    const recordWithCreatedAt = { ...windingOnlyRecord(), created_at: "2026-11-20T12:00:00.000Z" };
+    renderDashboard(null, recordWithCreatedAt);
+
+    const buttons = screen.getAllByText(/Export Report JSON/);
+    expect(buttons.length).toBeGreaterThan(0);
+    for (const button of buttons) {
+      expect(button.textContent).toContain("JSON");
+      expect(button.textContent).not.toContain("PDF");
+    }
+
+    fireEvent.click(buttons[0]);
+    expect(createObjectURL).toHaveBeenCalled();
+    expect(capturedBlob).not.toBeNull();
+
+    const payload = JSON.parse(await capturedBlob!.text());
+    expect(payload.type).toBe("mca_audit_report");
+    expect(payload.auditTrail).toBeDefined();
+    expect(Array.isArray(payload.auditTrail.sections)).toBe(true);
+    expect(payload.auditTrail.sections.length).toBeGreaterThan(0);
+    expect(Array.isArray(payload.auditTrail.notCaptured)).toBe(true);
+    expect(payload.auditTrail.notCaptured.length).toBe(2);
+    for (const section of payload.auditTrail.sections) {
+      expect(section).toHaveProperty("sourceFlag");
+      expect(section).toHaveProperty("provenanceLabel");
+      expect(section).toHaveProperty("capturedAt");
+    }
   });
 });
