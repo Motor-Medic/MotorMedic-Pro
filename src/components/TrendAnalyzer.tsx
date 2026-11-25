@@ -182,6 +182,10 @@ import {
   type McaSsotRecord
 } from "../lib/mca/mcaSsot";
 import {
+  buildMcaComplianceScorecard,
+  type McaComplianceClause
+} from "../lib/mca/mcaCompliance";
+import {
   extractEnvelopingTrendPoint,
   extractVibrationRecordFromAnalysis,
   extractWaveformTrendPoint,
@@ -1309,6 +1313,85 @@ function mcaFaultBadgeClass(severity: string): string {
     return "bg-yellow-500/15 border-yellow-500/40 text-yellow-300";
   }
   return "bg-emerald-500/15 border-emerald-500/40 text-emerald-300";
+}
+
+/** Collapsible Standards Compliance card (SLICE TA-C1). Collapsed by default. */
+function ComplianceCard({ clauses }: { clauses: McaComplianceClause[] }) {
+  const [expanded, setExpanded] = useState(false);
+
+  const chipClass = (status: McaComplianceClause["status"]): string => {
+    switch (status) {
+      case "satisfied":
+        return "bg-emerald-500/15 border-emerald-500/40 text-emerald-300";
+      case "withheld":
+        return "bg-yellow-500/15 border-yellow-500/40 text-yellow-300";
+      case "blocked":
+        return "bg-red-500/15 border-red-500/40 text-red-300";
+      case "no-stored-standard":
+        return "bg-slate-500/15 border-slate-500/40 text-slate-300";
+    }
+  };
+
+  return (
+    <div className={`${CARD} mb-6 border border-slate-600/50`}>
+      <button
+        onClick={() => setExpanded((e) => !e)}
+        className="flex items-center justify-between w-full text-left px-3 py-2"
+        aria-expanded={expanded}
+      >
+        <div className="flex items-center gap-2">
+          <Shield className="h-4 w-4 text-slate-400" />
+          <p className="text-sm font-semibold text-slate-200">
+            Standards Compliance
+          </p>
+        </div>
+        <span
+          className={`text-[10px] text-slate-400 transition-transform ${
+            expanded ? "rotate-180" : ""
+          }`}
+        >
+          {expanded ? "▲" : "▼"}
+        </span>
+      </button>
+      {expanded && (
+        <div className="border-t border-slate-700/40">
+          <table className="w-full text-left text-[11px]">
+            <thead>
+              <tr className="border-b border-slate-700 text-slate-500 uppercase text-[10px] tracking-wider">
+                <th className="pb-2 pr-4 text-left">
+                  Standard · Clause
+                </th>
+                <th className="pb-2">Status</th>
+                <th className="pb-2 text-left">Evidence</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-800/50">
+              {clauses.map((c, i) => (
+                <tr key={i}>
+                  <td className="py-2.5 pr-4 text-slate-300">
+                    <span className="text-slate-400">{c.standard}</span>{" "}
+                    <span className="text-slate-200">{c.clause}</span>
+                  </td>
+                  <td className="py-2.5">
+                    <span
+                      className={`inline-flex items-center px-2 py-0.5 rounded border text-[10px] font-bold tracking-wide ${chipClass(
+                        c.status
+                      )}`}
+                    >
+                      {c.status}
+                    </span>
+                  </td>
+                  <td className="py-2.5 pr-4 text-slate-400 font-mono">
+                    {c.evidence}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  );
 }
 
 type OilSubTab = "wear_metals" | "chemistry" | "cleanliness" | "ferrography";
@@ -3484,6 +3567,12 @@ const gwIsRecorded = useCallback(
     (mcaRecord.meta.source === "vision" || mcaRecord.meta.source === "telemetry");
   /** When the IEEE 522 ceiling guard applies, verdicts are blocked instead of numeric. */
   const surgeCeilingBlocked = surgeVoltageGuard.applicable;
+
+  /** MCA Standards Compliance scorecard — derived from stored fields + guards only. */
+  const mcaCompliance = useMemo(
+    () => buildMcaComplianceScorecard(mcaRecord),
+    [mcaRecord]
+  );
 
   /**
    * SSOT lockstep (SLICE-VS4): the spectral series reads the same windowed,
@@ -10315,6 +10404,7 @@ const gwIsRecorded = useCallback(
                   </p>
                 </div>
               </div>
+              <ComplianceCard clauses={mcaCompliance} />
             </>
           ) : mcaMode === "rotor" ? (
             <>
@@ -10887,6 +10977,7 @@ const gwIsRecorded = useCallback(
                   )}
                 </div>
               </div>
+              <ComplianceCard clauses={mcaCompliance} />
             </>
           ) : mcaMode === "surge" ? (
             <>
@@ -11256,6 +11347,7 @@ const gwIsRecorded = useCallback(
                   )}
                 </div>
               </div>
+              <ComplianceCard clauses={mcaCompliance} />
             </>
           ) : !hasMcaData ? (
             <TechEmptyState technology="MCA" />
