@@ -359,6 +359,11 @@ export function buildCmmsFieldList(
   // AR-20d — a default-derived score never ships as measured: the numeric row
   // is withheld and the provenance note takes its place.
   const healthScore = ctx.healthScoreIsDefault ? null : ctx.healthScore;
+  // A stored score that is absent (and not default-derived) reads "---" in the
+  // field; the default-derived branch above still omits the numeric row.
+  const healthScoreField = ctx.healthScoreIsDefault
+    ? null
+    : healthScore ?? "---";
   const healthScoreProvenance = ctx.healthScoreIsDefault
     ? HEALTH_SCORE_DEFAULT_PROVENANCE
     : null;
@@ -379,7 +384,7 @@ export function buildCmmsFieldList(
         ["PMACTTYPE", "Maintenance Activity Type", "004"],
         ["USER_STATUS", "User Status", ctx.signOffStatus.toUpperCase()],
         ["DIAGNOSIS_CONFIDENCE", "Diagnosis Confidence", confidence],
-        ["HEALTH_SCORE", "Health Score", healthScore],
+        ["HEALTH_SCORE", "Health Score", healthScoreField],
         ["HEALTH_SCORE_PROVENANCE", "Health Score Provenance", healthScoreProvenance],
         ["SPECTRUM_PEAKS_PROVENANCE", "Spectrum Peak Provenance", spectrumPeakProvenance],
         ["FAILURE_HORIZON", "Failure Horizon", horizon],
@@ -404,7 +409,7 @@ export function buildCmmsFieldList(
         ["STATUS", "Status", ctx.signOffStatus === "approved" ? "APPR" : "WAPPR"],
         ["REPORTEDBY", "Reported By", "MOTORMEDIC-PDM"],
         ["DIAGNOSIS_CONFIDENCE", "Diagnosis Confidence", confidence],
-        ["HEALTHSCORE", "Health Score", healthScore],
+        ["HEALTHSCORE", "Health Score", healthScoreField],
         ["HEALTHSCORE_PROVENANCE", "Health Score Provenance", healthScoreProvenance],
         ["SPECTRUM_PEAKS_PROVENANCE", "Spectrum Peak Provenance", spectrumPeakProvenance],
         ["FAILUREHORIZON", "Failure Horizon", horizon],
@@ -427,7 +432,7 @@ export function buildCmmsFieldList(
         ["priority", "Priority", priority],
         ["status", "Status", ctx.signOffStatus === "approved" ? "Open" : "On Hold"],
         ["confidence", "Diagnosis Confidence", confidence],
-        ["healthScore", "Health Score", healthScore],
+        ["healthScore", "Health Score", healthScoreField],
         ["healthScoreProvenance", "Health Score Provenance", healthScoreProvenance],
         ["spectrumPeaksProvenance", "Spectrum Peak Provenance", spectrumPeakProvenance],
         ["failureHorizon", "Failure Horizon", horizon],
@@ -451,7 +456,7 @@ export function buildCmmsFieldList(
         ["strStatus", "Status", ctx.signOffStatus === "approved" ? "Open" : "Awaiting Approval"],
         ["strFailureCode", "Failure Code", ctx.faultTitle],
         ["intConfidence", "Diagnosis Confidence", confidence],
-        ["intHealthScore", "Health Score", healthScore],
+        ["intHealthScore", "Health Score", healthScoreField],
         ["strHealthScoreProvenance", "Health Score Provenance", healthScoreProvenance],
         ["strSpectrumPeaksProvenance", "Spectrum Peak Provenance", spectrumPeakProvenance],
         ["strFailureHorizon", "Failure Horizon", horizon],
@@ -479,7 +484,7 @@ export function buildCmmsFieldList(
         ["FAILURE_CODE", "Failure Code", ctx.faultTitle],
         ["OWNING_DEPARTMENT", "Owning Department", "RELIABILITY"],
         ["CONFIDENCE_PCT", "Diagnosis Confidence", confidence],
-        ["HEALTH_SCORE", "Health Score", healthScore],
+        ["HEALTH_SCORE", "Health Score", healthScoreField],
         ["HEALTH_SCORE_PROVENANCE", "Health Score Provenance", healthScoreProvenance],
         ["SPECTRUM_PEAKS_PROVENANCE", "Spectrum Peak Provenance", spectrumPeakProvenance],
         ["FAILURE_HORIZON", "Failure Horizon", horizon],
@@ -614,7 +619,9 @@ function buildDefaultCustomFields(ctx: CmmsPayloadContext): CmmsField[] {
   const started = malfunctionStart(ctx);
   const parts = (ctx.requiredParts ?? []).join(" | ");
   const steps = ctx.recommendations.join(" | ");
-  const healthScore = ctx.healthScoreIsDefault ? null : ctx.healthScore;
+  const healthScoreField = ctx.healthScoreIsDefault
+    ? null
+    : ctx.healthScore ?? "---";
   const healthScoreProvenance = ctx.healthScoreIsDefault
     ? HEALTH_SCORE_DEFAULT_PROVENANCE
     : null;
@@ -627,7 +634,7 @@ function buildDefaultCustomFields(ctx: CmmsPayloadContext): CmmsField[] {
     ["REPORTED_DATE", "Reported Date", started],
     ["PRIORITY", "Priority", priority],
     ["FAULT_TITLE", "Fault Title", ctx.faultTitle],
-    ["HEALTH_SCORE", "Health Score", healthScore],
+    ["HEALTH_SCORE", "Health Score", healthScoreField],
     ["HEALTH_SCORE_PROVENANCE", "Health Score Provenance", healthScoreProvenance],
     ["SPECTRUM_PEAKS_PROVENANCE", "Spectrum Peak Provenance", spectrumPeakProvenance],
     ["DIAGNOSIS_CONFIDENCE", "Diagnosis Confidence", confidence],

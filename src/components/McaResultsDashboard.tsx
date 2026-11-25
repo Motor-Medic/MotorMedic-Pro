@@ -16,6 +16,17 @@ import {
 } from "../lib/mca/mcaPersistence";
 import { percentUnbalance } from "../lib/mca/windingBalanceCalculator";
 import {
+  completeness,
+  healthIndex,
+  MCA_CONFIDENCE_LABEL,
+  type McaConfidenceRecord
+} from "../lib/mca/mcaConfidence";
+import {
+  deepMergeMcaSsot,
+  EMPTY_MCA_SSOT,
+  mcaSsotFromSaved
+} from "../lib/mca/mcaSsot";
+import {
   MCA_IR_CITATION,
   MCA_DEFAULT_SCORE_PROVENANCE,
   HEALTH_SCORE_DEFAULT_PROVENANCE,
@@ -28,6 +39,14 @@ import {
 
 const NEUTRAL_BADGE_CLASS =
   "bg-slate-500/15 border-slate-500/40 text-slate-400";
+
+/** Subtest rows rendered by the completeness & confidence card. */
+const COMPLETENESS_ROWS = [
+  { key: "groundwall", label: "Groundwall / IR" },
+  { key: "winding", label: "Winding balance" },
+  { key: "ric", label: "Rotor influence" },
+  { key: "surge", label: "Surge" }
+] as const;
 
 /**
  * Unified provenance for MCA section badges: the grouped-bar record
@@ -152,7 +171,6 @@ export default function McaResultsDashboard({
   primaryFault = "",
   severity = null,
   confidencePercent = null,
-  healthScore = null,
   healthScoreIsDefault = false,
   recommendations = NO_RECOMMENDATIONS,
   savedAnalysisId = null,
@@ -192,6 +210,24 @@ export default function McaResultsDashboard({
   const winding = useMemo(
     () => extractMcaWindingFromSaved(selectedAnalysis),
     [selectedAnalysis]
+  );
+
+  // Derived completeness/confidence is read-only: the card and the CMMS
+  // HEALTH_SCORE both resolve from this single record.
+  const confidenceRecord: McaConfidenceRecord = useMemo(
+    () => ({
+      ...deepMergeMcaSsot(EMPTY_MCA_SSOT, mcaSsotFromSaved(selectedAnalysis)),
+      barChart: barChart ?? null
+    }),
+    [selectedAnalysis, barChart]
+  );
+  const mcaCompleteness = useMemo(
+    () => completeness(confidenceRecord),
+    [confidenceRecord]
+  );
+  const mcaHealth = useMemo(
+    () => healthIndex(confidenceRecord),
+    [confidenceRecord]
   );
 
   // Grouped-bar stored values are the same source the six-zone matrix reads.
@@ -323,7 +359,7 @@ export default function McaResultsDashboard({
     primaryFault,
     severity,
     confidencePercent,
-    healthScore,
+    healthScore: mcaHealth?.value ?? null,
     healthScoreIsDefault,
     recommendations,
     savedAnalysisId
@@ -364,22 +400,66 @@ export default function McaResultsDashboard({
 
       {/* Header */}
       <div className="bg-slate-900/50 border border-white/10 rounded-xl p-6">
-        <p className="text-xs font-bold uppercase tracking-[0.18em] text-yellow-400">
-          MCA Analysis Results
-        </p>
-        <h2 className="text-xl sm:text-2xl font-bold text-white mt-1">
-          {assetLabel}
-          {componentLabel ? ` · ${componentLabel}` : ""}
-        </h2>
-        <p className="text-sm text-slate-500 mt-1 break-words">
-          Six Fault Zone analytics · IEEE 43 / NETA · Offline MCA ·{" "}
-          {motorHP !== null
-            ? `${motorHP} HP`
-            : `motor HP ${DIAGNOSE_NOT_RECORDED_FOR_ASSET}`}
-        </p>
-        <p className="text-[11px] text-slate-600 mt-1 break-words">
-          {MCA_IR_CITATION}
-        </p>
+        <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+          <div className="min-w-0">
+            <p className="text-xs font-bold uppercase tracking-[0.18em] text-yellow-400">
+              MCA Analysis Results
+            </p>
+            <h2 className="text-xl sm:text-2xl font-bold text-white mt-1">
+              {assetLabel}
+              {componentLabel ? ` · ${componentLabel}` : ""}
+            </h2>
+            <p className="text-sm text-slate-500 mt-1 break-words">
+              Six Fault Zone analytics · IEEE 43 / NETA · Offline MCA ·{" "}
+              {motorHP !== null
+                ? `${motorHP} HP`
+                : `motor HP ${DIAGNOSE_NOT_RECORDED_FOR_ASSET}`}
+            </p>
+            <p className="text-[11px] text-slate-600 mt-1 break-words">
+              {MCA_IR_CITATION}
+            </p>
+          </div>
+
+          <div className="rounded-xl border border-white/10 bg-slate-950/40 p-4 min-w-0 lg:w-80 lg:shrink-0">
+            <p className="text-xs font-bold uppercase tracking-wider text-slate-400">
+              Data completeness &amp; confidence
+            </p>
+            <ul className="mt-2 space-y-1.5">
+              {COMPLETENESS_ROWS.map(({ key, label }) => {
+                const entry = mcaCompleteness[key];
+                return (
+                  <li key={key} className="text-[11px]">
+                    <div className="flex items-baseline justify-between gap-3">
+                      <span className="text-slate-300">{label}</span>
+                      <span className="font-mono text-slate-400">
+                        {entry.present}/{entry.required}
+                      </span>
+                    </div>
+                    {entry.missing.length > 0 && (
+                      <p className="text-slate-500 break-words">
+                        missing: {entry.missing.join(", ")}
+                      </p>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+            <p className="mt-2 text-xs text-slate-300">
+              Health index:{" "}
+              <span className="font-mono text-white">
+                {mcaHealth ? `${mcaHealth.value} ± ${mcaHealth.band}` : "---"}
+              </span>
+              {!mcaHealth && (
+                <span className="text-slate-500">
+                  {" "}withheld - no stored MCA data
+                </span>
+              )}
+            </p>
+            <p className="mt-1 text-[10px] text-slate-500 break-words">
+              {MCA_CONFIDENCE_LABEL}
+            </p>
+          </div>
+        </div>
       </div>
 
       {/* 1 — Motor Health Matrix (Spider Chart) */}

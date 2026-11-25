@@ -86,6 +86,43 @@ function allZeroWindingRecord(): SavedAnalysisResult {
   };
 }
 
+/** Complete stored MCA record: every required subtest field is present. */
+function completeHealthyRecord(): SavedAnalysisResult {
+  return {
+    ...windingOnlyRecord(),
+    id: "complete-healthy-1",
+    peaks: [
+      {
+        type: "mca",
+        winding: {
+          phaseZ: [4, 4, 4],
+          phaseL: [1.6, 1.6, 1.6],
+          phaseFi: [83, 83, 83],
+          phaseR: [1, 1, 1],
+          phaseIF: [1, 1, 1]
+        },
+        groundwall: {
+          rated_voltage_v: 460,
+          test_voltage: 500,
+          ir_30s: 1000,
+          ir_1m: 1200,
+          ir_10m: 1500,
+          winding_temp_c: 25
+        },
+        ricData: [{ angle: 0, l12: 1, l23: 1, l31: 1 }],
+        surge: {
+          waveform: [
+            { time: 0, v12: 1, v23: 1, v31: 1 },
+            { time: 1, v12: 1, v23: 1, v31: 1 }
+          ],
+          test_voltage_v: 1000,
+          ear: 1
+        }
+      }
+    ]
+  };
+}
+
 function renderDashboard(
   barChart: McaBarChartRecord | null,
   selectedAnalysis: SavedAnalysisResult | null = null
@@ -134,6 +171,24 @@ function zoneStatusPanel(): HTMLElement {
   const panel = screen.getByText("Zone Status").closest("div");
   if (!panel) throw new Error("no zone status panel");
   return panel as HTMLElement;
+}
+
+function confidenceCard(): HTMLElement {
+  const card = screen
+    .getByText("Data completeness & confidence")
+    .closest("div");
+  if (!card) throw new Error("no completeness & confidence card");
+  return card as HTMLElement;
+}
+
+/** Read one pre-formatted CMMS field value by its system key. */
+function cmmsFieldValue(key: string): string | null {
+  const bridge = screen.getByText("CMMS Work Order Bridge").closest("section");
+  if (!bridge) throw new Error("no CMMS bridge section");
+  const keyEl = within(bridge as HTMLElement).getByText(key);
+  const field = keyEl.closest("div");
+  const input = field?.querySelector("input");
+  return input ? (input as HTMLInputElement).value : null;
 }
 
 describe("MCA-2 dashboard — grouped-bar record drives the fault cards", () => {
@@ -350,5 +405,54 @@ describe("MCA-3 dashboard — all-zero triplets are absent, never 0%", () => {
     ).toBeNull();
     expect(screen.queryByText(/Fault pattern present/)).toBeNull();
     expect(screen.queryByText(/Inductance imbalance/)).toBeNull();
+  });
+});
+
+describe("TA-C2c — completeness & confidence is single-sourced into CMMS", () => {
+  it("derives a sub-100 value with a band and the missing IR fields, and ships the same HEALTH_SCORE", () => {
+    // Class-3 grouped-bar record plus a stored winding row with no groundwall
+    // IR: the card must disclose the derived value and the missing IR fields.
+    renderDashboard(groupedBarRecord(), windingOnlyRecord());
+
+    const card = confidenceCard();
+    const match = /Health index:\s*(-?\d+) ± (\d+)/.exec(
+      card.textContent ?? ""
+    );
+    expect(match).not.toBeNull();
+    const value = Number(match![1]);
+    const band = Number(match![2]);
+    expect(value).toBeLessThan(100);
+    expect(band).toBeGreaterThan(0);
+
+    expect(within(card).getByText(/missing:.*IR 30s/)).toBeTruthy();
+    expect(within(card).getByText(/missing:.*IR 1m/)).toBeTruthy();
+    expect(within(card).getByText(/missing:.*IR 10m/)).toBeTruthy();
+
+    // The CMMS field resolves from the same derived value, never a default 100.
+    expect(cmmsFieldValue("HEALTH_SCORE")).toBe(String(value));
+  });
+
+  it("renders '---' and withholds data in both the card and the CMMS field for an empty record", () => {
+    renderDashboard(null);
+
+    const card = confidenceCard();
+    expect(within(card).getByText("---")).toBeTruthy();
+    expect(
+      within(card).getByText(/withheld - no stored MCA data/)
+    ).toBeTruthy();
+
+    expect(cmmsFieldValue("HEALTH_SCORE")).toBe("---");
+    // No fabricated 100-score leaks into either surface.
+    expect(screen.queryByText("100")).toBeNull();
+    expect(screen.queryByDisplayValue("100")).toBeNull();
+  });
+
+  it("renders 100 ± 0 for a complete healthy record", () => {
+    renderDashboard(null, completeHealthyRecord());
+
+    const card = confidenceCard();
+    expect(within(card).getByText("100 ± 0")).toBeTruthy();
+    expect(within(card).queryByText(/missing:/)).toBeNull();
+    expect(cmmsFieldValue("HEALTH_SCORE")).toBe("100");
   });
 });
