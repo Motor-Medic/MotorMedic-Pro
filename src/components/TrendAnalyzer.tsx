@@ -3338,6 +3338,16 @@ const gwIsRecorded = useCallback(
     `derived from stored series (${formula})`;
   const ricProvWithheld = "withheld - missing RIC series";
 
+  /** Surge provenance labels — reuses the GW recorded/withheld/blocked vocabulary. */
+  const surgeProvRecordedTelemetry = "recorded (saved MCA telemetry)";
+  const surgeProvRecordedManual = "recorded (manual entry)";
+  const surgeProvWithheld = "withheld - no surge series stored";
+  const surgeProvDerivedWaveform = "derived from stored waveform (multi-point samples)";
+  const surgeProvAssumedManual = "assumed - manual Area Difference (%) entry, no stored waveform";
+  const surgeProvDerivedDamping = "derived - log decrement from stored samples";
+  const surgeProvBlockedCeiling = "blocked - IEEE 522 test-voltage ceiling exceeded";
+  const surgeProvVision = "derived - vision area comparison (peak_error_ratio), not a measured waveform";
+
   const mcaExtractLoaded =
     mcaRecord.meta.source === "pdf" || mcaRecord.meta.source === "vision";
   const mcaMetaSource = mcaRecord.meta.source;
@@ -3464,6 +3474,16 @@ const gwIsRecorded = useCallback(
     () => calculateSurgeDamping(surgeData),
     [surgeData]
   );
+  /** Whether a stored multi-point surge waveform is present. */
+  const surgeHasWaveform = surgeData.length > 0;
+  /** Surge driven only by a manual EAR entry (no stored waveform). */
+  const surgeIsManualOnly = manualEar != null && !surgeHasWaveform;
+  /** Vision/telemetry EAR alias: manual EAR present, waveform empty, source is vision/telemetry. */
+  const surgeIsVisionAlias =
+    surgeIsManualOnly &&
+    (mcaRecord.meta.source === "vision" || mcaRecord.meta.source === "telemetry");
+  /** When the IEEE 522 ceiling guard applies, verdicts are blocked instead of numeric. */
+  const surgeCeilingBlocked = surgeVoltageGuard.applicable;
 
   /**
    * SSOT lockstep (SLICE-VS4): the spectral series reads the same windowed,
@@ -10874,6 +10894,16 @@ const gwIsRecorded = useCallback(
                 <p className="text-[10px] font-bold uppercase tracking-widest text-slate-500 mb-3">
                   Surge Test Inputs
                 </p>
+                <span
+                  data-testid="mca-surge-header-badge"
+                  className="text-[10px] font-semibold border rounded px-2 py-0.5 inline-block mb-3"
+                >
+                  {surgeHasWaveform
+                    ? mcaRecord.meta.source === "manual"
+                      ? surgeProvRecordedManual
+                      : surgeProvRecordedTelemetry
+                    : surgeProvWithheld}
+                </span>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-4">
                   <label className="flex flex-col gap-1">
                     <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
@@ -11028,14 +11058,22 @@ const gwIsRecorded = useCallback(
                     Max Error Area Ratio (EAR)
                   </p>
                   <p className="text-2xl font-bold text-emerald-400 font-mono">
-                    {hasSurgeData ? `${surgeResult!.maxEar.toFixed(2)}%` : "---"}
+                    {hasSurgeData
+                      ? surgeCeilingBlocked
+                        ? surgeProvBlockedCeiling
+                        : `${surgeResult!.maxEar.toFixed(2)}%`
+                      : "---"}
                   </p>
                   <p className="text-xs text-slate-500 mt-1">
-                    {hasSurgeData
-                      ? surgeCsvResult
-                        ? `V12-V23 ${surgeCsvResult.ear12_23.toFixed(2)}% · V23-V31 ${surgeCsvResult.ear23_31.toFixed(2)}% · V31-V12 ${surgeCsvResult.ear31_12.toFixed(2)}%`
-                        : "From manual area difference"
-                      : "Awaiting Data"}
+                    {!hasSurgeData
+                      ? "Awaiting Data"
+                      : surgeCeilingBlocked
+                        ? surgeProvBlockedCeiling
+                        : surgeIsVisionAlias
+                          ? surgeProvVision
+                          : surgeHasWaveform
+                            ? surgeProvDerivedWaveform
+                            : surgeProvAssumedManual}
                   </p>
                   {hasSurgeData && (
                     <p
@@ -11050,19 +11088,27 @@ const gwIsRecorded = useCallback(
                   <p className="text-[10px] font-bold uppercase tracking-widest text-slate-500 mb-2">
                     Surge Health Status
                   </p>
-                  {hasSurgeData ? (
+                  {hasSurgeData && !surgeCeilingBlocked ? (
                     <span
                       className={`inline-flex items-center px-2.5 py-1 rounded-md border text-xs font-bold tracking-wide ${mcaFaultBadgeClass(surgeResult!.severity)}`}
                     >
                       {surgeResult!.fault}
                     </span>
+                  ) : hasSurgeData ? (
+                    <p className="text-2xl font-bold text-emerald-400 font-mono">
+                      {surgeProvBlockedCeiling}
+                    </p>
                   ) : (
                     <p className="text-2xl font-bold text-emerald-400 font-mono">
                       ---
                     </p>
                   )}
                   <p className="text-xs text-slate-500 mt-2">
-                    {hasSurgeData ? surgeResult!.severity : "Awaiting Data"}
+                    {!hasSurgeData
+                      ? "Awaiting Data"
+                      : surgeCeilingBlocked
+                        ? surgeProvBlockedCeiling
+                        : surgeResult!.severity}
                   </p>
                 </div>
               </div>
@@ -11099,6 +11145,9 @@ const gwIsRecorded = useCallback(
                     ))}
                   </div>
                   <p className="text-[10px] text-slate-500 mt-3">
+                    {surgeProvDerivedDamping}
+                  </p>
+                  <p className="text-[10px] text-slate-500 mt-1">
                     {surgeDamping.provenance}
                   </p>
                 </div>
@@ -11109,22 +11158,30 @@ const gwIsRecorded = useCallback(
                 <p className="text-[10px] font-bold uppercase tracking-widest text-slate-500 mb-3">
                   Diagnostic Fault Isolation
                 </p>
-                  <div className="flex flex-wrap items-start gap-3">
-                    <span
-                      className={`inline-flex items-center px-2.5 py-1 rounded-md border text-xs font-bold tracking-wide ${mcaFaultBadgeClass(surgeResult!.severity)}`}
-                    >
-                      {surgeResult!.fault}
-                    </span>
-                    <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 pt-1">
-                      {surgeResult!.severity}
-                    </span>
-                  </div>
-                  <p className="text-sm text-slate-300 mt-3 leading-relaxed">
-                    <span className="text-slate-500 text-xs font-bold uppercase tracking-wider mr-2">
-                      Recommended action
-                    </span>
-                    {surgeResult!.recommendation}
-                  </p>
+                <div className="flex flex-wrap items-start gap-3">
+                  {surgeCeilingBlocked ? (
+                    <p className="text-2xl font-bold text-emerald-400 font-mono">
+                      {surgeProvBlockedCeiling}
+                    </p>
+                  ) : (
+                    <>
+                      <span
+                        className={`inline-flex items-center px-2.5 py-1 rounded-md border text-xs font-bold tracking-wide ${mcaFaultBadgeClass(surgeResult!.severity)}`}
+                      >
+                        {surgeResult!.fault}
+                      </span>
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 pt-1">
+                        {surgeResult!.severity}
+                      </span>
+                    </>
+                  )}
+                </div>
+                <p className="text-sm text-slate-300 mt-3 leading-relaxed">
+                  <span className="text-slate-500 text-xs font-bold uppercase tracking-wider mr-2">
+                    Recommended action
+                  </span>
+                  {surgeCeilingBlocked ? surgeProvBlockedCeiling : surgeResult!.recommendation}
+                </p>
                 </div>
               )}
 
