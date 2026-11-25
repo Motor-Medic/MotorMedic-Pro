@@ -3233,10 +3233,17 @@ export default function TrendAnalyzer({
    * (ir30s/1m/10m equal to 0 while fromTelemetry is false). A genuine recorded
    * zero (fromTelemetry true, value 0) is still recorded.
    */
-  const gwIsRecorded = useCallback(
+       // GW-4b: a zero is absent unless some IR/PI/DAR was genuinely measured in this record.
+     const gwAnyMeasuredIr =
+       (mcaGwSnapshot.ir1mMOmega ?? 0) > 0 ||
+       (mcaGwSnapshot.ir30sMOmega ?? 0) > 0 ||
+       (mcaGwSnapshot.ir10mMOmega ?? 0) > 0 ||
+       (mcaGwSnapshot.reportPi ?? 0) > 0 ||
+       (mcaGwSnapshot.reportDar ?? 0) > 0;
+const gwIsRecorded = useCallback(
     (value: number | null | undefined): boolean =>
-      mcaGwSnapshot.fromTelemetry && value != null,
-    [mcaGwSnapshot.fromTelemetry]
+     value != null && (value !== 0 || gwAnyMeasuredIr),
+    [gwAnyMeasuredIr]
   );
 
   /** Presence of stored groundwall fields (absent vs recorded-zero distinction). */
@@ -3261,7 +3268,7 @@ export default function TrendAnalyzer({
       windingTempPresent: boolean;
     },
     result: { dataQuality: { valid: boolean } },
-    guard: { applicable: boolean }
+    guard: { applicable: boolean; kvPresent?: boolean }
   ) => {
     const bullets: string[] = [];
     if (!presence.ir30sPresent) bullets.push("IR 30s not recorded — gap");
@@ -3269,7 +3276,7 @@ export default function TrendAnalyzer({
     if (!presence.ir10mPresent) bullets.push("IR 10m not recorded — gap");
     if (!presence.windingTempPresent) bullets.push("Winding temp not recorded — gap");
 
-    const ceiling = guard.applicable ? "verified" : "blocked";
+   const ceiling = guard.kvPresent === false ? "cannot verify" : guard.applicable ? "blocked" : "verified";
 
     if (!result.dataQuality.valid) {
       return (
@@ -9775,9 +9782,9 @@ export default function TrendAnalyzer({
                 <p className="font-semibold text-slate-200 mb-1">
                   Readiness
                 </p>
-                <p className="leading-relaxed">
-                  {gwReadinessBanner(mcaGwFieldPresence, mcaGwResult, mcaGwVoltageGuard)}
-                </p>
+                <div className="leading-relaxed">
+                  {gwReadinessBanner(mcaGwFieldPresence, mcaGwResult, { ...mcaGwVoltageGuard, kvPresent: mcaRatedVoltageV != null })}
+                </div>
               </div>
 
               {hasMcaGwData && !mcaGwResult.dataQuality.valid && (

@@ -402,7 +402,7 @@ describe("SLICE-GW-4 sentinel presence + restore GW-1 curve checklist", () => {
     expect(body).toContain("IR 1m not recorded — gap");
     expect(body).toContain("IR 10m not recorded — gap");
     expect(body).toContain("Winding temp not recorded — gap");
-    expect(body).toContain("Ceiling: blocked");
+    expect(body).toContain("Ceiling: cannot verify");
     expect(body).toContain("Partial");
 
     // Curve checklist: all ticks missing
@@ -414,7 +414,7 @@ describe("SLICE-GW-4 sentinel presence + restore GW-1 curve checklist", () => {
   });
 
   it("(b) genuine recorded-zero: IR card shows 0.0 'recorded', leakage 'blocked - division by zero'", async () => {
-    rows = [mcaRow({ ir1mMOmega: 0, testVoltageV: 250, insulationClass: "F" })];
+    rows = [mcaRow({ ir1mMOmega: 0, ir10mMOmega: 8, testVoltageV: 250, insulationClass: "F" })];
     await openGroundwallTab();
 
     const body = document.body.textContent ?? "";
