@@ -13,7 +13,9 @@ import React from "react";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 
-import McaResultsDashboard from "./McaResultsDashboard";
+import McaResultsDashboard, {
+  MCA_SECTION_PROVENANCE_LABELS
+} from "./McaResultsDashboard";
 import {
   MCA_BAR_CHART_PROVENANCE,
   parseMcaBarChart,
@@ -24,8 +26,6 @@ import { DIAGNOSE_SAMPLE_DATASET } from "../lib/maintenance/prescriptiveDictiona
 import { MCA_GROUPED_BAR_VISION_FIXTURE } from "../test/harness/fixtures/mcaGroupedBarFixture";
 
 afterEach(cleanup);
-
-const WINDING_STORED_PROVENANCE = "stored phase values - vision-extracted";
 
 function groupedBarRecord(): McaBarChartRecord {
   const record = parseMcaBarChart(
@@ -116,6 +116,20 @@ function matrixSection(): HTMLElement {
   return section as HTMLElement;
 }
 
+function algorithmsSection(): HTMLElement {
+  const section = screen
+    .getByText("Automated Fault Algorithms")
+    .closest("section");
+  if (!section) throw new Error("no algorithms section");
+  return section as HTMLElement;
+}
+
+function badgeText(section: HTMLElement, expected: string): string {
+  const el = within(section).getByText(expected);
+  expect(el.textContent).toBe(expected);
+  return el.textContent;
+}
+
 function zoneStatusPanel(): HTMLElement {
   const panel = screen.getByText("Zone Status").closest("div");
   if (!panel) throw new Error("no zone status panel");
@@ -159,11 +173,18 @@ describe("MCA-2 dashboard — grouped-bar record drives the fault cards", () => 
     renderDashboard(groupedBarRecord());
 
     const matrix = matrixSection();
-    // Both the header badge and the matrix footnote name the stored provenance.
-    expect(
-      within(matrix).getAllByText(MCA_BAR_CHART_PROVENANCE).length
-    ).toBeGreaterThan(0);
+    const algorithms = algorithmsSection();
+    // Both section badges agree on the vision-extracted bar-chart provenance.
+    const matrixBadge = badgeText(matrix, MCA_SECTION_PROVENANCE_LABELS.vision);
+    const algorithmsBadge = badgeText(
+      algorithms,
+      MCA_SECTION_PROVENANCE_LABELS.vision
+    );
+    expect(matrixBadge).toBe(algorithmsBadge);
     expect(within(matrix).queryByText(DIAGNOSE_SAMPLE_DATASET)).toBeNull();
+    expect(
+      within(algorithms).queryByText(DIAGNOSE_SAMPLE_DATASET)
+    ).toBeNull();
     // The axis-read tolerance disclosure stays verbatim.
     expect(
       within(matrix).getByText(/Axis-read tolerance: half the printed minor division/)
@@ -194,8 +215,18 @@ describe("MCA-2 dashboard — no-data / printed-table record still withholds", (
     expect(within(panel).queryByText(/Fault Zone 1/)).toBeNull();
 
     const matrix = matrixSection();
-    expect(within(matrix).getByText(DIAGNOSE_SAMPLE_DATASET)).toBeTruthy();
+    const algorithms = algorithmsSection();
+    // Both section badges agree on the sample dataset with no stored records.
+    const matrixBadge = badgeText(matrix, MCA_SECTION_PROVENANCE_LABELS.sample);
+    const algorithmsBadge = badgeText(
+      algorithms,
+      MCA_SECTION_PROVENANCE_LABELS.sample
+    );
+    expect(matrixBadge).toBe(algorithmsBadge);
     expect(within(matrix).queryByText(MCA_BAR_CHART_PROVENANCE)).toBeNull();
+    expect(
+      within(algorithms).queryByText(MCA_BAR_CHART_PROVENANCE)
+    ).toBeNull();
     // No fabricated verdict leaks out of the empty record.
     expect(screen.queryByText(/Fault pattern present/)).toBeNull();
     expect(screen.queryByText(/Inductance imbalance/)).toBeNull();
@@ -261,27 +292,25 @@ describe("MCA-3 dashboard — winding-only stored phases drive the fault cards",
     renderDashboard(null, windingOnlyRecord());
 
     const matrix = matrixSection();
-    expect(
-      within(matrix).getByText(WINDING_STORED_PROVENANCE)
-    ).toBeTruthy();
+    const algorithms = algorithmsSection();
+    // Both section badges agree on the stored winding provenance.
+    const matrixBadge = badgeText(
+      matrix,
+      MCA_SECTION_PROVENANCE_LABELS.stored
+    );
+    const algorithmsBadge = badgeText(
+      algorithms,
+      MCA_SECTION_PROVENANCE_LABELS.stored
+    );
+    expect(matrixBadge).toBe(algorithmsBadge);
     expect(within(matrix).queryByText(DIAGNOSE_SAMPLE_DATASET)).toBeNull();
+    expect(
+      within(algorithms).queryByText(DIAGNOSE_SAMPLE_DATASET)
+    ).toBeNull();
     expect(
       within(matrix).getByText(/no grouped-bar report was stored/)
     ).toBeTruthy();
     expect(within(matrix).queryByText(/run an MCA analysis/)).toBeNull();
-
-    // The fault cards now carry stored-value verdicts, so their section badge
-    // must not claim the sample dataset either.
-    const algorithms = screen
-      .getByText("Automated Fault Algorithms")
-      .closest("section");
-    if (!algorithms) throw new Error("no algorithms section");
-    expect(
-      within(algorithms as HTMLElement).getByText(WINDING_STORED_PROVENANCE)
-    ).toBeTruthy();
-    expect(
-      within(algorithms as HTMLElement).queryByText(DIAGNOSE_SAMPLE_DATASET)
-    ).toBeNull();
   });
 });
 
@@ -305,8 +334,20 @@ describe("MCA-3 dashboard — all-zero triplets are absent, never 0%", () => {
     expect(within(panel).queryByText(/^0%$/)).toBeNull();
 
     const matrix = matrixSection();
-    expect(within(matrix).getByText(DIAGNOSE_SAMPLE_DATASET)).toBeTruthy();
-    expect(within(matrix).queryByText(WINDING_STORED_PROVENANCE)).toBeNull();
+    const algorithms = algorithmsSection();
+    // Both section badges agree on the sample dataset with no usable stored data.
+    const matrixBadge = badgeText(matrix, MCA_SECTION_PROVENANCE_LABELS.sample);
+    const algorithmsBadge = badgeText(
+      algorithms,
+      MCA_SECTION_PROVENANCE_LABELS.sample
+    );
+    expect(matrixBadge).toBe(algorithmsBadge);
+    expect(
+      within(matrix).queryByText(MCA_SECTION_PROVENANCE_LABELS.stored)
+    ).toBeNull();
+    expect(
+      within(algorithms).queryByText(MCA_SECTION_PROVENANCE_LABELS.stored)
+    ).toBeNull();
     expect(screen.queryByText(/Fault pattern present/)).toBeNull();
     expect(screen.queryByText(/Inductance imbalance/)).toBeNull();
   });

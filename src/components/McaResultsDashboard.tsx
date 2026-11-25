@@ -30,11 +30,27 @@ const NEUTRAL_BADGE_CLASS =
   "bg-slate-500/15 border-slate-500/40 text-slate-400";
 
 /**
- * Provenance for a winding-only record: the phase triplets are stored values,
- * vision-extracted from the report — not the sample dataset and not a
- * grouped-bar report.
+ * Unified provenance for MCA section badges: the grouped-bar record
+ * (vision-extracted from the uploaded report) wins; otherwise stored winding
+ * phase values; otherwise the sample dataset.
  */
-const WINDING_STORED_PROVENANCE = "stored phase values - vision-extracted";
+export type McaSectionProvenance = "vision" | "stored" | "sample";
+
+function mcaSectionProvenance(
+  hasBarChart: boolean,
+  hasWinding: boolean
+): McaSectionProvenance {
+  if (hasBarChart) return "vision";
+  if (hasWinding) return "stored";
+  return "sample";
+}
+
+/** Labels rendered by the unified section badges. */
+export const MCA_SECTION_PROVENANCE_LABELS: Record<McaSectionProvenance, string> = {
+  vision: "VISION-EXTRACTED FROM UPLOADED REPORT (BAR CHART)",
+  stored: "STORED PHASE VALUES - VISION-EXTRACTED",
+  sample: "SAMPLE DATASET - NOT THIS ASSET'S MEASURED VALUES",
+};
 
 /** Honest empty state when phase values exist but no grouped-bar report was stored. */
 const WINDING_NO_GROUPED_BAR =
@@ -373,10 +389,9 @@ export default function McaResultsDashboard({
             Motor Health Matrix (Six Fault Zones)
           </h3>
           <span className="inline-flex rounded border border-cyan-500/30 bg-cyan-500/10 px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-cyan-300 break-words">
-            {barChart?.provenance ??
-              (winding.fromTelemetry
-                ? WINDING_STORED_PROVENANCE
-                : DIAGNOSE_SAMPLE_DATASET)}
+            {MCA_SECTION_PROVENANCE_LABELS[
+              mcaSectionProvenance(barChart != null, winding.fromTelemetry)
+            ]}
           </span>
         </div>
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
@@ -476,7 +491,9 @@ export default function McaResultsDashboard({
         <div className="flex flex-wrap items-center gap-3 mb-5">
           <h3 className="text-lg font-bold text-white">Automated Fault Algorithms</h3>
           <span className="inline-flex rounded border border-cyan-500/30 bg-cyan-500/10 px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-cyan-300 break-words">
-            {windingOnly ? WINDING_STORED_PROVENANCE : DIAGNOSE_SAMPLE_DATASET}
+            {MCA_SECTION_PROVENANCE_LABELS[
+              mcaSectionProvenance(barChart != null, winding.fromTelemetry)
+            ]}
           </span>
         </div>
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
