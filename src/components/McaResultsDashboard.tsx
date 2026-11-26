@@ -27,6 +27,7 @@ import {
   mcaSsotFromSaved
 } from "../lib/mca/mcaSsot";
 import { buildMcaAuditTrail } from "../lib/mca/mcaAuditTrail";
+import { buildMcaNarrative } from "../lib/mca/mcaNarrative";
 import {
   MCA_IR_CITATION,
   MCA_DEFAULT_SCORE_PROVENANCE,
@@ -40,6 +41,30 @@ import {
 
 const NEUTRAL_BADGE_CLASS =
   "bg-slate-500/15 border-slate-500/40 text-slate-400";
+
+/** Classify a narrative sentence into a tag chip. Sentence text is unchanged. */
+function classifyNarrative(sentence: string): { label: string; className: string } {
+  const s = sentence;
+  if (s.startsWith("MCA record")) {
+    return { label: "RECORD", className: "bg-slate-700/60 border-slate-600 text-slate-300" };
+  }
+  if (s.includes(": VISION-EXTRACTED") || s.includes(": STORED")) {
+    return { label: "CAPTURED", className: "bg-cyan-900/30 border-cyan-500/40 text-slate-300" };
+  }
+  if (s.includes("withheld -")) {
+    return { label: "WITHHELD", className: "bg-amber-900/30 border-amber-700/50 text-amber-300/80" };
+  }
+  if (s.startsWith("Overall confidence")) {
+    return { label: "CONFIDENCE", className: "bg-yellow-900/30 border-yellow-700/50 text-yellow-300" };
+  }
+  if (s.includes(": blocked -")) {
+    return { label: "STANDARDS", className: "bg-red-900/30 border-red-700/50 text-red-300/90" };
+  }
+  if (s.startsWith("Not captured by current schema")) {
+    return { label: "SCHEMA", className: "bg-slate-700/60 border-slate-600 text-slate-400" };
+  }
+  return { label: "CAPTURED", className: "bg-slate-700/60 border-slate-600 text-slate-400" };
+}
 
 /** Subtest rows rendered by the completeness & confidence card. */
 const COMPLETENESS_ROWS = [
@@ -230,6 +255,13 @@ export default function McaResultsDashboard({
     () => healthIndex(confidenceRecord),
     [confidenceRecord]
   );
+  const narrative = buildMcaNarrative(
+    selectedAnalysis,
+    selectedAnalysis?.created_at ?? null
+  );
+  const [copyLabel, setCopyLabel] = useState<"Copy narrative" | "Copied">(
+    "Copy narrative"
+  );
 
   // Grouped-bar stored values are the same source the six-zone matrix reads.
   // Computed locally on purpose: the tab and dashboard stay siblings with no
@@ -374,7 +406,8 @@ export default function McaResultsDashboard({
     const reportData = {
       type: "mca_audit_report",
       timestamp: new Date().toISOString(),
-      auditTrail
+      auditTrail,
+      narrative
     };
     const blob = new Blob([JSON.stringify(reportData, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
@@ -396,6 +429,12 @@ export default function McaResultsDashboard({
     a.click();
     URL.revokeObjectURL(url);
     onToast?.("Manager summary export initiated", "info");
+  };
+
+  const handleCopyNarrative = () => {
+    navigator.clipboard.writeText(narrative.join("\n"));
+    setCopyLabel("Copied");
+    setTimeout(() => setCopyLabel("Copy narrative"), 1500);
   };
 
   return (
@@ -470,6 +509,42 @@ export default function McaResultsDashboard({
           </div>
         </div>
       </div>
+
+      {/* Diagnosis Narrative */}
+      <section className="bg-slate-900/50 border border-white/10 rounded-xl p-6 mb-6">
+        <div className="flex flex-col gap-3">
+          <p className="text-sm font-semibold text-slate-200">
+            Diagnosis Narrative
+          </p>
+          <div className="flex items-center justify-between gap-3">
+            <span className="inline-flex rounded border border-cyan-500/30 bg-cyan-500/10 px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-cyan-300 break-words">
+              DERIVED - TEMPLATED FROM STORED FACTS
+            </span>
+            <button
+              type="button"
+              onClick={handleCopyNarrative}
+              className="border border-slate-600 hover:border-cyan-400 hover:text-cyan-300 text-[10px] font-medium px-2 py-1 rounded text-slate-300 transition-colors"
+            >
+              {copyLabel}
+            </button>
+          </div>
+          <ul className="space-y-2">
+          {narrative.map((sentence, i) => {
+            const chip = classifyNarrative(sentence);
+            return (
+              <li key={i} className="flex items-start gap-2 break-words">
+                <span
+                  className={`inline-flex items-center rounded border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ${chip.className}`}
+                >
+                  {chip.label}
+                </span>
+                <p className="text-[12.5px] leading-relaxed break-words">{sentence}</p>
+              </li>
+            );
+          })}
+        </ul>
+        </div>
+      </section>
 
       {/* 1 — Motor Health Matrix (Spider Chart) */}
       <section className="bg-slate-900/50 border border-white/10 rounded-xl p-6 mb-6">

@@ -502,4 +502,43 @@ describe("TA-C3b — export names JSON, not PDF, and ships the audit trail", () 
       expect(section).toHaveProperty("capturedAt");
     }
   });
+
+  it("renders the Diagnosis Narrative with captured and not-captured sections", () => {
+    renderDashboard(null, completeHealthyRecord());
+
+    const card = screen.getByText("Diagnosis Narrative").closest("div")!;
+    expect(card).toBeTruthy();
+    const text = card.textContent ?? "";
+    expect(text).toContain("Diagnosis Narrative");
+    expect(text).toContain("captured sections -");
+    expect(text).toContain("Not captured by current schema:");
+  });
+
+  it("exports a JSON payload whose narrative is an array of sentence strings", async () => {
+    let capturedBlob: Blob | null = null;
+    const createObjectURL = vi.fn((blob: Blob) => {
+      capturedBlob = blob;
+      return "mock-url";
+    });
+    vi.stubGlobal("URL", {
+      ...(globalThis as unknown as { URL: typeof URL }).URL,
+      createObjectURL,
+      revokeObjectURL: vi.fn(() => {})
+    });
+
+    const recordWithCreatedAt = { ...completeHealthyRecord(), created_at: "2026-11-20T12:00:00.000Z" };
+    renderDashboard(null, recordWithCreatedAt);
+
+    const buttons = screen.getAllByText(/Export Report JSON/);
+    expect(buttons.length).toBeGreaterThan(0);
+    fireEvent.click(buttons[0]);
+    expect(createObjectURL).toHaveBeenCalled();
+    expect(capturedBlob).not.toBeNull();
+
+    const payload = JSON.parse(await capturedBlob!.text());
+    expect(payload.type).toBe("mca_audit_report");
+    expect(Array.isArray(payload.narrative)).toBe(true);
+    expect(payload.narrative.length).toBeGreaterThan(0);
+    expect(typeof payload.narrative[0]).toBe("string");
+  });
 });
