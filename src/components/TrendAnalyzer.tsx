@@ -3331,6 +3331,8 @@ const gwIsRecorded = useCallback(
     [gwAnyMeasuredIr]
   );
 
+  const gwIrPresent = (v: number | null | undefined) => (v ?? 0) > 0;
+
   /** Presence of stored groundwall fields (absent vs recorded-zero distinction). */
   const mcaGwFieldPresence = useMemo(() => {
     return {
@@ -10086,12 +10088,12 @@ const gwIsRecorded = useCallback(
                       : "IR (raw, uncorrected)"}
                   </p>
                   <p className="text-2xl font-bold text-amber-400 font-mono">
-                    {!mcaGwFieldPresence.ir1mPresent
-                      ? "---"
-                      : `${mcaGwResult.ir40MOmega.toFixed(1)} MΩ`}
+                    {gwIrPresent(mcaGwSnapshot.ir1mMOmega)
+                      ? `${mcaGwResult.ir40MOmega.toFixed(1)} MΩ`
+                      : "---"}
                   </p>
                   <p className="text-[10px] text-slate-500 mt-1">
-                    {!mcaGwFieldPresence.ir1mPresent
+                    {!gwIrPresent(mcaGwSnapshot.ir1mMOmega)
                       ? "withheld - not recorded"
                       : !mcaGwResult.dataQuality.valid
                         ? gwProvBlocked("IR data quality")
@@ -10216,8 +10218,7 @@ const gwIsRecorded = useCallback(
                   >
                     {hasMcaGwData &&
                     mcaGwResult.dataQuality.valid &&
-                    gwIsRecorded(mcaGwSnapshot.ir1mMOmega) &&
-                    mcaGwSnapshot.ir1mMOmega > 0 &&
+                    gwIrPresent(mcaGwSnapshot.ir1mMOmega) &&
                     mcaGwSnapshot.testVoltageV > 0
                       ? `${mcaGwResult.leakageCurrentUA.toFixed(2)} μA`
                       : "---"}
@@ -10229,11 +10230,9 @@ const gwIsRecorded = useCallback(
                     {hasMcaGwData
                       ? !mcaGwResult.dataQuality.valid
                         ? "Suppressed by data-quality gate — derived from the same suspect 1m IR (V/R)"
-                        : !gwIsRecorded(mcaGwSnapshot.ir1mMOmega)
+                        : !gwIrPresent(mcaGwSnapshot.ir1mMOmega)
                           ? "withheld - missing IR 1m"
-                          : mcaGwSnapshot.ir1mMOmega === 0
-                            ? "blocked - division by zero (IR 1m recorded 0)"
-                            : mcaGwSnapshot.testVoltageV > 0
+                          : mcaGwSnapshot.testVoltageV > 0
                               ? `Derived from 1m IR (V/R) @ ${mcaGwSnapshot.testVoltageV} V DC — not an independent leakage measurement`
                               : "Derived from 1m IR (V/R) — requires a test voltage"
                       : "Awaiting Data · derived from 1m IR (V/R)"}
