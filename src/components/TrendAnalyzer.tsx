@@ -179,6 +179,7 @@ import {
   mcaSsotFromSaved,
   mcaSsotToOperatorSnapshot,
   mcaWindingFromSsot,
+  type McaSsotMeta,
   type McaSsotPatch,
   type McaSsotRecord
 } from "../lib/mca/mcaSsot";
@@ -3114,12 +3115,19 @@ export default function TrendAnalyzer({
       setMcaRecord(EMPTY_MCA_SSOT);
       return;
     }
-    setMcaRecord((prev) =>
-      deepMergeMcaSsot(
-        assetChanged ? EMPTY_MCA_SSOT : prev,
-        mcaSsotFromSaved(latest, gwRow)
-      )
-    );
+    setMcaRecord((prev) => {
+      const patch = mcaSsotFromSaved(latest, gwRow);
+      const savedRecordedFields = (latest.telemetry_data ?? {})?.recordedFields as
+        | Record<string, boolean>
+        | undefined;
+      if (savedRecordedFields) {
+        patch.meta = {
+          ...(patch.meta ?? {}),
+          recordedFields: savedRecordedFields
+        } as Partial<McaSsotMeta>;
+      }
+      return deepMergeMcaSsot(assetChanged ? EMPTY_MCA_SSOT : prev, patch);
+    });
   }, [windowedMcaAnalyses, latestMcaGroundwallRow, selectedAssetKey]);
 
   const ricData = mcaRecord.rotor_influence.series;
@@ -3319,35 +3327,53 @@ export default function TrendAnalyzer({
    * zero (fromTelemetry true, value 0) is still recorded.
    */
        // GW-4b: a zero is absent unless some IR/PI/DAR was genuinely measured in this record.
-     const gwAnyMeasuredIr =
-       (mcaGwSnapshot.ir1mMOmega ?? 0) > 0 ||
-       (mcaGwSnapshot.ir30sMOmega ?? 0) > 0 ||
-       (mcaGwSnapshot.ir10mMOmega ?? 0) > 0 ||
-       (mcaGwSnapshot.reportPi ?? 0) > 0 ||
-       (mcaGwSnapshot.reportDar ?? 0) > 0;
-const gwIsRecorded = useCallback(
-    (value: number | null | undefined): boolean =>
-     value != null && (value !== 0 || gwAnyMeasuredIr),
-    [gwAnyMeasuredIr]
-  );
+  /** Groundwall meta extended with per-field recorded marking. */
+  type GwMeta = McaSsotMeta & { recordedFields?: Record<string, boolean> };
+  const gwMetaOf = (m: McaSsotMeta): GwMeta => m as GwMeta;
 
-  const gwIrPresent = (
-    v: number | null | undefined,
-    recorded: boolean = gwIsRecorded(v)
-  ) => recorded || (v ?? 0) > 0;
+  /** Maps the grid/edit field key to the short key stored in meta.recordedFields. */
+  const gwRecordedKey: Record<string, string> = {
+    ir15sMOmega: "ir15s",
+    ir30sMOmega: "ir30s",
+    ir1mMOmega: "ir1m",
+    ir10mMOmega: "ir10m",
+    testVoltageV: "testVoltageV",
+    windingTempC: "windingTempC",
+    reportPi: "reportPi",
+    reportDar: "reportDar"
+  };
+
+  /**
+   * Per-field presence: a groundwall metric counts as recorded when it was
+   * explicitly written (meta.recordedFields[key] === true) or carries a genuine
+   * positive value. Schema-default sentinel zeros carry no flag unless a write
+   * path recorded them.
+   */
+  const gwIrPresent = useCallback(
+    (v: number | null | undefined, key: string): boolean =>
+      gwMetaOf(mcaRecord.meta).recordedFields?.[gwRecordedKey[key] ?? key] ===
+        true || (v ?? 0) > 0,
+    [mcaRecord.meta]
+  );
 
   /** Presence of stored groundwall fields (absent vs recorded-zero distinction). */
   const mcaGwFieldPresence = useMemo(() => {
     return {
-      ir1mPresent: gwIsRecorded(mcaGwSnapshot.ir1mMOmega),
-      ir30sPresent: gwIsRecorded(mcaGwSnapshot.ir30sMOmega),
-      ir10mPresent: gwIsRecorded(mcaGwSnapshot.ir10mMOmega),
-      testVoltagePresent: gwIsRecorded(mcaGwSnapshot.testVoltageV),
-      windingTempPresent: gwIsRecorded(mcaGwSnapshot.windingTempC),
-      reportPiPresent: gwIsRecorded(mcaGwSnapshot.reportPi),
-      reportDarPresent: gwIsRecorded(mcaGwSnapshot.reportDar)
+      ir1mPresent: gwIrPresent(mcaGwSnapshot.ir1mMOmega, "ir1m"),
+      ir30sPresent: gwIrPresent(mcaGwSnapshot.ir30sMOmega, "ir30s"),
+      ir10mPresent: gwIrPresent(mcaGwSnapshot.ir10mMOmega, "ir10m"),
+      testVoltagePresent: gwIrPresent(
+        mcaGwSnapshot.testVoltageV,
+        "testVoltageV"
+      ),
+      windingTempPresent: gwIrPresent(
+        mcaGwSnapshot.windingTempC,
+        "windingTempC"
+      ),
+      reportPiPresent: gwIrPresent(mcaGwSnapshot.reportPi, "reportPi"),
+      reportDarPresent: gwIrPresent(mcaGwSnapshot.reportDar, "reportDar")
     };
-  }, [mcaGwSnapshot, gwIsRecorded]);
+  }, [mcaGwSnapshot, gwIrPresent]);
 
   /** Readiness banner composed only from stored fields. */
   const gwReadinessBanner = (
@@ -3448,10 +3474,18 @@ const gwIsRecorded = useCallback(
   const mcaExtractConfidence = mcaRecord.meta.confidenceScore ?? 0;
   const manualEar = mcaRecord.surge.ear ?? null;
 
+  const gwCurveKey = (label: string): string =>
+    ({
+      "15s": "ir15s",
+      "30s": "ir30s",
+      "1m": "ir1m",
+      "10m": "ir10m"
+    } as Record<string, string>)[label] ?? label;
+
   const mcaGwChartData = useMemo(
     () =>
       mcaGwResult.curvePoints
-        .filter((p) => gwIrPresent(p.rawMOmega))
+        .filter((p) => gwIrPresent(p.rawMOmega, gwCurveKey(p.label)))
         .map((p) => ({
           time: p.label,
           seconds: p.seconds,
@@ -4347,9 +4381,26 @@ const gwIsRecorded = useCallback(
         setMcaGwPasteError("No IR readings found in clipboard text");
         return;
       }
+      const gwToSnapshot: Record<string, string> = {
+        ir_15s: "ir15s",
+        ir_30s: "ir30s",
+        ir_1m: "ir1m",
+        ir_10m: "ir10m"
+      };
+      const pasteRecordedFields: Record<string, boolean> = {};
+      for (const [dKey] of Object.entries(gwPatch)) {
+        const sKey = gwToSnapshot[dKey];
+        if (sKey) pasteRecordedFields[sKey] = true;
+      }
       const ssotPatch: McaSsotPatch = {
         groundwall: gwPatch,
-        meta: { source: "manual" }
+        meta: {
+          source: "manual",
+          recordedFields: {
+            ...gwMetaOf(mcaRecord.meta).recordedFields,
+            ...pasteRecordedFields
+          }
+        } as Partial<McaSsotMeta>
       };
       const mergedRecord = deepMergeMcaSsot(mcaRecord, ssotPatch);
       // Single batched state write + single persist (vision-prefill pattern:
@@ -4489,7 +4540,13 @@ const gwIsRecorded = useCallback(
     const num = Number.isFinite(n) ? n : 0;
     mergeMcaRecord({
       groundwall: { [domainKey]: num } as Partial<McaSsotRecord["groundwall"]>,
-      meta: { source: "manual" }
+      meta: {
+        source: "manual",
+        recordedFields: {
+          ...gwMetaOf(mcaRecord.meta).recordedFields,
+          [gwRecordedKey[key]]: true
+        }
+      } as Partial<McaSsotMeta>
     });
   };
 
@@ -10091,12 +10148,12 @@ const gwIsRecorded = useCallback(
                       : "IR (raw, uncorrected)"}
                   </p>
                   <p className="text-2xl font-bold text-amber-400 font-mono">
-                    {gwIrPresent(mcaGwSnapshot.ir1mMOmega)
+                    {gwIrPresent(mcaGwSnapshot.ir1mMOmega, "ir1mMOmega")
                       ? `${mcaGwResult.ir40MOmega.toFixed(1)} MΩ`
                       : "---"}
                   </p>
                   <p className="text-[10px] text-slate-500 mt-1">
-                    {!gwIrPresent(mcaGwSnapshot.ir1mMOmega)
+                    {!gwIrPresent(mcaGwSnapshot.ir1mMOmega, "ir1mMOmega")
                       ? "withheld - not recorded"
                       : !mcaGwResult.dataQuality.valid
                         ? gwProvBlocked("IR data quality")
@@ -10157,25 +10214,25 @@ const gwIsRecorded = useCallback(
                     Dielectric Absorption (DAR)
                   </p>
                   <p className="text-2xl font-bold text-amber-400 font-mono">
-                    {gwIrPresent(mcaGwSnapshot.ir30sMOmega) &&
-                    gwIrPresent(mcaGwSnapshot.ir1mMOmega) &&
+                    {gwIrPresent(mcaGwSnapshot.ir30sMOmega, "ir30sMOmega") &&
+                    gwIrPresent(mcaGwSnapshot.ir1mMOmega, "ir1mMOmega") &&
                     mcaGwResult.dar != null
                       ? mcaGwResult.dar.toFixed(2)
                       : "---"}
                   </p>
                   <p className="text-xs text-slate-500 mt-1">
-                    {gwIrPresent(mcaGwSnapshot.ir30sMOmega) &&
-                    gwIrPresent(mcaGwSnapshot.ir1mMOmega)
+                    {gwIrPresent(mcaGwSnapshot.ir30sMOmega, "ir30sMOmega") &&
+                    gwIrPresent(mcaGwSnapshot.ir1mMOmega, "ir1mMOmega")
                       ? hasMcaGwData
                         ? !mcaGwResult.dataQuality.valid
                           ? "Suppressed — IR data quality"
                           : mcaGwResult.darStatus
                         : "Awaiting Data"
                       : `N/A - needs ${
-                          !gwIrPresent(mcaGwSnapshot.ir30sMOmega) &&
-                          !gwIrPresent(mcaGwSnapshot.ir1mMOmega)
+                          !gwIrPresent(mcaGwSnapshot.ir30sMOmega, "ir30sMOmega") &&
+                          !gwIrPresent(mcaGwSnapshot.ir1mMOmega, "ir1mMOmega")
                             ? "IR 30s and IR 1m"
-                            : !gwIrPresent(mcaGwSnapshot.ir30sMOmega)
+                            : !gwIrPresent(mcaGwSnapshot.ir30sMOmega, "ir30sMOmega")
                               ? "IR 30s"
                               : "IR 1m"
                         }`}
@@ -10186,13 +10243,13 @@ const gwIsRecorded = useCallback(
                     Polarization Index (PI)
                   </p>
                   <p className="text-2xl font-bold text-amber-400 font-mono">
-                    {gwIrPresent(mcaGwSnapshot.ir1mMOmega) &&
-                    gwIrPresent(mcaGwSnapshot.ir10mMOmega) &&
+                    {gwIrPresent(mcaGwSnapshot.ir1mMOmega, "ir1mMOmega") &&
+                    gwIrPresent(mcaGwSnapshot.ir10mMOmega, "ir10mMOmega") &&
                     mcaGwResult.pi != null
                       ? mcaGwResult.pi.toFixed(2)
                       : "---"}
-                    {gwIrPresent(mcaGwSnapshot.ir1mMOmega) &&
-                    gwIrPresent(mcaGwSnapshot.ir10mMOmega) &&
+                    {gwIrPresent(mcaGwSnapshot.ir1mMOmega, "ir1mMOmega") &&
+                    gwIrPresent(mcaGwSnapshot.ir10mMOmega, "ir10mMOmega") &&
                     hasMcaGwData &&
                       mcaGwResult.pi != null &&
                       mcaGwResult.piIeeePass != null && (
@@ -10208,8 +10265,8 @@ const gwIsRecorded = useCallback(
                       )}
                   </p>
                   <p className="text-xs text-slate-500 mt-1">
-                    {gwIrPresent(mcaGwSnapshot.ir1mMOmega) &&
-                    gwIrPresent(mcaGwSnapshot.ir10mMOmega)
+                    {gwIrPresent(mcaGwSnapshot.ir1mMOmega, "ir1mMOmega") &&
+                    gwIrPresent(mcaGwSnapshot.ir10mMOmega, "ir10mMOmega")
                       ? hasMcaGwData
                         ? !mcaGwResult.dataQuality.valid
                           ? "Suppressed — IR data quality"
@@ -10224,10 +10281,10 @@ const gwIsRecorded = useCallback(
                             }`
                         : "Awaiting Data"
                       : `N/A - needs ${
-                          !gwIrPresent(mcaGwSnapshot.ir1mMOmega) &&
-                          !gwIrPresent(mcaGwSnapshot.ir10mMOmega)
+                          !gwIrPresent(mcaGwSnapshot.ir1mMOmega, "ir1mMOmega") &&
+                          !gwIrPresent(mcaGwSnapshot.ir10mMOmega, "ir10mMOmega")
                             ? "IR 1m and IR 10m"
-                            : !gwIrPresent(mcaGwSnapshot.ir1mMOmega)
+                            : !gwIrPresent(mcaGwSnapshot.ir1mMOmega, "ir1mMOmega")
                               ? "IR 1m"
                               : "IR 10m"
                         }`}
@@ -10243,7 +10300,7 @@ const gwIsRecorded = useCallback(
                   >
                     {hasMcaGwData &&
                     mcaGwResult.dataQuality.valid &&
-                    gwIrPresent(mcaGwSnapshot.ir1mMOmega) &&
+                    gwIrPresent(mcaGwSnapshot.ir1mMOmega, "ir1mMOmega") &&
                     (mcaGwSnapshot.ir1mMOmega ?? 0) > 0 &&
                     mcaGwSnapshot.testVoltageV > 0
                       ? `${mcaGwResult.leakageCurrentUA.toFixed(2)} μA`
@@ -10256,7 +10313,7 @@ const gwIsRecorded = useCallback(
                     {hasMcaGwData
                       ? !mcaGwResult.dataQuality.valid
                         ? "Suppressed by data-quality gate — derived from the same suspect 1m IR (V/R)"
-                        : !gwIrPresent(mcaGwSnapshot.ir1mMOmega)
+                        : !gwIrPresent(mcaGwSnapshot.ir1mMOmega, "ir1mMOmega")
                           ? "withheld - missing IR 1m"
                           : (mcaGwSnapshot.ir1mMOmega ?? 0) === 0
                             ? "blocked - division by zero (IR 1m recorded 0)"
@@ -10335,17 +10392,17 @@ const gwIsRecorded = useCallback(
                 <div className="flex flex-wrap items-start gap-3">
                   <span
                     className={`inline-flex items-center px-2.5 py-1 rounded-md border text-xs font-bold tracking-wide ${
-                      hasMcaGwData && gwIrPresent(mcaGwSnapshot.ir1mMOmega)
+                      hasMcaGwData && gwIrPresent(mcaGwSnapshot.ir1mMOmega, "ir1mMOmega")
                         ? mcaFaultBadgeClass(mcaGwResult.severity)
                         : "bg-slate-800/80 border-slate-700 text-slate-400"
                     }`}
                   >
-                    {hasMcaGwData && gwIrPresent(mcaGwSnapshot.ir1mMOmega)
+                    {hasMcaGwData && gwIrPresent(mcaGwSnapshot.ir1mMOmega, "ir1mMOmega")
                       ? mcaGwResult.fault
                       : "Awaiting Data"}
                   </span>
                   <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 pt-1">
-                    {hasMcaGwData && gwIrPresent(mcaGwSnapshot.ir1mMOmega)
+                    {hasMcaGwData && gwIrPresent(mcaGwSnapshot.ir1mMOmega, "ir1mMOmega")
                       ? mcaGwResult.severity
                       : "---"}
                   </span>
@@ -10354,7 +10411,7 @@ const gwIsRecorded = useCallback(
                   <span className="text-slate-500 text-xs font-bold uppercase tracking-wider mr-2">
                     Recommended action
                   </span>
-                  {hasMcaGwData && gwIrPresent(mcaGwSnapshot.ir1mMOmega)
+                  {hasMcaGwData && gwIrPresent(mcaGwSnapshot.ir1mMOmega, "ir1mMOmega")
                     ? mcaGwResult.recommendation
                     : "Upload MCA PDF or enter IR values manually"}
                 </p>
@@ -10418,7 +10475,7 @@ const gwIsRecorded = useCallback(
                       <div className="grid grid-cols-3 gap-2 text-xs">
                         <div className="flex flex-col items-center gap-0.5">
                           <span className="text-slate-400">IR 30s</span>
-                          {gwIsRecorded(mcaGwSnapshot.ir30sMOmega) ? (
+                          {gwIrPresent(mcaGwSnapshot.ir30sMOmega, "ir30sMOmega") ? (
                             <Check className="h-3 w-3 text-emerald-400" />
                           ) : (
                             <span className="text-slate-600">missing</span>
@@ -10426,7 +10483,7 @@ const gwIsRecorded = useCallback(
                         </div>
                         <div className="flex flex-col items-center gap-0.5">
                           <span className="text-slate-400">IR 1m</span>
-                          {gwIsRecorded(mcaGwSnapshot.ir1mMOmega) ? (
+                          {gwIrPresent(mcaGwSnapshot.ir1mMOmega, "ir1mMOmega") ? (
                             <Check className="h-3 w-3 text-emerald-400" />
                           ) : (
                             <span className="text-slate-600">missing</span>
@@ -10434,7 +10491,7 @@ const gwIsRecorded = useCallback(
                         </div>
                         <div className="flex flex-col items-center gap-0.5">
                           <span className="text-slate-400">IR 10m</span>
-                          {gwIsRecorded(mcaGwSnapshot.ir10mMOmega) ? (
+                          {gwIrPresent(mcaGwSnapshot.ir10mMOmega, "ir10mMOmega") ? (
                             <Check className="h-3 w-3 text-emerald-400" />
                           ) : (
                             <span className="text-slate-600">missing</span>
@@ -10443,7 +10500,7 @@ const gwIsRecorded = useCallback(
                         {mcaGwResult.tempCorrected && (
                           <div className="flex flex-col items-center gap-0.5">
                             <span className="text-slate-400">Winding temp</span>
-                            {gwIsRecorded(mcaGwSnapshot.windingTempC) ? (
+                            {gwIrPresent(mcaGwSnapshot.windingTempC, "windingTempC") ? (
                               <Check className="h-3 w-3 text-emerald-400" />
                             ) : (
                               <span className="text-slate-600">missing</span>

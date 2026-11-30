@@ -414,7 +414,12 @@ describe("SLICE-GW-4 sentinel presence + restore GW-1 curve checklist", () => {
   });
 
   it("(b) genuine recorded-zero: IR card shows 0.0 'recorded', leakage 'blocked - division by zero'", async () => {
-    rows = [mcaRow({ ir1mMOmega: 0, ir10mMOmega: 8, testVoltageV: 250, insulationClass: "F" })];
+    rows = [
+      mcaRow(
+        { ir1mMOmega: 0, ir10mMOmega: 8, testVoltageV: 250, insulationClass: "F" },
+        { telemetry_data: { recordedFields: { ir1m: true } } }
+      )
+    ];
     await openGroundwallTab();
 
     const body = document.body.textContent ?? "";
@@ -498,5 +503,63 @@ describe("SLICE-GW-5c Groundwall paste CTA", () => {
     const ir1m = screen.getByLabelText("IR 1m (MΩ)") as any;
     expect(ir30s.value).toBe("");
     expect(ir1m.value).toBe("");
+  });
+
+  it("GW-5d3 (i): partial-IR record shows 30s only, withholds missing 1m/10m, no energize verdict", async () => {
+    rows = [
+      mcaRow(
+        {
+          ir30sMOmega: 450,
+          ir1mMOmega: 0,
+          ir10mMOmega: 0,
+          testVoltageV: 250,
+          insulationClass: "F"
+        },
+        { telemetry_data: { recordedFields: { ir30s: true } } }
+      )
+    ];
+    await openGroundwallTab();
+
+    const body = document.body.textContent ?? "";
+
+    // IR raw card: only 30s is real; 1m/10m sentinel 0 withheld
+    expect(screen.getByTestId("mca-gw-leakage-value").textContent).toBe("---");
+    expect(body).toContain("---");
+    expect(screen.getByTestId("mca-gw-leakage-caveat").textContent).toContain(
+      "withheld - missing IR 1m"
+    );
+
+    // No de-energize verdict and no CRITICAL badge
+    expect(screen.queryByText(/Do not energize/i)).toBeNull();
+    expect(body).not.toContain("CRITICAL");
+
+    // Readiness lists IR 1m and IR 10m gaps (30s present)
+    expect(body).toContain("IR 1m not recorded — gap");
+    expect(body).toContain("IR 10m not recorded — gap");
+    expect(body).not.toContain("IR 30s not recorded — gap");
+
+    // Polarization curve contains only the 30s point; 1m/10m stay withheld
+    expect(body).toContain("IR 30s");
+    expect(screen.getByText(/IR 1m not recorded/)).toBeTruthy();
+    expect(screen.getByText(/IR 10m not recorded/)).toBeTruthy();
+  });
+
+  it("GW-5d3 (ii): paste computes DAR 1.78 and PI 1.41 with no withheld chips", async () => {
+    stubClipboard("IR @ 30s: 180 MΩ\nIR @ 1 min: 320 MΩ\nIR @ 10 min: 450 MΩ");
+    rows = [];
+    await openGroundwallTab();
+
+    fireEvent.click(screen.getByRole("button", { name: "Paste from Clipboard" }));
+    await waitFor(() => {
+      expect((screen.getByLabelText("IR 30s (MΩ)") as any).value).toBe("180");
+      expect((screen.getByLabelText("IR 1m (MΩ)") as any).value).toBe("320");
+      expect((screen.getByLabelText("IR 10m (MΩ)") as any).value).toBe("450");
+    });
+
+    const body = document.body.textContent ?? "";
+    expect(body).toContain("1.78");
+    expect(body).toContain("1.41");
+    expect(body).not.toContain("withheld");
+    expect(screen.queryByText(/Do not energize/i)).toBeNull();
   });
 });
