@@ -3331,7 +3331,10 @@ const gwIsRecorded = useCallback(
     [gwAnyMeasuredIr]
   );
 
-  const gwIrPresent = (v: number | null | undefined) => (v ?? 0) > 0;
+  const gwIrPresent = (
+    v: number | null | undefined,
+    recorded: boolean = gwIsRecorded(v)
+  ) => recorded || (v ?? 0) > 0;
 
   /** Presence of stored groundwall fields (absent vs recorded-zero distinction). */
   const mcaGwFieldPresence = useMemo(() => {
@@ -10241,6 +10244,7 @@ const gwIsRecorded = useCallback(
                     {hasMcaGwData &&
                     mcaGwResult.dataQuality.valid &&
                     gwIrPresent(mcaGwSnapshot.ir1mMOmega) &&
+                    (mcaGwSnapshot.ir1mMOmega ?? 0) > 0 &&
                     mcaGwSnapshot.testVoltageV > 0
                       ? `${mcaGwResult.leakageCurrentUA.toFixed(2)} μA`
                       : "---"}
@@ -10254,9 +10258,11 @@ const gwIsRecorded = useCallback(
                         ? "Suppressed by data-quality gate — derived from the same suspect 1m IR (V/R)"
                         : !gwIrPresent(mcaGwSnapshot.ir1mMOmega)
                           ? "withheld - missing IR 1m"
-                          : mcaGwSnapshot.testVoltageV > 0
-                              ? `Derived from 1m IR (V/R) @ ${mcaGwSnapshot.testVoltageV} V DC — not an independent leakage measurement`
-                              : "Derived from 1m IR (V/R) — requires a test voltage"
+                          : (mcaGwSnapshot.ir1mMOmega ?? 0) === 0
+                            ? "blocked - division by zero (IR 1m recorded 0)"
+                            : mcaGwSnapshot.testVoltageV > 0
+                                ? `Derived from 1m IR (V/R) @ ${mcaGwSnapshot.testVoltageV} V DC — not an independent leakage measurement`
+                                : "Derived from 1m IR (V/R) — requires a test voltage"
                       : "Awaiting Data · derived from 1m IR (V/R)"}
                   </p>
                 </div>
@@ -10329,22 +10335,26 @@ const gwIsRecorded = useCallback(
                 <div className="flex flex-wrap items-start gap-3">
                   <span
                     className={`inline-flex items-center px-2.5 py-1 rounded-md border text-xs font-bold tracking-wide ${
-                      hasMcaGwData
+                      hasMcaGwData && gwIrPresent(mcaGwSnapshot.ir1mMOmega)
                         ? mcaFaultBadgeClass(mcaGwResult.severity)
                         : "bg-slate-800/80 border-slate-700 text-slate-400"
                     }`}
                   >
-                    {hasMcaGwData ? mcaGwResult.fault : "Awaiting Data"}
+                    {hasMcaGwData && gwIrPresent(mcaGwSnapshot.ir1mMOmega)
+                      ? mcaGwResult.fault
+                      : "Awaiting Data"}
                   </span>
                   <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 pt-1">
-                    {hasMcaGwData ? mcaGwResult.severity : "---"}
+                    {hasMcaGwData && gwIrPresent(mcaGwSnapshot.ir1mMOmega)
+                      ? mcaGwResult.severity
+                      : "---"}
                   </span>
                 </div>
                 <p className="text-sm text-slate-300 mt-3 leading-relaxed">
                   <span className="text-slate-500 text-xs font-bold uppercase tracking-wider mr-2">
                     Recommended action
                   </span>
-                  {hasMcaGwData
+                  {hasMcaGwData && gwIrPresent(mcaGwSnapshot.ir1mMOmega)
                     ? mcaGwResult.recommendation
                     : "Upload MCA PDF or enter IR values manually"}
                 </p>
