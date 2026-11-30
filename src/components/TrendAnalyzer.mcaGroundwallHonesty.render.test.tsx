@@ -656,4 +656,42 @@ describe("SLICE-GW-5e Groundwall honesty residuals", () => {
     expect(gw?.rated_voltage_v).toBe(460);
     expect(gw?.ratedVoltageV).toBe(460);
   });
+
+  it("GW-5g: paste save body carries ir_1m and ir_10m in telemetry_data.groundwall", async () => {
+    saveEquipmentStore(storeWithVoltage("460 V"));
+    let savedPayload: unknown = null;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.startsWith("/api/save-analysis-result")) {
+          savedPayload = init?.body ? JSON.parse(String(init.body)) : null;
+          return jsonResponse({});
+        }
+        if (url.startsWith("/api/tenant-settings")) return jsonResponse({});
+        if (url.startsWith("/api/analysis-results")) {
+          return jsonResponse({ results: rows });
+        }
+        return jsonResponse({});
+      })
+    );
+    stubClipboard("IR @ 30s: 180 MΩ\nIR @ 1 min: 320 MΩ\nIR @ 10 min: 450 MΩ");
+    rows = [];
+    await openGroundwallTab();
+
+    fireEvent.click(screen.getByRole("button", { name: "Paste from Clipboard" }));
+    await waitFor(() => {
+      expect((screen.getByLabelText("IR 30s (MΩ)") as any).value).toBe("180");
+    });
+    await waitFor(() => expect(savedPayload).not.toBeNull());
+
+    const telemetry = (savedPayload as Record<string, unknown> | null)?.telemetry_data as
+      | Record<string, unknown>
+      | undefined;
+    const gw = telemetry?.groundwall as Record<string, unknown> | undefined;
+    expect(gw?.ir_1m).toBe(320);
+    expect(gw?.ir_10m).toBe(450);
+    expect(gw?.ir_30s).toBe(180);
+    expect(gw?.test_voltage).toBe(0);
+  });
 });
