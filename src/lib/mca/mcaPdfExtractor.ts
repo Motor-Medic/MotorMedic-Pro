@@ -283,7 +283,7 @@ function matchIrValue(
  *   "R60  880"
  * Also tabular header rows: "15s  30s  1m  10m" then values on next line.
  */
-function extractIrFromLines(
+export function extractIrFromLines(
   text: string
 ): Partial<{
   ir15sMOmega: number;

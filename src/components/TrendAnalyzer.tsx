@@ -149,6 +149,7 @@ import {
   type SurgeDataPoint
 } from "../lib/mca/surgeCalculator";
 import {
+  extractIrFromLines,
   extractMcaDataFromFile,
   formatMcaPdfLabel,
   isMcaPdfFormat,
@@ -2619,6 +2620,7 @@ export default function TrendAnalyzer({
   const [ricShowGrid, setRicShowGrid] = useState(false);
   const [ricPasteError, setRicPasteError] = useState<string | null>(null);
   const [surgePasteError, setSurgePasteError] = useState<string | null>(null);
+  const [mcaGwPasteError, setMcaGwPasteError] = useState<string | null>(null);
   const surgeCsvInputRef = useRef<HTMLInputElement>(null);
   const [activeOilSubTab, setActiveOilSubTab] = useState<OilSubTab>("wear_metals");
   const [addOilSampleOpen, setAddOilSampleOpen] = useState(false);
@@ -4322,6 +4324,37 @@ const gwIsRecorded = useCallback(
       console.warn("[TrendAnalyzer] Surge clipboard paste failed:", err);
       setSurgePasteError(
         "Clipboard access failed — grant permission or upload a CSV file."
+      );
+    }
+  };
+
+  const handleGwPasteFromClipboard = async () => {
+    setMcaGwPasteError(null);
+    try {
+      const text = await navigator.clipboard.readText();
+      const parsed = extractIrFromLines(text);
+      const hasAny =
+        parsed.ir15sMOmega != null ||
+        parsed.ir30sMOmega != null ||
+        parsed.ir1mMOmega != null ||
+        parsed.ir10mMOmega != null;
+      if (!hasAny) {
+        setMcaGwPasteError("No IR readings found in clipboard text");
+        return;
+      }
+      if (parsed.ir15sMOmega != null)
+        updateMcaGwField("ir15sMOmega", String(parsed.ir15sMOmega));
+      if (parsed.ir30sMOmega != null)
+        updateMcaGwField("ir30sMOmega", String(parsed.ir30sMOmega));
+      if (parsed.ir1mMOmega != null)
+        updateMcaGwField("ir1mMOmega", String(parsed.ir1mMOmega));
+      if (parsed.ir10mMOmega != null)
+        updateMcaGwField("ir10mMOmega", String(parsed.ir10mMOmega));
+      setMcaGwPasteError(null);
+    } catch (err) {
+      console.warn("[TrendAnalyzer] Groundwall clipboard paste failed:", err);
+      setMcaGwPasteError(
+        "Clipboard access failed — grant permission or type IR readings."
       );
     }
   };
@@ -9949,16 +9982,37 @@ const gwIsRecorded = useCallback(
                       <p className="text-[10px] font-bold uppercase tracking-widest text-slate-500">
                         Groundwall IR Input Grid
                       </p>
-                  <p className="text-[10px] text-slate-500">
-                    {mcaExtractLoaded
-                      ? `PDF · ${formatMcaPdfLabel(mcaExtractFormat)}`
-                      : mcaMetaSource === "telemetry"
-                        ? "From saved MCA telemetry"
-                        : mcaMetaSource === "manual"
-                          ? "Manual entry"
-                          : "Awaiting Data · upload PDF or enter IR readings"}
-                  </p>
-                </div>
+                      <button
+                        type="button"
+                        onClick={() => void handleGwPasteFromClipboard()}
+                        className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-semibold border border-amber-500/40 bg-amber-500/10 text-amber-300 hover:border-amber-400 cursor-pointer"
+                      >
+                        <ClipboardPaste className="h-3.5 w-3.5" />
+                        Paste from Clipboard
+                      </button>
+                      <p
+                        className={`text-[10px] ${
+                          mcaExtractLoaded ||
+                          mcaMetaSource === "telemetry" ||
+                          mcaMetaSource === "manual"
+                            ? "text-slate-500"
+                            : "text-amber-400 font-semibold"
+                        }`}
+                      >
+                        {mcaExtractLoaded
+                          ? `PDF · ${formatMcaPdfLabel(mcaExtractFormat)}`
+                          : mcaMetaSource === "telemetry"
+                            ? "From saved MCA telemetry"
+                            : mcaMetaSource === "manual"
+                              ? "Manual entry"
+                              : "No IR readings stored - paste them from your megger report or type them below. DAR, PI and leakage stay withheld until readings exist."}
+                      </p>
+                    </div>
+                    {mcaGwPasteError && (
+                      <p className="mt-2 text-xs text-amber-400">
+                        {mcaGwPasteError}
+                      </p>
+                    )}
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
                   {(
                     [
@@ -11636,3 +11690,4 @@ const gwIsRecorded = useCallback(
     </div>
   );
 }
+
