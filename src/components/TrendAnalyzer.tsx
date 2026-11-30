@@ -3448,7 +3448,7 @@ const gwIsRecorded = useCallback(
   const mcaGwChartData = useMemo(
     () =>
       mcaGwResult.curvePoints
-        .filter((p) => p.rawMOmega != null || p.corrected40MOmega != null)
+        .filter((p) => gwIrPresent(p.rawMOmega))
         .map((p) => ({
           time: p.label,
           seconds: p.seconds,
@@ -10154,16 +10154,28 @@ const gwIsRecorded = useCallback(
                     Dielectric Absorption (DAR)
                   </p>
                   <p className="text-2xl font-bold text-amber-400 font-mono">
-                    {hasMcaGwData && mcaGwResult.dar != null
+                    {gwIrPresent(mcaGwSnapshot.ir30sMOmega) &&
+                    gwIrPresent(mcaGwSnapshot.ir1mMOmega) &&
+                    mcaGwResult.dar != null
                       ? mcaGwResult.dar.toFixed(2)
                       : "---"}
                   </p>
                   <p className="text-xs text-slate-500 mt-1">
-                    {hasMcaGwData
-                      ? !mcaGwResult.dataQuality.valid
-                        ? "Suppressed — IR data quality"
-                        : mcaGwResult.darStatus
-                      : "Awaiting Data"}
+                    {gwIrPresent(mcaGwSnapshot.ir30sMOmega) &&
+                    gwIrPresent(mcaGwSnapshot.ir1mMOmega)
+                      ? hasMcaGwData
+                        ? !mcaGwResult.dataQuality.valid
+                          ? "Suppressed — IR data quality"
+                          : mcaGwResult.darStatus
+                        : "Awaiting Data"
+                      : `N/A - needs ${
+                          !gwIrPresent(mcaGwSnapshot.ir30sMOmega) &&
+                          !gwIrPresent(mcaGwSnapshot.ir1mMOmega)
+                            ? "IR 30s and IR 1m"
+                            : !gwIrPresent(mcaGwSnapshot.ir30sMOmega)
+                              ? "IR 30s"
+                              : "IR 1m"
+                        }`}
                   </p>
                 </div>
                 <div className={CARD}>
@@ -10171,14 +10183,14 @@ const gwIsRecorded = useCallback(
                     Polarization Index (PI)
                   </p>
                   <p className="text-2xl font-bold text-amber-400 font-mono">
-                    {mcaGwResult.pi != null &&
-                    (mcaGwFieldPresence.reportPiPresent ||
-                      (mcaGwFieldPresence.ir10mPresent &&
-                        mcaGwFieldPresence.ir1mPresent &&
-                        mcaGwResult.dataQuality.valid))
+                    {gwIrPresent(mcaGwSnapshot.ir1mMOmega) &&
+                    gwIrPresent(mcaGwSnapshot.ir10mMOmega) &&
+                    mcaGwResult.pi != null
                       ? mcaGwResult.pi.toFixed(2)
                       : "---"}
-                    {hasMcaGwData &&
+                    {gwIrPresent(mcaGwSnapshot.ir1mMOmega) &&
+                    gwIrPresent(mcaGwSnapshot.ir10mMOmega) &&
+                    hasMcaGwData &&
                       mcaGwResult.pi != null &&
                       mcaGwResult.piIeeePass != null && (
                         <span
@@ -10193,19 +10205,29 @@ const gwIsRecorded = useCallback(
                       )}
                   </p>
                   <p className="text-xs text-slate-500 mt-1">
-                    {hasMcaGwData
-                      ? !mcaGwResult.dataQuality.valid
-                        ? "Suppressed — IR data quality"
-                        : `${mcaGwResult.piStatus}${
-                            mcaGwResult.pi != null
-                              ? ` · min ${mcaGwResult.piIeeeMin}${
-                                  mcaGwResult.insulationClassAssumed
-                                    ? " (no class stored — F assumed)"
-                                    : ""
+                    {gwIrPresent(mcaGwSnapshot.ir1mMOmega) &&
+                    gwIrPresent(mcaGwSnapshot.ir10mMOmega)
+                      ? hasMcaGwData
+                        ? !mcaGwResult.dataQuality.valid
+                          ? "Suppressed — IR data quality"
+                          : `${mcaGwResult.piStatus}${
+                              mcaGwResult.pi != null
+                                ? ` · min ${mcaGwResult.piIeeeMin}${
+                                    mcaGwResult.insulationClassAssumed
+                                      ? " (no class stored — F assumed)"
+                                      : ""
                                 }`
-                              : " · needs IR 10m"
-                          }`
-                      : "Awaiting Data"}
+                                : " · needs IR 10m"
+                            }`
+                        : "Awaiting Data"
+                      : `N/A - needs ${
+                          !gwIrPresent(mcaGwSnapshot.ir1mMOmega) &&
+                          !gwIrPresent(mcaGwSnapshot.ir10mMOmega)
+                            ? "IR 1m and IR 10m"
+                            : !gwIrPresent(mcaGwSnapshot.ir1mMOmega)
+                              ? "IR 1m"
+                              : "IR 10m"
+                        }`}
                   </p>
                 </div>
                 <div className={CARD}>
