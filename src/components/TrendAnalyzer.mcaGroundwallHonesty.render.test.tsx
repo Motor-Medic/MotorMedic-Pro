@@ -446,3 +446,57 @@ describe("SLICE-GW-4 sentinel presence + restore GW-1 curve checklist", () => {
     );
   });
 });
+
+describe("SLICE-GW-5c Groundwall paste CTA", () => {
+  const CLIPBOARD_OK = "IR @ 30s: 450 MΩ\nIR @ 1 min: 320 MΩ\nIR @ 10 min: 180 MΩ";
+
+  function stubClipboard(text: string) {
+    const readText = vi.fn().mockResolvedValue(text);
+    vi.stubGlobal("navigator", { clipboard: { readText } });
+    return readText;
+  }
+
+  it("renders the amber 'No IR readings stored' CTA with a Paste from Clipboard button when no IR is stored", async () => {
+    rows = [];
+    await openGroundwallTab();
+
+    const cta = screen.getByText(/No IR readings stored/);
+    expect(cta).toBeTruthy();
+    expect((cta as HTMLElement).className).toContain("text-amber-400");
+    expect(screen.getByRole("button", { name: "Paste from Clipboard" })).toBeTruthy();
+  });
+
+  it("pastes parsed megger IR values into the grid and marks the source manual", async () => {
+    stubClipboard(CLIPBOARD_OK);
+    rows = [];
+    await openGroundwallTab();
+
+    fireEvent.click(screen.getByRole("button", { name: "Paste from Clipboard" }));
+    await waitFor(() => {
+      const ir30s = screen.getByLabelText("IR 30s (MΩ)") as any;
+      const ir1m = screen.getByLabelText("IR 1m (MΩ)") as any;
+      const ir10m = screen.getByLabelText("IR 10m (MΩ)") as any;
+      expect(ir30s.value).toBe("450");
+      expect(ir1m.value).toBe("320");
+      expect(ir10m.value).toBe("180");
+    });
+    await waitFor(() => {
+      expect(screen.getByText("Manual entry")).toBeTruthy();
+    });
+  });
+
+  it("shows inline error and leaves grid unchanged when clipboard has no parseable IR", async () => {
+    stubClipboard("hello world");
+    rows = [];
+    await openGroundwallTab();
+
+    fireEvent.click(screen.getByRole("button", { name: "Paste from Clipboard" }));
+    await waitFor(() => {
+      expect(screen.getByText("No IR readings found in clipboard text")).toBeTruthy();
+    });
+    const ir30s = screen.getByLabelText("IR 30s (MΩ)") as any;
+    const ir1m = screen.getByLabelText("IR 1m (MΩ)") as any;
+    expect(ir30s.value).toBe("");
+    expect(ir1m.value).toBe("");
+  });
+});

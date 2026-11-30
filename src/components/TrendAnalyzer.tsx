@@ -4333,23 +4333,40 @@ const gwIsRecorded = useCallback(
     try {
       const text = await navigator.clipboard.readText();
       const parsed = extractIrFromLines(text);
-      const hasAny =
-        parsed.ir15sMOmega != null ||
-        parsed.ir30sMOmega != null ||
-        parsed.ir1mMOmega != null ||
-        parsed.ir10mMOmega != null;
-      if (!hasAny) {
+      const gwPatch: Partial<McaSsotRecord["groundwall"]> = {};
+      if (parsed.ir15sMOmega != null) gwPatch.ir_15s = parsed.ir15sMOmega;
+      if (parsed.ir30sMOmega != null) gwPatch.ir_30s = parsed.ir30sMOmega;
+      if (parsed.ir1mMOmega != null) gwPatch.ir_1m = parsed.ir1mMOmega;
+      if (parsed.ir10mMOmega != null) gwPatch.ir_10m = parsed.ir10mMOmega;
+      if (Object.keys(gwPatch).length === 0) {
         setMcaGwPasteError("No IR readings found in clipboard text");
         return;
       }
-      if (parsed.ir15sMOmega != null)
-        updateMcaGwField("ir15sMOmega", String(parsed.ir15sMOmega));
-      if (parsed.ir30sMOmega != null)
-        updateMcaGwField("ir30sMOmega", String(parsed.ir30sMOmega));
-      if (parsed.ir1mMOmega != null)
-        updateMcaGwField("ir1mMOmega", String(parsed.ir1mMOmega));
-      if (parsed.ir10mMOmega != null)
-        updateMcaGwField("ir10mMOmega", String(parsed.ir10mMOmega));
+      const ssotPatch: McaSsotPatch = {
+        groundwall: gwPatch,
+        meta: { source: "manual" }
+      };
+      const mergedRecord = deepMergeMcaSsot(mcaRecord, ssotPatch);
+      // Single batched state write + single persist (vision-prefill pattern:
+      // one mergeMcaRecord with all fields, then one mcaPayloadForSave +
+      // saveAnalysisResult — no per-key updateMcaGwField loop).
+      mergeMcaRecord(ssotPatch);
+      try {
+        const payload = mcaPayloadForSave(
+          mcaSsotToOperatorSnapshot(mergedRecord, {})
+        );
+        await saveAnalysisResult({
+          asset_id: analysisAssetQueryKey,
+          component: selectedComponent || null,
+          analysis_type: "mca",
+          telemetry_provenance: "manual",
+          peaks: payload.peaks,
+          telemetry_data: payload.telemetry_data,
+          create_alerts_for_high: false
+        });
+      } catch (saveErr) {
+        console.warn("[TrendAnalyzer] Groundwall paste save skipped:", saveErr);
+      }
       setMcaGwPasteError(null);
     } catch (err) {
       console.warn("[TrendAnalyzer] Groundwall clipboard paste failed:", err);
