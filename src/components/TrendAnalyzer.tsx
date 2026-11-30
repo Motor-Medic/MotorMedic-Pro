@@ -4369,8 +4369,17 @@ export default function TrendAnalyzer({
 
   const handleGwPasteFromClipboard = async () => {
     setMcaGwPasteError(null);
+    let text: string;
     try {
-      const text = await navigator.clipboard.readText();
+      text = await navigator.clipboard.readText();
+    } catch (err) {
+      console.warn("[TrendAnalyzer] Groundwall clipboard read rejected:", err);
+      setMcaGwPasteError(
+        "Clipboard access blocked - close DevTools or other focused windows and retry"
+      );
+      return;
+    }
+    try {
       const parsed = extractIrFromLines(text);
       const gwPatch: Partial<McaSsotRecord["groundwall"]> = {};
       if (parsed.ir15sMOmega != null) gwPatch.ir_15s = parsed.ir15sMOmega;
@@ -4381,6 +4390,13 @@ export default function TrendAnalyzer({
         setMcaGwPasteError("No IR readings found in clipboard text");
         return;
       }
+      console.info(
+        "[GW PASTE] parsed:",
+        Object.keys(gwPatch),
+        "written to run:",
+        latestMca?.id ?? "unsaved",
+        latestMca?.timestamp ?? "unsaved"
+      );
       const gwToSnapshot: Record<string, string> = {
         ir_15s: "ir15s",
         ir_30s: "ir30s",
@@ -10068,9 +10084,14 @@ export default function TrendAnalyzer({
 
                   <div className={`${CARD} mb-6`}>
                     <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-                      <p className="text-[10px] font-bold uppercase tracking-widest text-slate-500">
-                        Groundwall IR Input Grid
-                      </p>
+                      <div className="flex flex-col gap-0.5">
+                        <p className="text-[10px] font-bold uppercase tracking-widest text-slate-500">
+                          Groundwall IR Input Grid
+                        </p>
+                        <p className="text-[10px] text-slate-400">
+                          Editing run: {latestMca?.timestamp ?? "—"}
+                        </p>
+                      </div>
                       <button
                         type="button"
                         onClick={() => void handleGwPasteFromClipboard()}

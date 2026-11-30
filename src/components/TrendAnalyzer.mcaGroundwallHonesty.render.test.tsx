@@ -562,6 +562,31 @@ describe("SLICE-GW-5c Groundwall paste CTA", () => {
     expect(body).not.toContain("withheld");
     expect(screen.queryByText(/Do not energize/i)).toBeNull();
   });
+
+  it("GW-5f (i): rejected readText shows the blocked message, not the empty-parse message", async () => {
+    const readText = vi.fn().mockRejectedValue(new Error("clipboard blocked"));
+    vi.stubGlobal("navigator", { clipboard: { readText } });
+    rows = [];
+    await openGroundwallTab();
+
+    fireEvent.click(screen.getByRole("button", { name: "Paste from Clipboard" }));
+    await waitFor(() => {
+      expect(
+        screen.getByText(
+          "Clipboard access blocked - close DevTools or other focused windows and retry"
+        )
+      ).toBeTruthy();
+    });
+    expect(screen.queryByText("No IR readings found in clipboard text")).toBeNull();
+  });
+
+  it("GW-5f (ii): header labels the run being edited with its timestamp", async () => {
+    rows = [mcaRow(VALID_IR)];
+    await openGroundwallTab();
+
+    const label = screen.getByText(/Editing run:/);
+    expect(label.textContent).toContain(`Editing run: ${NOW}`);
+  });
 });
 
 describe("SLICE-GW-5e Groundwall honesty residuals", () => {
