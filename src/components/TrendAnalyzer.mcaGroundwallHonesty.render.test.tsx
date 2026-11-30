@@ -563,3 +563,72 @@ describe("SLICE-GW-5c Groundwall paste CTA", () => {
     expect(screen.queryByText(/Do not energize/i)).toBeNull();
   });
 });
+
+describe("SLICE-GW-5e Groundwall honesty residuals", () => {
+  const CLIPBOARD_OK = "IR @ 30s: 180 MΩ\nIR @ 1 min: 320 MΩ\nIR @ 10 min: 450 MΩ";
+
+  function stubClipboard(text: string) {
+    const readText = vi.fn().mockResolvedValue(text);
+    vi.stubGlobal("navigator", { clipboard: { readText } });
+    return readText;
+  }
+
+  it("GW-5e (i): partial-IR record WITH nameplate stored shows only the withheld chip, no IEEE 43 PASS/FAIL", async () => {
+    saveEquipmentStore(storeWithVoltage("460 V"));
+    rows = [
+      mcaRow(
+        {
+          ir30sMOmega: 450,
+          ir1mMOmega: 0,
+          ir10mMOmega: 0,
+          testVoltageV: 250,
+          insulationClass: "F"
+        },
+        { telemetry_data: { recordedFields: { ir30s: true } } }
+      )
+    ];
+    await openGroundwallTab();
+
+    expect(screen.queryByText("IEEE 43 PASS")).toBeNull();
+    expect(screen.queryByText("IEEE 43 FAIL")).toBeNull();
+
+    const badge = screen.getByTestId("mca-gw-threshold-badge");
+    expect(badge.textContent).toContain("withheld - missing IR readings");
+  });
+
+  it("GW-5e (ii): paste persists the record's nameplate_voltage_v / rated_voltage_v", async () => {
+    saveEquipmentStore(storeWithVoltage("460 V"));
+    let savedPayload: unknown = null;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.startsWith("/api/save-analysis-result")) {
+          savedPayload = init?.body ? JSON.parse(String(init.body)) : null;
+          return jsonResponse({});
+        }
+        if (url.startsWith("/api/tenant-settings")) return jsonResponse({});
+        if (url.startsWith("/api/analysis-results")) {
+          return jsonResponse({ results: rows });
+        }
+        return jsonResponse({});
+      })
+    );
+    stubClipboard(CLIPBOARD_OK);
+    rows = [];
+    await openGroundwallTab();
+
+    fireEvent.click(screen.getByRole("button", { name: "Paste from Clipboard" }));
+    await waitFor(() => {
+      expect((screen.getByLabelText("IR 30s (MΩ)") as any).value).toBe("180");
+    });
+    await waitFor(() => expect(savedPayload).not.toBeNull());
+
+    const telemetry = (savedPayload as Record<string, unknown> | null)?.telemetry_data as
+      | Record<string, unknown>
+      | undefined;
+    const gw = telemetry?.groundwall as Record<string, unknown> | undefined;
+    expect(gw?.rated_voltage_v).toBe(460);
+    expect(gw?.ratedVoltageV).toBe(460);
+  });
+});

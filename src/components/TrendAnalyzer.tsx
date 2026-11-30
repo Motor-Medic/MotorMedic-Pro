@@ -4409,7 +4409,17 @@ export default function TrendAnalyzer({
       mergeMcaRecord(ssotPatch);
       try {
         const payload = mcaPayloadForSave(
-          mcaSsotToOperatorSnapshot(mergedRecord, {})
+          mcaSsotToOperatorSnapshot(mergedRecord, {
+            // Carry the record's stored nameplate voltage through the
+            // snapshot/payload so a paste save never drops nameplate_kv /
+            // nameplate_voltage_v (or any other non-groundwall record field).
+            ratedVoltage:
+              mergedRecord.groundwall.rated_voltage_v != null
+                ? String(mergedRecord.groundwall.rated_voltage_v)
+                : mcaRatedVoltageV != null
+                  ? String(mcaRatedVoltageV)
+                  : undefined
+          })
         );
         await saveAnalysisResult({
           asset_id: analysisAssetQueryKey,
@@ -10162,6 +10172,7 @@ export default function TrendAnalyzer({
                           : gwProvDerived("R40 = kt × R_T")}
                   </p>
                   {hasMcaGwData ? (
+                    gwIrPresent(mcaGwSnapshot.ir1mMOmega, "ir1mMOmega") &&
                     mcaGwResult.irIeeePass != null &&
                     mcaGwResult.irIeeeMinMOmega != null ? (
                       <span
