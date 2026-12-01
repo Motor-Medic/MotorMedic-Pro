@@ -2622,6 +2622,8 @@ export default function TrendAnalyzer({
   const [ricPasteError, setRicPasteError] = useState<string | null>(null);
   const [surgePasteError, setSurgePasteError] = useState<string | null>(null);
   const [mcaGwPasteError, setMcaGwPasteError] = useState<string | null>(null);
+  const [mcaGwTypePasteOpen, setMcaGwTypePasteOpen] = useState(false);
+  const [mcaGwTypePasteText, setMcaGwTypePasteText] = useState("");
   const surgeCsvInputRef = useRef<HTMLInputElement>(null);
   const [activeOilSubTab, setActiveOilSubTab] = useState<OilSubTab>("wear_metals");
   const [addOilSampleOpen, setAddOilSampleOpen] = useState(false);
@@ -2774,12 +2776,133 @@ export default function TrendAnalyzer({
     return tag || id || "";
   }, [selectedAsset]);
 
+  /* ------------------------------------------------------------------ */
+  /* TA-C6b — ANALYSIS RUN selector                                     */
+  /* ------------------------------------------------------------------ */
+
+  /**
+   * Every row returned by fetchAnalysisResults is one saved analysis run.
+   * `runRows` keeps the full set so the selector can list them newest first;
+   * `dbAnalyses` holds only the selected run, which every technology tab reads.
+   * No new endpoint: the selector is a client-side scope over the existing rows.
+   */
+  const [runRows, setRunRows] = useState<SavedAnalysisResult[]>([]);
+  const [selectedRunKey, setSelectedRunKey] = useState("");
+  const runRowsSignature = useMemo(
+    () => runRows.map((row) => String(row.id ?? "")).join("|"),
+    [runRows]
+  );
+
+  const runTimestampMs = (row: SavedAnalysisResult): number => {
+    const iso = String(row.timestamp || row.created_at || "");
+    const ms = iso ? new Date(iso).getTime() : 0;
+    return Number.isFinite(ms) ? ms : 0;
+  };
+
+  /**
+   * Stored capture source only (manual / vision / prefilled). A row that carries
+   * no marker says so — provenance is never invented at the call site.
+   */
+  const analysisRunSource = (row: SavedAnalysisResult): "manual" | "vision" | "prefilled" | null => {
+    const rec = row as unknown as Record<string, unknown>;
+    const td =
+      rec.telemetry_data && typeof rec.telemetry_data === "object"
+        ? (rec.telemetry_data as Record<string, unknown>)
+        : {};
+    const meta =
+      td.meta && typeof td.meta === "object"
+        ? (td.meta as Record<string, unknown>)
+        : {};
+    const ssot =
+      td.mca_ssot && typeof td.mca_ssot === "object"
+        ? (td.mca_ssot as Record<string, unknown>)
+        : {};
+    const ssotMeta =
+      ssot.meta && typeof ssot.meta === "object"
+        ? (ssot.meta as Record<string, unknown>)
+        : {};
+    const markers = [
+      rec.source,
+      rec.capture_source,
+      rec.entry_source,
+      rec.run_source,
+      td.source,
+      td.capture_source,
+      td.entry_source,
+      meta.source,
+      ssotMeta.source
+    ];
+    for (const marker of markers) {
+      const s = typeof marker === "string" ? marker.trim().toLowerCase() : "";
+      if (!s) continue;
+      if (s.includes("prefill")) return "prefilled";
+      if (s.includes("vision") || s.includes("ocr") || s === "ai") return "vision";
+      if (s.includes("manual") || s.includes("operator")) return "manual";
+    }
+    const flags: Array<[unknown, "manual" | "vision" | "prefilled"]> = [
+      [rec.prefilled, "prefilled"],
+      [td.prefilled, "prefilled"],
+      [meta.prefilled, "prefilled"],
+      [rec.manual, "manual"],
+      [td.manual, "manual"],
+      [meta.manual, "manual"],
+      [rec.vision, "vision"],
+      [td.vision, "vision"],
+      [meta.vision, "vision"]
+    ];
+    for (const [flag, label] of flags) {
+      if (flag === true) return label;
+    }
+    return null;
+  };
+
+  const formatRunOptionLabel = (iso: string): string => {
+    if (!iso) return "timestamp not stored";
+    const d = new Date(iso);
+    return Number.isNaN(d.getTime()) ? iso : d.toLocaleString();
+  };
+
+  /** Saved runs for the chosen asset, newest first. */
+  const analysisRuns = useMemo(
+    () =>
+      [...runRows]
+        .sort((a, b) => runTimestampMs(b) - runTimestampMs(a))
+        .map((row) => ({
+          key: String(row.id ?? ""),
+          timestamp: String(row.timestamp || row.created_at || ""),
+          source: analysisRunSource(row)
+        }))
+        .filter((run) => Boolean(run.key)),
+    // runRowsSignature keeps the memo stable across identical re-fetches.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [runRowsSignature]
+  );
+
+  /** Default = newest run; a key that no longer exists falls back to newest. */
+  const activeRunKey = useMemo(() => {
+    if (selectedRunKey && analysisRuns.some((run) => run.key === selectedRunKey)) {
+      return selectedRunKey;
+    }
+    return analysisRuns[0]?.key ?? "";
+  }, [selectedRunKey, analysisRuns]);
+
+  /** Switching runs re-renders every technology tab from that stored record. */
+  useEffect(() => {
+    setDbAnalyses(
+      activeRunKey
+        ? runRows.filter((row) => String(row.id ?? "") === activeRunKey)
+        : []
+    );
+  }, [runRows, activeRunKey]);
+
   // Pull health / peak history from analysis_results for selected asset + component
   useEffect(() => {
     let cancelled = false;
 
     // Clear previous selection data immediately so UI never shows stale charts
     setDbAnalyses([]);
+    setRunRows([]);
+    setSelectedRunKey("");
     setDbTrendError(null);
 
     if (!analysisAssetQueryKey) {
@@ -2834,7 +2957,7 @@ export default function TrendAnalyzer({
         }
 
         if (!cancelled) {
-          setDbAnalyses(rows);
+          setRunRows(rows);
           setDbTrendError(null);
         }
       } catch (err) {
@@ -4378,18 +4501,8 @@ export default function TrendAnalyzer({
     }
   };
 
-  const handleGwPasteFromClipboard = async () => {
+  const applyGwText = async (text: string) => {
     setMcaGwPasteError(null);
-    let text: string;
-    try {
-      text = await navigator.clipboard.readText();
-    } catch (err) {
-      console.warn("[TrendAnalyzer] Groundwall clipboard read rejected:", err);
-      setMcaGwPasteError(
-        "Clipboard access blocked - close DevTools or other focused windows and retry"
-      );
-      return;
-    }
     try {
       const parsed = extractIrFromLines(text);
       const gwPatch: Partial<McaSsotRecord["groundwall"]> = {};
@@ -4485,11 +4598,26 @@ export default function TrendAnalyzer({
       }
       setMcaGwPasteError(null);
     } catch (err) {
-      console.warn("[TrendAnalyzer] Groundwall clipboard paste failed:", err);
+      console.warn("[TrendAnalyzer] Groundwall paste failed:", err);
       setMcaGwPasteError(
         "Clipboard access failed — grant permission or type IR readings."
       );
     }
+  };
+
+  const handleGwPasteFromClipboard = async () => {
+    setMcaGwPasteError(null);
+    let text: string;
+    try {
+      text = await navigator.clipboard.readText();
+    } catch (err) {
+      console.warn("[TrendAnalyzer] Groundwall clipboard read rejected:", err);
+      setMcaGwPasteError(
+        "Clipboard access blocked - close DevTools or other focused windows and retry"
+      );
+      return;
+    }
+    void applyGwText(text);
   };
 
   const handleSurgeCsvFile = async (file: File | null | undefined) => {
@@ -5408,7 +5536,7 @@ export default function TrendAnalyzer({
             </p>
           )}
           <div className="flex flex-col lg:flex-row lg:items-end gap-3">
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 flex-1 min-w-0">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 flex-1 min-w-0">
               <div>
                 <label className="block text-[10px] font-bold uppercase tracking-widest text-slate-500 mb-1">
                   Select Route
@@ -5474,6 +5602,29 @@ export default function TrendAnalyzer({
                   {(selectedAsset?.components || []).map((c) => (
                     <option key={c.id} value={c.name}>
                       {c.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-[10px] font-bold uppercase tracking-widest text-slate-500 mb-1">
+                  Select Run
+                </label>
+                <select
+                  aria-label="Select Run"
+                  data-testid="trend-run-selector"
+                  value={activeRunKey}
+                  onChange={(e) => setSelectedRunKey(e.target.value)}
+                  disabled={!analysisRuns.length}
+                  className={selectClass}
+                >
+                  {!analysisRuns.length ? (
+                    <option value="">No saved runs</option>
+                  ) : null}
+                  {analysisRuns.map((run) => (
+                    <option key={run.key} value={run.key}>
+                      {formatRunOptionLabel(run.timestamp)}
+                      {run.source ? ` · ${run.source}` : ""}
                     </option>
                   ))}
                 </select>
@@ -10177,6 +10328,32 @@ export default function TrendAnalyzer({
                         <ClipboardPaste className="h-3.5 w-3.5" />
                         Paste from Clipboard
                       </button>
+                      <button
+                        type="button"
+                        onClick={() => setMcaGwTypePasteOpen((o) => !o)}
+                        className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-semibold border border-slate-700 bg-slate-800/50 text-slate-300 hover:border-slate-500 cursor-pointer"
+                      >
+                        {mcaGwTypePasteOpen ? "Type/Paste ▲" : "Type/Paste ▼"}
+                      </button>
+                      {mcaGwTypePasteOpen && (
+                        <div className="flex flex-col gap-2 mt-2">
+                          <textarea
+                            id="mca-gw-type-paste"
+                            placeholder="IR @ 30s: 180 MΩ / IR @ 1 min: 320 MΩ / IR @ 10 min: 450 MΩ"
+                            value={mcaGwTypePasteText}
+                            onChange={(e) => setMcaGwTypePasteText(e.target.value)}
+                            className="bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white focus:border-amber-500 outline-none font-mono"
+                            rows={3}
+                          />
+                          <button
+                            type="button"
+                            onClick={() => void applyGwText(mcaGwTypePasteText)}
+                            className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-semibold border border-amber-500/40 bg-amber-500/10 text-amber-300 hover:border-amber-400 cursor-pointer"
+                          >
+                            Apply
+                          </button>
+                        </div>
+                      )}
                       <p
                         className={`text-[10px] ${
                           mcaExtractLoaded ||

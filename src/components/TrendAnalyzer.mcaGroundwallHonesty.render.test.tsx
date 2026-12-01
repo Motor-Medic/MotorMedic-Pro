@@ -795,4 +795,99 @@ describe("GW-5j manual groundwall edits persist", () => {
     const gw = telemetry?.groundwall as Record<string, unknown> | undefined;
     expect(gw?.ir_1m).toBe(777);
   });
+
+  it("TA-C6c: textarea apply fills grid and fires save carrying ir_1m and ir_10m", async () => {
+    saveEquipmentStore(storeWithVoltage("460 V"));
+    let savedPayload: unknown = null;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.startsWith("/api/save-analysis-result")) {
+          savedPayload = init?.body ? JSON.parse(String(init.body)) : null;
+          return jsonResponse({});
+        }
+        if (url.startsWith("/api/tenant-settings")) return jsonResponse({});
+        if (url.startsWith("/api/analysis-results")) {
+          return jsonResponse({ results: rows });
+        }
+        return jsonResponse({});
+      })
+    );
+    rows = [];
+    await openGroundwallTab();
+
+    fireEvent.click(screen.getByRole("button", { name: /Type\/Paste/ }));
+    const textarea = screen.getByPlaceholderText(/IR @ 30s:/);
+    fireEvent.change(textarea, {
+      target: {
+        value: "IR @ 30s: 180 MΩ\nIR @ 1 min: 320 MΩ\nIR @ 10 min: 450 MΩ"
+      }
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+
+    await waitFor(() => {
+      expect((screen.getByLabelText("IR 30s (MΩ)") as any).value).toBe("180");
+    });
+    await waitFor(() => expect(savedPayload).not.toBeNull());
+
+    const telemetry = (savedPayload as Record<string, unknown> | null)?.telemetry_data as
+      | Record<string, unknown>
+      | undefined;
+    const gw = telemetry?.groundwall as Record<string, unknown> | undefined;
+    expect(gw?.ir_1m).toBe(320);
+    expect(gw?.ir_10m).toBe(450);
+  });
+});
+
+describe("SLICE-TA-C6b analysis run selector", () => {
+  const OLDER_RUN = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+  const SECOND_IR = {
+    ir30sMOmega: 1,
+    ir1mMOmega: 8,
+    ir10mMOmega: 16,
+    testVoltageV: 250,
+    insulationClass: "F"
+  };
+
+  it("switching SELECT RUN re-renders the Groundwall values from that saved run", async () => {
+    rows = [
+      mcaRow(VALID_IR, {
+        id: "run-newest",
+        timestamp: NOW,
+        telemetry_data: { source: "vision" }
+      }),
+      mcaRow(SECOND_IR, {
+        id: "run-older",
+        timestamp: OLDER_RUN,
+        telemetry_data: { source: "manual" }
+      })
+    ];
+    await openGroundwallTab();
+
+    // Default = newest saved run: 1m IR 4 MΩ → 250 V / 4 MΩ = 62.50 μA
+    await waitFor(() => {
+      expect(screen.getByTestId("mca-gw-leakage-value").textContent).toBe(
+        "62.50 μA"
+      );
+    });
+
+    const select = screen.getByLabelText("Select Run") as HTMLSelectElement;
+    expect(select.value).toBe("run-newest");
+
+    const options = Array.from(select.options);
+    expect(options).toHaveLength(2);
+    expect(options[0].textContent).toContain("vision");
+    expect(options[1].textContent).toContain("manual");
+
+    fireEvent.change(select, { target: { value: "run-older" } });
+
+    // Same tab, other stored run: 1m IR 8 MΩ → 31.25 μA
+    await waitFor(() => {
+      expect(screen.getByTestId("mca-gw-leakage-value").textContent).toBe(
+        "31.25 μA"
+      );
+    });
+    expect(screen.getByText(/Editing run:/).textContent).toContain(OLDER_RUN);
+  });
 });
