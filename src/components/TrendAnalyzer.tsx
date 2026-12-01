@@ -3331,17 +3331,27 @@ export default function TrendAnalyzer({
   type GwMeta = McaSsotMeta & { recordedFields?: Record<string, boolean> };
   const gwMetaOf = (m: McaSsotMeta): GwMeta => m as GwMeta;
 
-  /** Maps the grid/edit field key to the short key stored in meta.recordedFields. */
-  const gwRecordedKey: Record<string, string> = {
-    ir15sMOmega: "ir15s",
-    ir30sMOmega: "ir30s",
-    ir1mMOmega: "ir1m",
-    ir10mMOmega: "ir10m",
-    testVoltageV: "testVoltageV",
-    windingTempC: "windingTempC",
-    reportPi: "reportPi",
-    reportDar: "reportDar"
-  };
+  /**
+   * SINGLE camelCase ↔ snake_case boundary table for every groundwall field.
+   * `snake` is the only persisted key (storage SSOT); `recorded` is the
+   * meta.recordedFields key. Every component camel key resolves through this
+   * table — there are no parallel key maps.
+   */
+  const GW_FIELD_MAP = {
+    ir15sMOmega: { snake: "ir_15s", recorded: "ir15s" },
+    ir30sMOmega: { snake: "ir_30s", recorded: "ir30s" },
+    ir1mMOmega: { snake: "ir_1m", recorded: "ir1m" },
+    ir10mMOmega: { snake: "ir_10m", recorded: "ir10m" },
+    testVoltageV: { snake: "test_voltage", recorded: "testVoltageV" },
+    windingTempC: { snake: "winding_temp_c", recorded: "windingTempC" },
+    insulationClass: { snake: "insulation_class", recorded: "insulationClass" },
+    reportPi: { snake: "pi", recorded: "reportPi" },
+    reportDar: { snake: "dar", recorded: "reportDar" }
+  } as const;
+  const gwBoundaryOf = (
+    key: string
+  ): { snake: string; recorded: string } | undefined =>
+    (GW_FIELD_MAP as Record<string, { snake: string; recorded: string }>)[key];
 
   /**
    * Per-field presence: a groundwall metric counts as recorded when it was
@@ -3351,8 +3361,9 @@ export default function TrendAnalyzer({
    */
   const gwIrPresent = useCallback(
     (v: number | null | undefined, key: string): boolean =>
-      gwMetaOf(mcaRecord.meta).recordedFields?.[gwRecordedKey[key] ?? key] ===
-        true || (v ?? 0) > 0,
+      gwMetaOf(mcaRecord.meta).recordedFields?.[
+        gwBoundaryOf(key)?.recorded ?? key
+      ] === true || (v ?? 0) > 0,
     [mcaRecord.meta]
   );
 
@@ -4382,46 +4393,53 @@ export default function TrendAnalyzer({
     try {
       const parsed = extractIrFromLines(text);
       const gwPatch: Partial<McaSsotRecord["groundwall"]> = {};
-      if (parsed.ir15sMOmega != null) gwPatch.ir_15s = parsed.ir15sMOmega;
-      if (parsed.ir30sMOmega != null) gwPatch.ir_30s = parsed.ir30sMOmega;
-      if (parsed.ir1mMOmega != null) gwPatch.ir_1m = parsed.ir1mMOmega;
-      if (parsed.ir10mMOmega != null) gwPatch.ir_10m = parsed.ir10mMOmega;
+      const recordedPatch: Record<string, boolean> = {};
+      // ONE complete patch: every parsed timepoint routed through the single
+      // GW_FIELD_MAP boundary (camel input -> stored snake key + recorded flag).
+      const parsedPoints: Array<
+        [keyof typeof GW_FIELD_MAP, number | null | undefined]
+      > = [
+        ["ir15sMOmega", parsed.ir15sMOmega],
+        ["ir30sMOmega", parsed.ir30sMOmega],
+        ["ir1mMOmega", parsed.ir1mMOmega],
+        ["ir10mMOmega", parsed.ir10mMOmega]
+      ];
+      for (const [field, value] of parsedPoints) {
+        if (value == null) continue;
+        const boundary = GW_FIELD_MAP[field];
+        (gwPatch as Record<string, number>)[boundary.snake] = value;
+        recordedPatch[boundary.recorded] = true;
+      }
       if (Object.keys(gwPatch).length === 0) {
         setMcaGwPasteError("No IR readings found in clipboard text");
         return;
       }
+      // Carry the record's stored test voltage in the same patch so a paste
+      // can never clear a voltage the record already holds.
+      const storedTestVoltage = mcaRecord.groundwall.test_voltage;
+      if (storedTestVoltage != null) {
+        gwPatch.test_voltage = storedTestVoltage;
+      }
       console.info(
         "[GW PASTE] parsed:",
-        Object.keys(gwPatch),
+        Object.keys(recordedPatch),
         "written to run:",
         latestMca?.id ?? "unsaved",
         latestMca?.timestamp ?? "unsaved"
       );
-      const gwToSnapshot: Record<string, string> = {
-        ir_15s: "ir15s",
-        ir_30s: "ir30s",
-        ir_1m: "ir1m",
-        ir_10m: "ir10m"
-      };
-      const pasteRecordedFields: Record<string, boolean> = {};
-      for (const [dKey] of Object.entries(gwPatch)) {
-        const sKey = gwToSnapshot[dKey];
-        if (sKey) pasteRecordedFields[sKey] = true;
-      }
       const ssotPatch: McaSsotPatch = {
         groundwall: gwPatch,
         meta: {
           source: "manual",
           recordedFields: {
             ...gwMetaOf(mcaRecord.meta).recordedFields,
-            ...pasteRecordedFields
+            ...recordedPatch
           }
         } as Partial<McaSsotMeta>
       };
       const mergedRecord = deepMergeMcaSsot(mcaRecord, ssotPatch);
-      // Single batched state write + single persist (vision-prefill pattern:
-      // one mergeMcaRecord with all fields, then one mcaPayloadForSave +
-      // saveAnalysisResult — no per-key updateMcaGwField loop).
+      // ONE batched state write with the complete patch, then ONE persist of
+      // the fully merged record — no per-key updateMcaGwField loop.
       mergeMcaRecord(ssotPatch);
       try {
         const payload = mcaPayloadForSave(
@@ -4437,13 +4455,29 @@ export default function TrendAnalyzer({
                   : undefined
           })
         );
+        // Persist recordedFields alongside the snake_case telemetry so the
+        // reload path can reconstruct genuine writes (including genuine zeros).
+        const baseTelemetry = payload.telemetry_data as unknown as {
+          groundwall?: Record<string, unknown>;
+        } & Record<string, unknown>;
+        const savedRecordedFields = {
+          ...gwMetaOf(mergedRecord.meta).recordedFields
+        };
+        const telemetryData = {
+          ...baseTelemetry,
+          recordedFields: savedRecordedFields,
+          groundwall: {
+            ...(baseTelemetry.groundwall ?? {}),
+            recordedFields: savedRecordedFields
+          }
+        };
         await saveAnalysisResult({
           asset_id: analysisAssetQueryKey,
           component: selectedComponent || null,
           analysis_type: "mca",
           telemetry_provenance: "manual",
           peaks: payload.peaks,
-          telemetry_data: payload.telemetry_data,
+          telemetry_data: telemetryData as typeof payload.telemetry_data,
           create_alerts_for_high: false
         });
       } catch (saveErr) {
@@ -4520,21 +4554,6 @@ export default function TrendAnalyzer({
     });
   };
 
-  const gwFieldToDomain: Record<
-    string,
-    keyof McaSsotRecord["groundwall"] | "insulation_class"
-  > = {
-    ir15sMOmega: "ir_15s",
-    ir30sMOmega: "ir_30s",
-    ir1mMOmega: "ir_1m",
-    ir10mMOmega: "ir_10m",
-    testVoltageV: "test_voltage",
-    windingTempC: "winding_temp_c",
-    insulationClass: "insulation_class",
-    reportPi: "pi",
-    reportDar: "dar"
-  };
-
   const updateMcaGwField = (
     key:
       | "ir15sMOmega"
@@ -4548,7 +4567,8 @@ export default function TrendAnalyzer({
       | "reportDar",
     value: string
   ) => {
-    const domainKey = gwFieldToDomain[key];
+    const boundary = gwBoundaryOf(key);
+    if (!boundary) return;
     if (key === "insulationClass") {
       // "Not stored" option is a no-op — the SSOT merge never wipes a stored
       // class, and an absent class must never be back-filled with "F" here
@@ -4557,7 +4577,9 @@ export default function TrendAnalyzer({
       const c = value.toUpperCase();
       if (c !== "A" && c !== "B" && c !== "F" && c !== "H") return;
       mergeMcaRecord({
-        groundwall: { insulation_class: c as InsulationClass },
+        groundwall: { [boundary.snake]: c as InsulationClass } as Partial<
+          McaSsotRecord["groundwall"]
+        >,
         meta: { source: "manual" }
       });
       return;
@@ -4565,12 +4587,14 @@ export default function TrendAnalyzer({
     const n = Number(value);
     const num = Number.isFinite(n) ? n : 0;
     mergeMcaRecord({
-      groundwall: { [domainKey]: num } as Partial<McaSsotRecord["groundwall"]>,
+      groundwall: { [boundary.snake]: num } as Partial<
+        McaSsotRecord["groundwall"]
+      >,
       meta: {
         source: "manual",
         recordedFields: {
           ...gwMetaOf(mcaRecord.meta).recordedFields,
-          [gwRecordedKey[key]]: true
+          [boundary.recorded]: true
         }
       } as Partial<McaSsotMeta>
     });

@@ -695,3 +695,68 @@ describe("SLICE-GW-5e Groundwall honesty residuals", () => {
     expect(gw?.test_voltage).toBe(0);
   });
 });
+
+describe("GW-5i paste -> save -> reload survival", () => {
+  function stubClipboard(text: string) {
+    const readText = vi.fn().mockResolvedValue(text);
+    vi.stubGlobal("navigator", { clipboard: { readText } });
+    return readText;
+  }
+
+  it("GW-5i: one paste reloads as the same grid values and DAR/PI", async () => {
+    saveEquipmentStore(storeWithVoltage("460 V"));
+    let savedPayload: Record<string, unknown> | null = null;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.startsWith("/api/save-analysis-result")) {
+          savedPayload = init?.body
+            ? (JSON.parse(String(init.body)) as Record<string, unknown>)
+            : null;
+          return jsonResponse({});
+        }
+        if (url.startsWith("/api/tenant-settings")) return jsonResponse({});
+        if (url.startsWith("/api/analysis-results")) {
+          // Serve back exactly what the paste save wrote.
+          const saved = savedPayload as Record<string, unknown> | null;
+          const telemetry = saved?.telemetry_data as
+            | Record<string, unknown>
+            | undefined;
+          if (!telemetry) return jsonResponse({ results: [] });
+          return jsonResponse({
+            results: [
+              mcaRow((telemetry.groundwall ?? {}) as Row, {
+                telemetry_data: telemetry
+              })
+            ]
+          });
+        }
+        return jsonResponse({});
+      })
+    );
+    stubClipboard("IR @ 30s: 180 MΩ\nIR @ 1 min: 320 MΩ\nIR @ 10 min: 450 MΩ");
+    rows = [];
+    await openGroundwallTab();
+
+    fireEvent.click(screen.getByRole("button", { name: "Paste from Clipboard" }));
+    await waitFor(() => {
+      expect((screen.getByLabelText("IR 30s (MΩ)") as any).value).toBe("180");
+    });
+    await waitFor(() => expect(savedPayload).not.toBeNull());
+
+    // Reload: unmount, then rebuild from the row the save produced.
+    cleanup();
+    await openGroundwallTab();
+
+    await waitFor(() => {
+      expect((screen.getByLabelText("IR 30s (MΩ)") as any).value).toBe("180");
+    });
+    const gridValues = screen
+      .getAllByRole("spinbutton")
+      .map((el) => (el as HTMLInputElement).value);
+    expect(gridValues).toEqual(expect.arrayContaining(["180", "320", "450"]));    const bodyText = document.body.textContent ?? "";
+    expect(bodyText).toContain("1.78");
+    expect(bodyText).toContain("1.41");
+  });
+});
