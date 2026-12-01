@@ -755,8 +755,44 @@ describe("GW-5i paste -> save -> reload survival", () => {
     const gridValues = screen
       .getAllByRole("spinbutton")
       .map((el) => (el as HTMLInputElement).value);
-    expect(gridValues).toEqual(expect.arrayContaining(["180", "320", "450"]));    const bodyText = document.body.textContent ?? "";
+    expect(gridValues).toEqual(expect.arrayContaining(["180", "320", "450"]));
+    const bodyText = document.body.textContent ?? "";
     expect(bodyText).toContain("1.78");
     expect(bodyText).toContain("1.41");
+  });
+});
+
+describe("GW-5j manual groundwall edits persist", () => {
+  it("changing the IR 1m input fires a debounced save whose body carries the new ir_1m", async () => {
+    saveEquipmentStore(storeWithVoltage("460 V"));
+    let savedPayload: unknown = null;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.startsWith("/api/save-analysis-result")) {
+          savedPayload = init?.body ? JSON.parse(String(init.body)) : null;
+          return jsonResponse({});
+        }
+        if (url.startsWith("/api/tenant-settings")) return jsonResponse({});
+        if (url.startsWith("/api/analysis-results")) {
+          return jsonResponse({ results: rows });
+        }
+        return jsonResponse({});
+      })
+    );
+    rows = [];
+    await openGroundwallTab();
+
+    const ir1m = screen.getByLabelText("IR 1m (MΩ)") as HTMLInputElement;
+    fireEvent.change(ir1m, { target: { value: "777" } });
+
+    await waitFor(() => expect(savedPayload).not.toBeNull(), { timeout: 5000 });
+
+    const telemetry = (savedPayload as Record<string, unknown> | null)?.telemetry_data as
+      | Record<string, unknown>
+      | undefined;
+    const gw = telemetry?.groundwall as Record<string, unknown> | undefined;
+    expect(gw?.ir_1m).toBe(777);
   });
 });

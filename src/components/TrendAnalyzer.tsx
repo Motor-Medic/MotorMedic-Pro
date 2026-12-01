@@ -4554,6 +4554,53 @@ export default function TrendAnalyzer({
     });
   };
 
+  const mcaGwSaveTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  /** Debounced groundwall persist — mirrors the paste path's single merge +
+   *  saveAnalysisResult(mcaPayloadForSave(...)) so manual edits actually persist.
+   *  Fires once ~800ms after the last change so typing does not spam saves.
+   */
+  const scheduleMcaGwSave = (mergedRecord: McaSsotRecord) => {
+    if (mcaGwSaveTimeoutRef.current) clearTimeout(mcaGwSaveTimeoutRef.current);
+    mcaGwSaveTimeoutRef.current = setTimeout(async () => {
+      try {
+        const payload = mcaPayloadForSave(
+          mcaSsotToOperatorSnapshot(mergedRecord, {
+            ratedVoltage:
+              mergedRecord.groundwall.rated_voltage_v != null
+                ? String(mergedRecord.groundwall.rated_voltage_v)
+                : mcaRatedVoltageV != null
+                  ? String(mcaRatedVoltageV)
+                  : undefined
+          })
+        );
+        const baseTelemetry = payload.telemetry_data as unknown as {
+          groundwall?: Record<string, unknown>;
+        } & Record<string, unknown>;
+        const savedRecordedFields = { ...gwMetaOf(mergedRecord.meta).recordedFields };
+        const telemetryData = {
+          ...baseTelemetry,
+          recordedFields: savedRecordedFields,
+          groundwall: {
+            ...(baseTelemetry.groundwall ?? {}),
+            recordedFields: savedRecordedFields
+          }
+        };
+        await saveAnalysisResult({
+          asset_id: analysisAssetQueryKey,
+          component: selectedComponent || null,
+          analysis_type: "mca",
+          telemetry_provenance: "manual",
+          peaks: payload.peaks,
+          telemetry_data: telemetryData as typeof payload.telemetry_data,
+          create_alerts_for_high: false
+        });
+      } catch (saveErr) {
+        console.warn("[TrendAnalyzer] Groundwall field save skipped:", saveErr);
+      }
+    }, 800);
+  };
+
   const updateMcaGwField = (
     key:
       | "ir15sMOmega"
@@ -4576,17 +4623,20 @@ export default function TrendAnalyzer({
       if (value === "") return;
       const c = value.toUpperCase();
       if (c !== "A" && c !== "B" && c !== "F" && c !== "H") return;
-      mergeMcaRecord({
+      const patch: McaSsotPatch = {
         groundwall: { [boundary.snake]: c as InsulationClass } as Partial<
           McaSsotRecord["groundwall"]
         >,
         meta: { source: "manual" }
-      });
+      };
+      const mergedRecord = deepMergeMcaSsot(mcaRecord, patch);
+      mergeMcaRecord(patch);
+      scheduleMcaGwSave(mergedRecord);
       return;
     }
     const n = Number(value);
     const num = Number.isFinite(n) ? n : 0;
-    mergeMcaRecord({
+    const patch: McaSsotPatch = {
       groundwall: { [boundary.snake]: num } as Partial<
         McaSsotRecord["groundwall"]
       >,
@@ -4597,7 +4647,10 @@ export default function TrendAnalyzer({
           [boundary.recorded]: true
         }
       } as Partial<McaSsotMeta>
-    });
+    };
+    const mergedRecord = deepMergeMcaSsot(mcaRecord, patch);
+    mergeMcaRecord(patch);
+    scheduleMcaGwSave(mergedRecord);
   };
 
   const latestOil = oilAnalyses[0] ?? null;
