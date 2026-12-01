@@ -941,3 +941,33 @@ describe("TA-C5 degradation vs prior run", () => {
     expect(screen.queryByTestId("mca-gw-degradation-vs-prior")).toBeNull();
   });
 });
+
+describe("SLICE-SW surge waveform readiness", () => {
+  it("shows exactly one empty-state element and banner lists all four columns with no surge series", async () => {
+    rows = [];
+    render(<TrendAnalyzer selectedAssetId="asset-1" />);
+    const cards = await screen.findByTestId("trend-tech-cards");
+    fireEvent.click(
+      within(cards).getByRole("button", { name: /Motor Circuit Analysis/ })
+    );
+    await waitFor(() => {
+      expect(screen.queryByText("Loading MCA trends…")).toBeNull();
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Surge Waveforms" }));
+    await waitFor(() => {
+      expect(screen.getByText(/Surge readiness/m)).toBeTruthy();
+    });
+
+    const banner = await screen.findByText(
+      /Surge readiness — missing prerequisites/
+    );
+    const bannerContainer = banner.closest("div");
+    expect(bannerContainer?.textContent).toContain("Time");
+    expect(bannerContainer?.textContent).toContain("V12");
+    expect(bannerContainer?.textContent).toContain("V23");
+    expect(bannerContainer?.textContent).toContain("V31");
+
+    const emptyStates = screen.getAllByText("Comparative Surge Waveforms");
+    expect(emptyStates).toHaveLength(1);
+  });
+});

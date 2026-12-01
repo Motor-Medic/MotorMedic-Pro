@@ -9585,6 +9585,41 @@ export default function TrendAnalyzer({
             })}
           </div>
 
+          {mcaMode === "surge" && !hasSurgeData && (
+            <div
+              className={`${CARD} mb-6 border border-amber-500/30 bg-amber-500/5 rounded-xl p-4`}
+            >
+              <p className="text-[10px] font-bold uppercase tracking-widest text-amber-400 mb-1">
+                Surge readiness — missing prerequisites
+              </p>
+              <p className="text-xs text-slate-300 mb-3">
+                Missing: Time / V12 / V23 / V31 series · test voltage ·
+                nameplate context
+              </p>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => surgeCsvInputRef.current?.click()}
+                  className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-semibold border border-emerald-500/40 bg-emerald-500/10 text-emerald-300 hover:border-emerald-400 cursor-pointer"
+                >
+                  <Upload className="h-3.5 w-3.5" />
+                  Upload Surge CSV
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleSurgePasteFromClipboard()}
+                  className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-semibold border border-emerald-500/40 bg-emerald-500/10 text-emerald-300 hover:border-emerald-400 cursor-pointer"
+                >
+                  <ClipboardPaste className="h-3.5 w-3.5" />
+                  Paste from Clipboard
+                </button>
+                <span className="text-xs text-slate-500">
+                  or manual EAR + test voltage
+                </span>
+              </div>
+            </div>
+          )}
+
           {dbTrendLoading ? (
             <div className={`${CARD} mb-6 flex flex-col items-center justify-center text-center py-16 px-6`}>
               <p className="text-sm font-semibold text-slate-200">Loading MCA trends…</p>
@@ -11563,6 +11598,9 @@ export default function TrendAnalyzer({
                       }}
                       className="bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white focus:border-emerald-500 outline-none font-mono"
                     />
+                    <p className="text-[10px] text-slate-500 mt-1">
+                      manual entry - unverified series
+                    </p>
                   </label>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
@@ -11789,8 +11827,8 @@ export default function TrendAnalyzer({
                 <p className="text-[10px] font-bold uppercase tracking-widest text-slate-500 mb-3">
                   Comparative Surge Waveforms — V12 · V23 · V31
                 </p>
-                <div className="h-80 relative">
-                  {surgeData.length > 0 ? (
+                {surgeData.length > 0 ? (
+                  <div className="h-80 relative">
                     <ResponsiveContainer width="100%" height="100%">
                       <LineChart
                         data={surgeChartData}
@@ -11841,16 +11879,16 @@ export default function TrendAnalyzer({
                         />
                       </LineChart>
                     </ResponsiveContainer>
-                  ) : (
-                    <MissingRow
-                      icon="📈"
-                      label="Comparative Surge Waveforms"
-                      missing="multi-point waveform / EAR / testV"
-                      value="withheld - no surge series stored"
-                      note="Upload a Surge CSV or paste Time / V12 / V23 / V31 samples, or enter a manual EAR with test voltage, to populate the surge waveform view."
-                    />
-                  )}
-                </div>
+                  </div>
+                ) : (
+                  <MissingRow
+                    icon="📈"
+                    label="Comparative Surge Waveforms"
+                    missing="multi-point waveform / EAR / testV"
+                    value="withheld - no surge series stored"
+                    note="Upload a Surge CSV or paste Time / V12 / V23 / V31 samples, or enter a manual EAR with test voltage, to populate the surge waveform view."
+                  />
+                )}
               </div>
               <ComplianceCard clauses={mcaCompliance} />
             </>
