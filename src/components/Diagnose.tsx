@@ -140,6 +140,7 @@ import VibrationInputAccordions, {
 import type { ThermographyTelemetrySnapshot } from "./ThermographyInputAccordions";
 import type { UltrasoundInputSnapshot } from "./UltrasoundInputAccordions";
 import SubviewSkeleton from "./suspense/SubviewSkeleton";
+import { MissingRow, RecordedChip } from "./McaResultsDashboard";
 import { calculateWindingBalance } from "../lib/mca/windingBalanceCalculator";
 import {
   calculateGroundwallInsulation,
@@ -4562,13 +4563,147 @@ useEffect(() => {
 
       {!showResults && (
         <div className="space-y-4">
-          {/* 1 — Technology Selector */}
-          <section className="bg-slate-900/50 border border-white/80 rounded-xl p-4 space-y-3 hover:shadow-[0_0_15px_rgba(255,255,255,0.05)] transition-all">
+          {/* Guided workflow step chips */}
+          <div className="flex flex-wrap items-center gap-2 mb-3">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">STEP</span>
+            {[1, 2, 3].map((n) => (
+              <span
+                key={n}
+                className={`inline-flex items-center gap-2 rounded-md border px-2.5 py-1 text-[11px] font-bold ${
+                  stepIdx + 1 === n
+                    ? "border-yellow-500 bg-yellow-500/10 text-yellow-300"
+                    : stepIdx + 1 > n
+                      ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-400"
+                      : "border-slate-600 bg-slate-800/60 text-slate-400"
+                }`}
+              >
+                <span className="font-mono">{n}</span>
+                {n === 1 ? "Select route / asset / component" : n === 2 ? "Upload MCA PDF or screenshot · or use the prefilled demo" : "Run analysis"}
+              </span>
+            ))}
+          </div>
+
+          {/* Compact guided workflow card */}
+          <section className="bg-slate-900/50 border border-white/80 rounded-xl p-3 space-y-3">
+            <div>
+              <h2 className={sectionTitle}>Equipment Selection</h2>
+              <p className={sectionHint}>Route → Asset → Component</p>
+            </div>
+
+            {!hasEquipment ? (
+              <div className="rounded-lg border border-amber-400/30 bg-amber-400/10 px-3 py-2 space-y-2">
+                <MissingRow
+                  icon="⚠️"
+                  label="No equipment found in database"
+                  missing="equipment"
+                  note={`Add equipment in Equipment DB${!isProdBuild ? " or click 'Load Demo Data'" : ""}.`}
+                />
+                {!isProdBuild && (
+                  <button
+                    type="button"
+                    onClick={handleLoadDemoEquipment}
+                    className="min-h-[36px] px-3 rounded-lg bg-cyan-500/20 border border-cyan-400/40 text-cyan-200 text-xs font-bold cursor-pointer hover:bg-cyan-500/30 transition-colors"
+                  >
+                    🧪 Load Demo Data
+                  </button>
+                )}
+              </div>
+            ) : (
+              <>
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                  <p className="text-[10px] text-slate-500">
+                    Sync from your last Equipment DB tree selection
+                  </p>
+                  <button
+                    type="button"
+                    onClick={handlePrefillActiveDbSelection}
+                    className="min-h-[34px] px-2.5 rounded-lg bg-amber-500/15 border border-amber-400/50 text-amber-300 text-[10px] font-bold cursor-pointer hover:bg-amber-500/25 transition-colors inline-flex items-center gap-1"
+                  >
+                    <Zap className="h-3 w-3" />
+                    Pre-fill Active DB Selection
+                  </button>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <label className="block min-w-0">
+                    <span className={sectionLabel}>Select Route</span>
+                    <div className="relative">
+                      <select
+                        value={browseRoute}
+                        onChange={(e) => {
+                          const route = e.target.value;
+                          setBrowseRoute(route);
+                          const first = diagnoseAssets.find((a) => a.route === route);
+                          setBrowseAssetTag(first?.tag ?? "");
+                          setBrowseComponent(first?.components[0] ?? "");
+                        }}
+                        className={`${selectClass} appearance-none pr-9 text-[11px]`}
+                      >
+                        <option value="">Select Route</option>
+                        {routeOptions.map((r) => (
+                          <option key={r} value={r}>{r}</option>
+                        ))}
+                      </select>
+                      <ChevronDown className="absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none text-slate-400 w-3 h-3" />
+                    </div>
+                  </label>
+                  <label className="block min-w-0">
+                    <span className={sectionLabel}>Select Asset</span>
+                    <div className="relative">
+                      <select
+                        value={browseAssetTag}
+                        onChange={(e) => {
+                          setBrowseAssetTag(e.target.value);
+                          const asset = diagnoseAssets.find((a) => a.tag === e.target.value);
+                          setBrowseComponent(asset?.components[0] ?? "");
+                        }}
+                        disabled={!browseRoute}
+                        className={`${selectClass} appearance-none pr-9 text-[11px] disabled:opacity-50`}
+                      >
+                        <option value="">Select Asset</option>
+                        {assetOptions.map((a) => (
+                          <option key={a.id} value={a.tag}>{a.label}</option>
+                        ))}
+                      </select>
+                      <ChevronDown className="absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none text-slate-400 w-3 h-3" />
+                    </div>
+                  </label>
+                  <label className="block min-w-0">
+                    <span className={sectionLabel}>Select Component</span>
+                    <div className="relative">
+                      <select
+                        value={browseComponent}
+                        onChange={(e) => setBrowseComponent(e.target.value)}
+                        disabled={!browseAssetTag}
+                        className={`${selectClass} appearance-none pr-9 text-[11px] disabled:opacity-50`}
+                      >
+                        <option value="">Select Component</option>
+                        {componentOptions.map((c) => (
+                          <option key={c} value={c}>{c}</option>
+                        ))}
+                      </select>
+                      <ChevronDown className="absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none text-slate-400 w-3 h-3" />
+                    </div>
+                  </label>
+                </div>
+                {selectedAsset && (
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-slate-700/80 bg-slate-950/40 px-2.5 py-1.5 text-[10px]">
+                    <span className="font-mono font-bold text-yellow-400">{selectedAsset.tag}</span>
+                    <span className="text-slate-600">|</span>
+                    <span className="text-slate-300 break-words">{selectedAsset.location}</span>
+                    <span className="text-slate-600">|</span>
+                    <span className="text-cyan-300 font-semibold">{browseComponent || "—"}</span>
+                  </div>
+                )}
+              </>
+            )}
+          </section>
+
+          <section className="bg-slate-900/50 border border-white/80 rounded-xl p-3 space-y-3">
             <div>
               <h2 className={sectionTitle}>Technology</h2>
               <p className={sectionHint}>Select diagnostic modality</p>
             </div>
-            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-4">
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-2">
               {TECH_CARDS.map(({ id, title, description, Icon, iconClass }) => {
                 const active = activeTech === id;
                 return (
@@ -4581,138 +4716,27 @@ useEffect(() => {
                       setActiveTech(id);
                       setShowResults(false);
                     }}
-                    className={`min-h-[160px] h-40 p-4 rounded-xl border flex flex-col items-center justify-center cursor-pointer transition-all ${
+                    className={`min-h-[72px] p-2.5 rounded-lg border flex flex-col items-center justify-center cursor-pointer transition-all ${
                       active
                         ? "border-yellow-500 bg-yellow-500/10"
                         : "bg-slate-800/50 border-white/80 hover:border-yellow-500 hover:bg-slate-800"
                     }`}
                   >
                     <div
-                      className={`w-10 h-10 rounded-lg border flex items-center justify-center mb-2 mx-auto shrink-0 ${iconClass}`}
+                      className={`w-7 h-7 rounded-md border flex items-center justify-center mb-1 mx-auto shrink-0 ${iconClass}`}
                     >
-                      <Icon className="w-5 h-5" />
+                      <Icon className="w-3.5 h-3.5" />
                     </div>
-                    <p className="text-sm font-bold text-white text-center leading-tight">{title}</p>
-                    <p className="text-[11px] text-slate-400 text-center mt-1 leading-snug">
+                    <p className="text-[10px] font-bold text-white text-center leading-tight">
+                      {title}
+                    </p>
+                    <p className="text-[9px] text-slate-400 text-center mt-0.5 leading-snug">
                       {description}
                     </p>
                   </button>
                 );
               })}
             </div>
-          </section>
-
-          {/* 2 — Equipment Hierarchy */}
-          <section className="bg-slate-900/50 border border-white/80 rounded-xl p-4 space-y-3 hover:shadow-[0_0_15px_rgba(255,255,255,0.05)] transition-all">
-            <div>
-              <h2 className={sectionTitle}>Equipment Selection</h2>
-              <p className={sectionHint}>Route → Asset → Component</p>
-            </div>
-
-            {!hasEquipment ? (
-              <div className="rounded-xl border border-amber-400/30 bg-amber-400/10 p-4 space-y-3">
-                <p className="text-sm text-amber-100 leading-relaxed">
-                  ⚠️ No equipment found in database. Add equipment in Equipment DB
-                  {!isProdBuild && " or click 'Load Demo Data'"}.
-                </p>
-                {!isProdBuild && (
-                  <button
-                    type="button"
-                    onClick={handleLoadDemoEquipment}
-                    className="min-h-[40px] px-4 rounded-lg bg-cyan-500/20 border border-cyan-400/40 text-cyan-200 text-sm font-bold cursor-pointer hover:bg-cyan-500/30 transition-colors"
-                  >
-                    🧪 Load Demo Data
-                  </button>
-                )}
-              </div>
-            ) : (
-              <>
-            <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
-              <p className="text-[11px] text-slate-500">
-                Sync from your last Equipment DB tree selection
-              </p>
-              <button
-                type="button"
-                onClick={handlePrefillActiveDbSelection}
-                className="min-h-[36px] px-3 rounded-lg bg-amber-500/15 border border-amber-400/50 text-amber-300 text-xs font-bold cursor-pointer hover:bg-amber-500/25 transition-colors inline-flex items-center gap-1.5"
-              >
-                <Zap className="h-3.5 w-3.5" />
-                Pre-fill Active DB Selection
-              </button>
-            </div>
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-              <label className="block min-w-0">
-                <span className={sectionLabel}>Select Route</span>
-                <div className="relative">
-                  <select
-                    value={browseRoute}
-                    onChange={(e) => {
-                      const route = e.target.value;
-                      setBrowseRoute(route);
-                      const first = diagnoseAssets.find((a) => a.route === route);
-                      setBrowseAssetTag(first?.tag ?? "");
-                      setBrowseComponent(first?.components[0] ?? "");
-                    }}
-                    className={`${selectClass} appearance-none pr-10`}
-                  >
-                    <option value="">Select Route</option>
-                    {routeOptions.map((r) => (
-                      <option key={r} value={r}>{r}</option>
-                    ))}
-                  </select>
-                  <ChevronDown className="absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none text-slate-400 w-4 h-4" />
-                </div>
-              </label>
-              <label className="block min-w-0">
-                <span className={sectionLabel}>Select Asset</span>
-                <div className="relative">
-                  <select
-                    value={browseAssetTag}
-                    onChange={(e) => {
-                      setBrowseAssetTag(e.target.value);
-                      const asset = diagnoseAssets.find((a) => a.tag === e.target.value);
-                      setBrowseComponent(asset?.components[0] ?? "");
-                    }}
-                    disabled={!browseRoute}
-                    className={`${selectClass} appearance-none pr-10 disabled:opacity-50`}
-                  >
-                    <option value="">Select Asset</option>
-                    {assetOptions.map((a) => (
-                      <option key={a.id} value={a.tag}>{a.label}</option>
-                    ))}
-                  </select>
-                  <ChevronDown className="absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none text-slate-400 w-4 h-4" />
-                </div>
-              </label>
-              <label className="block min-w-0">
-                <span className={sectionLabel}>Select Component</span>
-                <div className="relative">
-                  <select
-                    value={browseComponent}
-                    onChange={(e) => setBrowseComponent(e.target.value)}
-                    disabled={!browseAssetTag}
-                    className={`${selectClass} appearance-none pr-10 disabled:opacity-50`}
-                  >
-                    <option value="">Select Component</option>
-                    {componentOptions.map((c) => (
-                      <option key={c} value={c}>{c}</option>
-                    ))}
-                  </select>
-                  <ChevronDown className="absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none text-slate-400 w-4 h-4" />
-                </div>
-              </label>
-            </div>
-            {selectedAsset && (
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-lg border border-slate-700/80 bg-slate-950/40 px-3 py-2 text-xs">
-                <span className="font-mono font-bold text-yellow-400">{selectedAsset.tag}</span>
-                <span className="text-slate-600">|</span>
-                <span className="text-slate-300 break-words">{selectedAsset.location}</span>
-                <span className="text-slate-600">|</span>
-                <span className="text-cyan-300 font-semibold">{browseComponent || "—"}</span>
-              </div>
-            )}
-              </>
-            )}
           </section>
 
           <Suspense fallback={<SubviewSkeleton view={`diagnose-${activeTech}-input`} />}>
@@ -5014,79 +5038,48 @@ useEffect(() => {
           />
           </Suspense>
 
-          {/* 5 — Data Source Selection */}
-          <section className="bg-slate-900/50 border border-white/80 rounded-xl p-4 space-y-3 hover:shadow-[0_0_15px_rgba(255,255,255,0.05)] transition-all">
+          {/* Compact guided dropzone — MCA PDF / screenshot upload */}
+          <section className="bg-slate-900/50 border border-white/80 rounded-xl p-3 space-y-2">
             <div>
-              <h2 className={sectionTitle}>Data Source</h2>
-              <p className={sectionHint}>Specify where measurement data is coming from</p>
+              <h2 className={sectionTitle}>Upload MCA PDF or Screenshot</h2>
+              <p className={sectionHint}>Accepted: .pdf, .png, .jpg, .jpeg · vision extraction is best-effort and never invents readings</p>
             </div>
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-              {DATA_SOURCE_CARDS.map(({ id, title, description, Icon, iconClass, badge }) => {
-                const active = dataSource === id;
-                const connecting = id === "realtime" && realtimeStatus === "connecting";
-                const live = id === "realtime" && realtimeStatus === "live";
-                return (
-                  <button
-                    key={id}
-                    type="button"
-                    onClick={() => handleDataSourceSelect(id)}
-                    className={`relative min-h-[120px] p-4 rounded-xl border flex flex-col items-center justify-center cursor-pointer transition-all ${
-                      active
-                        ? "border-yellow-500 bg-yellow-500/10"
-                        : "bg-slate-800/50 border-white/80 hover:border-yellow-500 hover:bg-slate-800"
-                    }`}
-                  >
-                    {badge && (
-                      <span className="absolute top-2 right-2 text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/40 text-emerald-400">
-                        {badge}
-                      </span>
-                    )}
-                    {live && (
-                      <span className="absolute top-2 left-2 inline-flex items-center gap-1 text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-emerald-500/20 border border-emerald-400/50 text-emerald-300">
-                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                        Live
-                      </span>
-                    )}
-                    <div className={`w-10 h-10 rounded-lg border flex items-center justify-center mb-2 ${iconClass}`}>
-                      {connecting ? <Loader2 className="w-5 h-5 animate-spin" /> : <Icon className="w-5 h-5" />}
-                    </div>
-                    <p className="text-sm font-bold text-white text-center leading-tight">
-                      {connecting ? "Connecting…" : title}
-                    </p>
-                    <p className="text-[11px] text-slate-400 text-center mt-1 leading-snug">{description}</p>
-                  </button>
-                );
-              })}
+            <div className="flex items-center gap-2 rounded-lg border border-white/10 bg-slate-950/40 px-3 py-2 text-[11px] text-slate-400">
+              <AlertTriangle className="h-3 w-3 text-amber-400 shrink-0" />
+              <span className="flex-1 leading-snug">
+                Vision extraction reads values from the image; blank or illegible cells stay <span className="font-mono">null</span> — never zero-filled or estimated.
+              </span>
             </div>
-            {latestReadingMeta && dataSource === "latest" && (
-              <p className="text-xs text-emerald-400/90 border border-emerald-500/30 bg-emerald-500/10 rounded-lg px-3 py-2">
-                {latestReadingMeta}
-              </p>
-            )}
-            {dataSource === "realtime" && realtimeStatus === "live" && (
-              <p className="text-xs text-cyan-300 border border-cyan-500/30 bg-cyan-500/10 rounded-lg px-3 py-2 inline-flex items-center gap-2">
-                <span className="w-2 h-2 rounded-full bg-cyan-400 animate-pulse" />
-                Live sensor stream active — amplitudes updating from mock feed
-              </p>
-            )}
             {rawUpload && dataSource === "upload" && (
-              <p className="text-xs text-yellow-300 border border-yellow-500/30 bg-yellow-500/10 rounded-lg px-3 py-2">
+              <p className="text-[10px] text-yellow-300 border border-yellow-500/30 bg-yellow-500/10 rounded-lg px-2.5 py-1.5">
                 Uploaded: {rawUpload.name}
               </p>
             )}
             <input
               ref={fileRef}
               type="file"
-              accept=".csv,.wav,.xlsx,.xls"
+              accept=".pdf,.png,.jpg,.jpeg"
               className="hidden"
               onChange={(e) => {
                 const f = e.target.files?.[0];
                 if (!f) return;
-                ingestUpload(f, setRawUpload, /\.(csv|wav|xlsx?)$/i);
+                ingestUpload(f, setRawUpload, /\.(pdf|png|jpe?g)$/i);
                 applyDataSource("upload");
                 toast(`File ready: ${f.name}`, "success");
               }}
             />
+            <button
+              type="button"
+              onClick={() => void fileRef.current?.click()}
+              className="min-h-[36px] w-full rounded-lg border border-yellow-500/40 bg-yellow-500/10 px-3 py-2 text-xs font-bold text-yellow-300 hover:bg-yellow-500/20 hover:border-yellow-500 transition-colors"
+            >
+              <Upload className="h-3.5 w-3.5 mr-1.5" /> Choose file
+            </button>
+            {savedAnalysisId && (
+              <p className="text-[10px] text-emerald-400 text-center leading-snug">
+                Latest results saved — <span className="cursor-pointer underline underline-offset-2 hover:text-emerald-300" onClick={() => setShowResults(true)}>open latest analysis</span>
+              </p>
+            )}
           </section>
 
           {/* 6 — Manual Measurement Inputs (conditional) */}
