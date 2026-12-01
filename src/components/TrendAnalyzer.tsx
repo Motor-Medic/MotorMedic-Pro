@@ -3509,6 +3509,66 @@ export default function TrendAnalyzer({
     };
   }, [mcaGwSnapshot, gwIrPresent]);
 
+  /** TA-C5: degradation vs the next-older saved run for the same asset.
+   * runRows holds every saved run (newest first via analysisRuns); the active
+   * run is activeRunKey. Presence is per-field — sentinel zeros are never used.
+   */
+  const degradationVsPrior = useMemo(() => {
+    const priorKey = analysisRuns[1]?.key;
+    const priorRow = priorKey
+      ? runRows.find((r) => String(r.id ?? "") === priorKey)
+      : undefined;
+    const priorGw = priorRow ? extractMcaGroundwallFromSaved(priorRow) : null;
+
+    const activeIr = mcaGwFieldPresence.ir1mPresent ? mcaGwSnapshot.ir1mMOmega : null;
+    const activePi = mcaGwFieldPresence.reportPiPresent ? mcaGwSnapshot.reportPi : null;
+    const activeClass = mcaGwSnapshot.insulationClass || null;
+
+    const priorIr =
+      priorGw?.ir1mMOmega != null && priorGw.ir1mMOmega > 0 ? priorGw.ir1mMOmega : null;
+    const priorPi =
+      priorGw?.reportPi != null && priorGw.reportPi > 0 ? priorGw.reportPi : null;
+
+    if (!priorRow) return { hasPrior: false };
+
+    const irDropPct =
+      priorIr != null && activeIr != null && priorIr > 0
+        ? ((priorIr - activeIr) / priorIr) * 100
+        : null;
+    const piDelta =
+      priorPi != null && activePi != null ? activePi - priorPi : null;
+    const classMin = activeClass === "A" ? 1.5 : activeClass ? 2.0 : null;
+
+    const improving =
+      (irDropPct != null && irDropPct < 0) || (piDelta != null && piDelta > 0);
+    const withinNoise =
+      (irDropPct == null || irDropPct <= 5) &&
+      (piDelta == null || Math.abs(piDelta) <= 0.2);
+
+    let level: "NORMAL" | "WARNING" = "NORMAL";
+    let label = "Stable";
+    if (
+      (irDropPct != null && irDropPct >= 20) ||
+      (activePi != null && classMin != null && activePi < classMin)
+    ) {
+      level = "WARNING";
+      label = "Significant degradation - schedule inspection";
+    } else if (improving) {
+      label = "Improving trend";
+    } else if (withinNoise) {
+      label = "Stable";
+    }
+
+    return {
+      hasPrior: true,
+      priorLabel: formatRunOptionLabel(priorRow.timestamp || ""),
+      irDropPct,
+      piDelta,
+      level,
+      label
+    };
+  }, [runRows, analysisRuns, mcaGwSnapshot, mcaGwFieldPresence]);
+
   /** Readiness banner composed only from stored fields. */
   const gwReadinessBanner = (
     presence: {
@@ -10800,6 +10860,63 @@ export default function TrendAnalyzer({
               </div>
 
               {/* Cross-signal context: same-asset sibling & trend views — links only */}
+              {/* TA-C5: degradation vs prior run panel */}
+              {degradationVsPrior.hasPrior ? (
+                <div
+                  data-testid="mca-gw-degradation-vs-prior"
+                  className={`${CARD} mb-6`}
+                >
+                  <p className="text-[10px] font-bold uppercase tracking-widest text-slate-500 mb-2">
+                    Degradation vs prior run
+                  </p>
+                  <div className="flex items-center gap-4 text-xs">
+                    <span className="font-semibold text-slate-300">
+                      Δ IR 1m:{" "}
+                      {degradationVsPrior.irDropPct == null
+                        ? "n/a"
+                        : `${degradationVsPrior.irDropPct >= 0 ? "-" : "+"}${
+                            Math.abs(degradationVsPrior.irDropPct)
+                          }.${Math.round(
+                            (Math.abs(degradationVsPrior.irDropPct) % 1) * 10
+                          )}%`}
+                    </span>
+                    <span className="font-semibold text-slate-300">
+                      Δ PI:{" "}
+                      {degradationVsPrior.piDelta == null
+                        ? "n/a"
+                        : `${degradationVsPrior.piDelta >= 0 ? "+" : ""}${
+                            degradationVsPrior.piDelta
+                          }`}
+                    </span>
+                    <span
+                      className={`inline-flex items-center px-2 py-0.5 rounded border text-[10px] font-bold ${
+                        degradationVsPrior.level === "WARNING"
+                          ? "bg-red-500/15 border-red-500/40 text-red-300"
+                          : "bg-emerald-500/15 border-emerald-500/40 text-emerald-300"
+                      }`}
+                    >
+                      {degradationVsPrior.label}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-400 mt-2">
+                    vs {degradationVsPrior.priorLabel || "prior run"}
+                  </p>
+                </div>
+              ) : (
+                <div
+                  data-testid="mca-gw-degradation-empty"
+                  className={`${CARD} mb-6`}
+                >
+                  <p className="text-[10px] font-bold uppercase tracking-widest text-slate-500 mb-1">
+                    Degradation vs prior run
+                  </p>
+                  <p className="text-xs text-slate-400">
+                    No prior run to compare - trend appears after the next
+                    measured test.
+                  </p>
+                </div>
+              )}
+
               <div
                 data-testid="mca-gw-same-asset-context"
                 className={`${CARD} mb-6`}

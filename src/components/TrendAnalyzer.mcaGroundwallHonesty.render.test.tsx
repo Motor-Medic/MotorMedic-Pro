@@ -914,3 +914,30 @@ describe("TA-C6d accept separator-style megger text", () => {
     });
   });
 });
+
+describe("TA-C5 degradation vs prior run", () => {
+  const OLDER = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+
+  it("renders WARNING verdict when IR drops 20%+ vs prior run", async () => {
+    rows = [
+      mcaRow(VALID_IR, { id: "run-newest", timestamp: NOW }),
+      mcaRow({ ...VALID_IR, ir1mMOmega: 5 }, { id: "run-older", timestamp: OLDER })
+    ];
+    await openGroundwallTab();
+
+    const panel = await screen.findByTestId("mca-gw-degradation-vs-prior");
+    expect(panel.textContent).toContain("Significant degradation");
+    expect(panel.textContent).toContain("schedule inspection");
+  });
+
+  it("renders the no-prior-run empty state with a single saved run", async () => {
+    rows = [mcaRow(VALID_IR, { id: "run-only", timestamp: NOW })];
+    await openGroundwallTab();
+
+    const empty = await screen.findByTestId("mca-gw-degradation-empty");
+    expect(empty.textContent).toContain(
+      "No prior run to compare - trend appears after the next measured test."
+    );
+    expect(screen.queryByTestId("mca-gw-degradation-vs-prior")).toBeNull();
+  });
+});
