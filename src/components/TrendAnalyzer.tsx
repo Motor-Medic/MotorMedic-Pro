@@ -3657,7 +3657,7 @@ export default function TrendAnalyzer({
   const surgeProvRecordedTelemetry = "recorded (saved MCA telemetry)";
   const surgeProvRecordedManual = "recorded (manual entry)";
   const surgeProvWithheld = "withheld - no surge series stored";
-  const surgeProvDerivedWaveform = "derived from stored waveform (multi-point samples)";
+  const surgeProvComputedStoredSeries = "computed from stored series";
   const surgeProvAssumedManual = "assumed - manual Area Difference (%) entry, no stored waveform";
   const surgeProvDerivedDamping = "derived - log decrement from stored samples";
   const surgeProvBlockedCeiling = "blocked - IEEE 522 test-voltage ceiling exceeded";
@@ -3807,6 +3807,56 @@ export default function TrendAnalyzer({
     (mcaRecord.meta.source === "vision" || mcaRecord.meta.source === "telemetry");
   /** When the IEEE 522 ceiling guard applies, verdicts are blocked instead of numeric. */
   const surgeCeilingBlocked = surgeVoltageGuard.applicable;
+
+  /**
+   * Surge test-voltage adequacy against the stored nameplate voltage E.
+   * Guidance values only (not a severity class):
+   *  - ANSI/EASA AR100: V = 2E + 1000 (<=1000 V class)
+   *  - IEEE 522 form-wound: 2.86 x E new; 75% of that (~2.145 x E) used
+   *  - Lower bound: peak operating voltage = sqrt(2) x E_RMS
+   */
+  const surgeVoltageAdequacy = useMemo(() => {
+    if (mcaRatedVoltageV == null || !(mcaRatedVoltageV > 0)) {
+      return {
+        verdict: null as "NORMAL" | "WARNING" | null,
+        chip: "unverified - nameplate voltage not stored",
+        note: ""
+      };
+    }
+    const E = mcaRatedVoltageV;
+    const peakV = Math.SQRT2 * E;
+    const ar100MaxV = 2 * E + 1000;
+    const ieee522UsedMaxV = 2.86 * E * 0.75;
+    const guidanceMaxV =
+      E <= 1000 ? Math.min(ar100MaxV, ieee522UsedMaxV) : ieee522UsedMaxV;
+    if (surgeTestVoltageV == null || !(surgeTestVoltageV > 0)) {
+      return {
+        verdict: null as "NORMAL" | "WARNING" | null,
+        chip: "",
+        note: ""
+      };
+    }
+    const testV = surgeTestVoltageV;
+    if (testV < peakV) {
+      return {
+        verdict: "WARNING" as const,
+        chip: "",
+        note: "below peak operating voltage - insufficient stress"
+      };
+    }
+    if (testV > guidanceMaxV) {
+      return {
+        verdict: "WARNING" as const,
+        chip: "",
+        note: "above standard guidance - insulation damage risk"
+      };
+    }
+    return {
+      verdict: "NORMAL" as const,
+      chip: "",
+      note: "within AR100/522 guidance"
+    };
+  }, [mcaRatedVoltageV, surgeTestVoltageV]);
 
   /** MCA Standards Compliance scorecard — derived from stored fields + guards only. */
   const mcaCompliance = useMemo(
@@ -11720,7 +11770,7 @@ export default function TrendAnalyzer({
                         : surgeIsVisionAlias
                           ? surgeProvVision
                           : surgeHasWaveform
-                            ? surgeProvDerivedWaveform
+                            ? surgeProvComputedStoredSeries
                             : surgeProvAssumedManual
                   }
                 />
@@ -11746,9 +11796,45 @@ export default function TrendAnalyzer({
                       ? surgeProvWithheld
                       : surgeCeilingBlocked
                         ? surgeProvBlockedCeiling
-                        : surgeResult!.severity
+                        : surgeHasWaveform
+                          ? surgeProvComputedStoredSeries
+                          : surgeResult!.severity
                   }
                 />
+              </div>
+
+              <div
+                data-testid="mca-surge-voltage-adequacy"
+                className={`${CARD} mb-6`}
+              >
+                <p className="text-[10px] font-bold uppercase tracking-widest text-slate-500 mb-3">
+                  Surge Test Voltage Adequacy
+                </p>
+                <ValueCard
+                  label="Surge Test Voltage Adequacy"
+                  value={
+                    mcaRatedVoltageV != null && surgeTestVoltageV != null
+                      ? String(surgeTestVoltageV)
+                      : "—"
+                  }
+                  unit="V"
+                  verdict={
+                    surgeVoltageAdequacy.verdict == null
+                      ? surgeVoltageAdequacy.chip
+                      : `${surgeVoltageAdequacy.verdict} — ${surgeVoltageAdequacy.note}${
+                          mcaRecord.meta.source === "manual" &&
+                          surgeTestVoltageV != null
+                            ? " · unverified (manual test voltage)"
+                            : ""
+                        }`
+                  }
+                />
+                <p className="text-[10px] text-slate-500 mt-1">
+                  Guidance only - not a severity class: ANSI/EASA AR100 V = 2E +
+                  1000 (&lt;=1000 V class); IEEE 522 form-wound 2.86 x E new /
+                  75% of that used (~2.145 x E). Lower bound: peak operating
+                  voltage sqrt(2) x E_RMS.
+                </p>
               </div>
 
               {surgeDamping && (

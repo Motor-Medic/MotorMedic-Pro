@@ -971,3 +971,45 @@ describe("SLICE-SW surge waveform readiness", () => {
     expect(emptyStates).toHaveLength(1);
   });
 });
+
+describe("SW-2 surge test-voltage adequacy", () => {
+  async function openSurgeTab() {
+    render(<TrendAnalyzer selectedAssetId="asset-1" />);
+    const cards = await screen.findByTestId("trend-tech-cards");
+    fireEvent.click(
+      within(cards).getByRole("button", { name: /Motor Circuit Analysis/ })
+    );
+    await waitFor(() => {
+      expect(screen.queryByText("Loading MCA trends…")).toBeNull();
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Surge Waveforms" }));
+    await screen.findByTestId("mca-surge-voltage-adequacy");
+  }
+
+  it("warns when the entered test voltage is below peak operating voltage", async () => {
+    saveEquipmentStore(storeWithVoltage("460 V"));
+    rows = [];
+    await openSurgeTab();
+
+    const testV = screen.getByLabelText("Test Voltage (V)");
+    fireEvent.change(testV, { target: { value: "250" } });
+
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("mca-surge-voltage-adequacy").textContent
+      ).toContain("below peak operating voltage - insufficient stress");
+    });
+  });
+
+  it("shows the unverified chip and no numeric verdict when nameplate voltage is not stored", async () => {
+    saveEquipmentStore(storeWithVoltage());
+    rows = [];
+    await openSurgeTab();
+
+    const card = screen.getByTestId("mca-surge-voltage-adequacy");
+    expect(card.textContent).toContain(
+      "unverified - nameplate voltage not stored"
+    );
+    expect(card.textContent).not.toMatch(/\bNORMAL\b|\bWARNING\b/);
+  });
+});
