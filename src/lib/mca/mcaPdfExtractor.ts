@@ -292,7 +292,7 @@ export function extractIrFromLines(
   ir10mMOmega: number;
 }> {
   const lines = text
-    .split(/\r?\n/)
+    .split(/\r?\n|\s\/\s|;/)
     .map((l) => l.replace(/\s+/g, " ").trim())
     .filter(Boolean);
 

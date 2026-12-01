@@ -891,3 +891,26 @@ describe("SLICE-TA-C6b analysis run selector", () => {
     expect(screen.getByText(/Editing run:/).textContent).toContain(OLDER_RUN);
   });
 });
+
+describe("TA-C6d accept separator-style megger text", () => {
+  it("parses single-line ' / '-separated IR text into all three timepoints", async () => {
+    saveEquipmentStore(storeWithVoltage("460 V"));
+    rows = [];
+    await openGroundwallTab();
+
+    fireEvent.click(screen.getByRole("button", { name: /Type\/Paste/ }));
+    const textarea = screen.getByPlaceholderText(/IR @ 30s:/);
+    fireEvent.change(textarea, {
+      target: {
+        value: "IR @ 30s: 180 MΩ / IR @ 1 min: 320 MΩ / IR @ 10 min: 450 MΩ"
+      }
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+
+    await waitFor(() => {
+      expect((screen.getByLabelText("IR 30s (MΩ)") as any).value).toBe("180");
+      expect((screen.getByLabelText("IR 1m (MΩ)") as any).value).toBe("320");
+      expect((screen.getByLabelText("IR 10m (MΩ)") as any).value).toBe("450");
+    });
+  });
+});
