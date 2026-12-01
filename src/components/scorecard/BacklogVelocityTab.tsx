@@ -8,6 +8,7 @@ import {
   readPrimaryMetric,
   selectRuns,
 } from "../../lib/maintenance/workOrderEvaluator";
+import { MissingRow, RecordedChip, ValueCard } from "../McaResultsDashboard";
 
 const FAULTS_KEY = "spectra_reliability_faults_v1";
 
@@ -214,48 +215,67 @@ export default function BacklogVelocityTab({
     <div className="space-y-8">
       {/* P1 AGING MATRIX */}
       <section>
-        <h3 className="text-sm font-bold text-white mb-3">
-          P1 — Fault Aging Matrix
-        </h3>
+        <div className="flex items-baseline gap-2 mb-3">
+          <h3 className="text-sm font-bold text-white">
+            P1 — Fault Aging Matrix
+          </h3>
+          <RecordedChip
+            present={ageBuckets.filter(
+              (b) =>
+                SEVERITIES.reduce((s, sev) => s + (bucketData[b][sev] ?? 0), 0) >
+                0
+            ).length}
+            required={ageBuckets.length}
+          />
+        </div>
         <p className="text-[10px] text-slate-500 mb-4">
           Open faults age to today; closed faults age to work-order close.
         </p>
 
-        <div className="space-y-3">
-          {ageBuckets.map((bucket) => {
-            const counts = bucketData[bucket];
-            const total = SEVERITIES.reduce(
-              (s, sev) => s + (counts[sev] ?? 0),
-              0
-            );
-            if (total === 0) return null;
-            return (
-              <div key={bucket} className="flex items-center gap-3">
-                <span className="text-xs text-slate-400 w-24 shrink-0">
-                  {bucket}
-                </span>
-                <div className="flex-1 flex items-center gap-0.5 h-6">
-                  {SEVERITIES.map((sev) => {
-                    const c = counts[sev] ?? 0;
-                    if (c === 0) return null;
-                    const pct = (c / total) * 100;
-                    return (
-                      <div
-                        key={sev}
-                        className={`${SEV_COLORS[sev]} h-full rounded-sm`}
-                        style={{ width: `${pct}%` }}
-                        title={`${sev}: ${c}`}
-                      />
-                    );
-                  })}
+        {openFaults.length === 0 ? (
+          <MissingRow
+            icon="⚠️"
+            label="Fault Aging Matrix"
+            value="not recorded"
+            missing="open faults with firstSeen dates and severity class"
+          />
+        ) : (
+          <div className="space-y-3">
+            {ageBuckets.map((bucket) => {
+              const counts = bucketData[bucket];
+              const total = SEVERITIES.reduce(
+                (s, sev) => s + (counts[sev] ?? 0),
+                0
+              );
+              if (total === 0) return null;
+              return (
+                <div key={bucket} className="flex items-center gap-3">
+                  <span className="text-xs text-slate-400 w-24 shrink-0">
+                    {bucket}
+                  </span>
+                  <div className="flex-1 flex items-center gap-0.5 h-6">
+                    {SEVERITIES.map((sev) => {
+                      const c = counts[sev] ?? 0;
+                      if (c === 0) return null;
+                      const pct = (c / total) * 100;
+                      return (
+                        <div
+                          key={sev}
+                          className={`${SEV_COLORS[sev]} h-full rounded-sm`}
+                          style={{ width: `${pct}%` }}
+                          title={`${sev}: ${c}`}
+                        />
+                      );
+                    })}
+                  </div>
+                  <span className="text-xs text-slate-300 font-mono w-8 text-right">
+                    {total}
+                  </span>
                 </div>
-                <span className="text-xs text-slate-300 font-mono w-8 text-right">
-                  {total}
-                </span>
-              </div>
-            );
-          })}
-        </div>
+              );
+            })}
+          </div>
+        )}
 
         <div className="flex flex-wrap gap-3 mt-3">
           {SEVERITIES.map((sev) => (
@@ -288,19 +308,24 @@ export default function BacklogVelocityTab({
 
       {/* P2 EXECUTION VELOCITY */}
       <section>
-        <h3 className="text-sm font-bold text-white mb-3">
-          P2 — Execution Velocity
-        </h3>
+        <div className="flex items-baseline gap-2 mb-3">
+          <h3 className="text-sm font-bold text-white">
+            P2 — Execution Velocity
+          </h3>
+          <RecordedChip present={monthKeys.length > 0 ? 1 : 0} required={1} />
+        </div>
         <p className="text-[10px] text-slate-500 mb-4">
           New faults (firstSeen) vs implemented work orders (woClosedDate) per
           month.
         </p>
 
         {monthKeys.length === 0 ? (
-          <p className="text-xs text-slate-400 italic">
-            No fault entries with dates recorded — velocity cannot be
-            computed.
-          </p>
+          <MissingRow
+            icon="📅"
+            label="Execution Velocity"
+            value="not recorded"
+            missing="fault entries with firstSeen / woClosedDate dates"
+          />
         ) : (
           <div className="space-y-1">
             {monthKeys.map((mk) => {
@@ -365,9 +390,12 @@ export default function BacklogVelocityTab({
           </span>
         </div>
 
-        <p className="text-[10px] text-slate-500 mt-3">
-          verified by post-repair evidence: {verifiedCount}
-        </p>
+        <ValueCard
+          label="Verified Healed Work Orders"
+          value={String(verifiedCount)}
+          unit="work orders"
+          verdict="verified by post-repair evidence"
+        />
 
         {isFallingBehind && (
           <p className="text-xs text-amber-400/80 italic mt-3 border-l-2 border-amber-400/40 pl-3">

@@ -4,6 +4,7 @@ import {
   type EquipComponent,
   type EquipAsset,
 } from "../../data/equipmentDb";
+import { MissingRow, RecordedChip, ValueCard } from "../McaResultsDashboard";
 
 const FAULTS_KEY = "spectra_reliability_faults_v1";
 
@@ -160,14 +161,25 @@ export default function CoverageBadActorsTab({
     <div className="space-y-8">
       {/* C1 DIAGNOSTIC COVERAGE */}
       <section>
-        <h3 className="text-sm font-bold text-white mb-3">
-          C1 — Diagnostic Coverage
-        </h3>
+        <div className="flex items-baseline gap-2 mb-3">
+          <h3 className="text-sm font-bold text-white">
+            C1 — Diagnostic Coverage
+          </h3>
+          <RecordedChip
+            present={MODALITIES.filter(
+              (m) => modalityMonitored[m.key].size > 0
+            ).length}
+            required={MODALITIES.length}
+          />
+        </div>
 
         {totalComponents === 0 ? (
-          <p className="text-xs text-slate-400 italic">
-            No components found in the equipment hierarchy.
-          </p>
+          <MissingRow
+            icon="⚠️"
+            label="Diagnostic Coverage"
+            value="not recorded"
+            missing="components in the stored equipment hierarchy"
+          />
         ) : (
           <div className="space-y-2">
             {MODALITIES.map((m) => {
@@ -236,14 +248,29 @@ export default function CoverageBadActorsTab({
 
       {/* C2 CRITICAL BLIND SPOTS */}
       <section>
-        <h3 className="text-sm font-bold text-white mb-3">
-          C2 — Critical Blind Spots
-        </h3>
+        <div className="flex items-baseline gap-2 mb-3">
+          <h3 className="text-sm font-bold text-white">
+            C2 — Critical Blind Spots
+          </h3>
+          <RecordedChip
+            present={
+              criticalFlaggedInHierarchy.length - criticalBlindSpots.length
+            }
+            required={
+              criticalFlaggedInHierarchy.length > 0
+                ? criticalFlaggedInHierarchy.length
+                : 1
+            }
+          />
+        </div>
 
         {criticalFlaggedInHierarchy.length === 0 ? (
-          <p className="text-xs text-slate-300">
-            No critical-flagged components in stored hierarchy.
-          </p>
+          <MissingRow
+            icon="⚠️"
+            label="Critical Blind Spots"
+            value="not recorded"
+            missing="critical-flagged components in stored hierarchy"
+          />
         ) : criticalBlindSpots.length === 0 ? (
           <p className="text-xs text-slate-300">
             No critical component lacks coverage.
@@ -280,14 +307,23 @@ export default function CoverageBadActorsTab({
 
       {/* C3 BAD ACTORS */}
       <section>
-        <h3 className="text-sm font-bold text-white mb-3">
-          C3 — Bad Actors (Recurring Faults)
-        </h3>
+        <div className="flex items-baseline gap-2 mb-3">
+          <h3 className="text-sm font-bold text-white">
+            C3 — Bad Actors (Recurring Faults)
+          </h3>
+          <RecordedChip
+            present={badActors.length}
+            required={Math.min(10, Object.keys(assetFaultCounts).length)}
+          />
+        </div>
 
         {badActors.length === 0 ? (
-          <p className="text-xs text-slate-400 italic">
-            No fault entries recorded in the ledger.
-          </p>
+          <MissingRow
+            icon="⚠️"
+            label="Bad Actors"
+            value="not recorded"
+            missing="fault entries in the ledger"
+          />
         ) : (
           <div className="space-y-1.5">
             <div className="grid grid-cols-12 gap-2 text-[10px] text-slate-500 uppercase font-bold px-3 pb-1">

@@ -5,6 +5,7 @@ import {
   type CostModel,
 } from "./CostDock";
 import GoodCatchesSection from "./GoodCatchesSection";
+import { MissingRow, RecordedChip, ValueCard } from "../McaResultsDashboard";
 
 const FAULTS_KEY = "spectra_reliability_faults_v1";
 
@@ -110,13 +111,22 @@ export default function RiskRoiTab({ selectedCompanyId }: RiskRoiTabProps) {
     <div className="space-y-8">
       {/* S1 RISK INDEX */}
       <section>
-        <h3 className="text-sm font-bold text-white mb-3">
-          S1 — Open Fault Risk Index
-        </h3>
+        <div className="flex items-baseline gap-2 mb-3">
+          <h3 className="text-sm font-bold text-white">
+            S1 — Open Fault Risk Index
+          </h3>
+          <RecordedChip
+            present={Object.keys(severityCounts).length}
+            required={4}
+          />
+        </div>
         {openFaults.length === 0 ? (
-          <p className="text-xs text-slate-400 italic">
-            No open faults recorded in the ledger.
-          </p>
+          <MissingRow
+            icon="⚠️"
+            label="Open Fault Risk Index"
+            value="not recorded"
+            missing="open faults, severity class, downtime cost per hour"
+          />
         ) : isDockConfigured ? (
           <div className="space-y-3">
             <p className="text-xs text-slate-300">
@@ -125,41 +135,36 @@ export default function RiskRoiTab({ selectedCompanyId }: RiskRoiTabProps) {
                 site-practice model constants: critical 24h / high 8h / medium 4h / low 1h
               </span>
             </p>
-            <div className="bg-slate-800/50 rounded-lg p-4 border border-slate-700">
-              <p className="text-2xl font-bold text-yellow-400">
-                {formatUsd(totalDollarizedRisk)}
-              </p>
-              <p className="text-[10px] text-slate-500 mt-1">
-                = Σ (downtime ${downtimeHr}/hr × class hours) across {openFaults.length} open fault{openFaults.length !== 1 ? "s" : ""}
-              </p>
-            </div>
+            <ValueCard
+              label="Dollarized Open Risk"
+              value={formatUsd(totalDollarizedRisk)}
+              unit="USD"
+              verdict={`= Σ (downtime ${downtimeHr}/hr × class hours) across ${openFaults.length} open fault${openFaults.length !== 1 ? "s" : ""}`}
+            />
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
               {(["Critical", "High", "Medium", "Low"] as const).map((sev) => {
                 const count = severityCounts[sev] ?? 0;
                 const dollar = dollarizedBySeverity[sev] ?? 0;
                 return (
-                  <div
+                  <ValueCard
                     key={sev}
-                    className="bg-slate-800/40 rounded-lg p-3 border border-slate-700/50"
-                  >
-                    <p className="text-[10px] text-slate-400 uppercase">{sev}</p>
-                    <p className="text-lg font-bold text-white">{count}</p>
-                    <p className="text-[10px] text-slate-500">
-                      {formatUsd(dollar)} ({CLASS_HOURS[sev]}h × ${downtimeHr}/hr)
-                    </p>
-                  </div>
+                    label={sev}
+                    value={String(count)}
+                    unit={formatUsd(dollar)}
+                    verdict={`${CLASS_HOURS[sev]}h × ${downtimeHr}/hr`}
+                  />
                 );
               })}
             </div>
           </div>
         ) : (
           <div className="space-y-3">
-            <div className="bg-slate-800/50 rounded-lg p-4 border border-slate-700">
-              <p className="text-2xl font-bold text-slate-300">{totalRelative} pts</p>
-              <p className="text-[10px] text-slate-500 mt-1">
-                Relative severity-weighted risk index (unitless points)
-              </p>
-            </div>
+            <ValueCard
+              label="Relative Risk Index"
+              value={String(totalRelative)}
+              unit="pts"
+              verdict="Relative severity-weighted risk index (unitless points)"
+            />
             <p className="text-xs text-amber-400/80 italic border-l-2 border-amber-400/40 pl-3">
               G1 — site cost model not configured — showing relative risk, not dollars.
               Enter downtime cost per hour in the dock above to enable dollarized figures.
@@ -169,16 +174,13 @@ export default function RiskRoiTab({ selectedCompanyId }: RiskRoiTabProps) {
                 const count = severityCounts[sev] ?? 0;
                 const pts = relativeBySeverity[sev] ?? 0;
                 return (
-                  <div
+                  <ValueCard
                     key={sev}
-                    className="bg-slate-800/40 rounded-lg p-3 border border-slate-700/50"
-                  >
-                    <p className="text-[10px] text-slate-400 uppercase">{sev}</p>
-                    <p className="text-lg font-bold text-white">{count}</p>
-                    <p className="text-[10px] text-slate-500">
-                      {pts} pts ({CLASS_HOURS[sev]}h base)
-                    </p>
-                  </div>
+                    label={sev}
+                    value={String(count)}
+                    unit={`${pts} pts`}
+                    verdict={`${CLASS_HOURS[sev]}h base`}
+                  />
                 );
               })}
             </div>
@@ -191,13 +193,19 @@ export default function RiskRoiTab({ selectedCompanyId }: RiskRoiTabProps) {
 
       {/* S2 SAVINGS & GOOD CATCHES */}
       <section>
-        <h3 className="text-sm font-bold text-white mb-3">
-          S2 — Savings &amp; Good Catches
-        </h3>
+        <div className="flex items-baseline gap-2 mb-3">
+          <h3 className="text-sm font-bold text-white">
+            S2 — Savings &amp; Good Catches
+          </h3>
+          <RecordedChip present={goodCatchFaults.length} required={1} />
+        </div>
         {goodCatchFaults.length === 0 ? (
-          <p className="text-xs text-slate-400 italic">
-            Good-catch log not recorded — no entries flagged as good catches in the ledger.
-          </p>
+          <MissingRow
+            icon="🐟"
+            label="Good Catches"
+            value="not recorded"
+            missing="good-catch ledger entries (asset, component, modality, first seen)"
+          />
         ) : (
           <div className="space-y-2">
             {goodCatchFaults.map((f) => {
@@ -210,29 +218,17 @@ export default function RiskRoiTab({ selectedCompanyId }: RiskRoiTabProps) {
                     )
                   : null;
               return (
-                <div
+                <ValueCard
                   key={f.id}
-                  className="bg-slate-800/40 rounded-lg p-3 border border-slate-700/50 flex flex-col sm:flex-row sm:items-center gap-2"
-                >
-                  <span className="text-[10px] font-bold text-emerald-400 uppercase bg-emerald-400/10 px-2 py-0.5 rounded">
-                    Good Catch
-                  </span>
-                  <span className="text-xs text-white">
-                    {f.asset} — {f.component}
-                  </span>
-                  <span className="text-[10px] text-slate-400">
-                    {f.modality} · first seen {new Date(f.firstSeen).toLocaleDateString()}
-                  </span>
-                  {mtti !== null ? (
-                    <span className="text-[10px] text-slate-400">
-                      MTTI: {mtti}h (detected → identified)
-                    </span>
-                  ) : (
-                    <span className="text-[10px] text-amber-400/70 italic">
-                      MTTI: unavailable (identification date missing)
-                    </span>
-                  )}
-                </div>
+                  label="Good Catch"
+                  value={`${f.asset} — ${f.component}`}
+                  unit={`${f.modality} · first seen ${new Date(f.firstSeen).toLocaleDateString()}`}
+                  verdict={
+                    mtti !== null
+                      ? `MTTI: ${mtti}h (detected → identified)`
+                      : "MTTI: unavailable (identification date missing)"
+                  }
+                />
               );
             })}
             <p className="text-[10px] text-slate-500 italic">
