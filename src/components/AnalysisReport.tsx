@@ -65,6 +65,7 @@ import {
 } from "./ArtifactDisclaimer";
 
 import SavedReportViewer from "./reports/SavedReportViewer";
+import { MissingRow, RecordedChip, ValueCard } from "./McaResultsDashboard";
 import ThermographyResultsTab from "./reports/ThermographyResultsTab";
 import ThermalLibraryTab from "./reports/ThermalLibraryTab";
 import NfpaComplianceTab from "./reports/NfpaComplianceTab";
@@ -3677,11 +3678,12 @@ function McaPhaseMetricChart({
     <div className="min-w-0">
       <p className="text-xs font-bold text-slate-300 mb-2">{title}</p>
       {data.length === 0 ? (
-        <div className="h-64 flex items-center justify-center rounded-lg border border-dashed border-slate-700 bg-slate-950/40 px-4 text-center">
-          <p className="text-xs text-slate-500">
-            No measured phase data captured — run an MCA test to populate this chart.
-          </p>
-        </div>
+        <MissingRow
+          icon="📉"
+          label="Phase metric chart"
+          missing="measured phase data (resistance, inductance, impedance)"
+          note="Run an MCA test to populate this chart."
+        />
       ) : (
       <div className="h-64">
         <ResponsiveContainer width="100%" height="100%">
