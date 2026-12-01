@@ -189,6 +189,99 @@ export interface McaResultsDashboardProps {
 
 const NO_RECOMMENDATIONS: string[] = [];
 
+/** Compact one-line honest empty state: icon, label, doctrine value, exact gaps. */
+function MissingRow({
+  icon,
+  label,
+  missing,
+  value,
+  note
+}: {
+  icon: string;
+  label: React.ReactNode;
+  missing: string;
+  value?: string;
+  note?: string;
+}) {
+  return (
+    <div className="rounded-lg border border-white/10 bg-slate-950/40 px-3 py-1.5">
+      <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-[11px] leading-snug">
+        <span aria-hidden="true" className="text-slate-500">
+          {icon}
+        </span>
+        <span className="font-medium text-slate-300 break-words">{label}</span>
+        {value ? (
+          <span
+            className={`inline-flex rounded border px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider ${NEUTRAL_BADGE_CLASS}`}
+          >
+            {value}
+          </span>
+        ) : null}
+        <span className="text-slate-500 break-words">missing: {missing}</span>
+      </div>
+      {note ? (
+        <p className="mt-0.5 text-[10px] leading-snug text-slate-600 break-words">
+          {note}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+/** Small section-header chip: n/m fields recorded for this section. */
+function RecordedChip({
+  present,
+  required
+}: {
+  present: number;
+  required: number;
+}) {
+  const complete = required > 0 && present >= required;
+  return (
+    <span
+      className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ${
+        complete
+          ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-300"
+          : "border-slate-600 bg-slate-800/60 text-slate-400"
+      }`}
+    >
+      {present}/{required} recorded
+    </span>
+  );
+}
+
+/** Dense recorded-value card: label, value + unit, verdict line. */
+function ValueCard({
+  label,
+  value,
+  unit,
+  verdict
+}: {
+  label: string;
+  value: string;
+  unit?: string;
+  verdict?: string;
+}) {
+  return (
+    <div className="rounded-lg border border-white/10 bg-slate-950/40 px-3 py-2 min-w-0">
+      <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500 break-words">
+        {label}
+      </p>
+      <p className="mt-0.5 flex flex-wrap items-baseline gap-x-1">
+        <span className="font-mono text-sm font-bold text-slate-100 break-words">
+          {value}
+        </span>
+        {unit ? <span className="text-[10px] text-slate-500">{unit}</span> : null}
+      </p>
+      {verdict ? (
+        <p className="mt-0.5 text-[10px] leading-snug text-slate-400 break-words">
+          {verdict}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
 export default function McaResultsDashboard({
   assetLabel,
   componentLabel,
@@ -548,10 +641,25 @@ export default function McaResultsDashboard({
 
       {/* 1 — Motor Health Matrix (Spider Chart) */}
       <section className="bg-slate-900/50 border border-white/10 rounded-xl p-6 mb-6">
-        <div className="flex flex-wrap items-center gap-3 mb-5">
+        <div className="flex flex-wrap items-center gap-3 mb-4">
           <h3 className="text-lg font-bold text-white">
             Motor Health Matrix (Six Fault Zones)
           </h3>
+          <RecordedChip
+            present={
+              barChartZones.length > 0
+                ? barChartZones.filter((zone) => zone.unbalance_pct != null)
+                    .length
+                : windingZoneRows.filter((row) => row.unbalance != null).length
+            }
+            required={
+              barChartZones.length > 0
+                ? barChartZones.length
+                : windingZoneRows.length > 0
+                  ? windingZoneRows.length
+                  : 6
+            }
+          />
           <span className="inline-flex rounded border border-cyan-500/30 bg-cyan-500/10 px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-cyan-300 break-words">
             {MCA_SECTION_PROVENANCE_LABELS[
               mcaSectionProvenance(barChart != null, winding.fromTelemetry)
@@ -563,8 +671,17 @@ export default function McaResultsDashboard({
             {barChart ? (
               <McaSixFaultZoneMatrix barChart={barChart} />
             ) : (
-              <div className="h-80 w-full flex items-center justify-center rounded-lg border border-dashed border-slate-700 bg-slate-950/40 px-4 text-center">
-                <p className="text-xs text-slate-500">
+              <div className="space-y-2">
+                <MissingRow
+                  icon="🕸️"
+                  label="Six-zone matrix"
+                  missing={
+                    winding.fromTelemetry
+                      ? "grouped-bar zone record (Z, L, R and phase-angle unbalance)"
+                      : "grouped-bar record, six-zone unbalance values"
+                  }
+                />
+                <p className="text-[11px] leading-snug text-slate-500 break-words">
                   {winding.fromTelemetry
                     ? WINDING_NO_GROUPED_BAR
                     : "No fault zone data captured — run an MCA analysis to populate the health matrix."}
@@ -642,9 +759,11 @@ export default function McaResultsDashboard({
                 </ul>
               </>
             ) : (
-              <p className="text-xs text-slate-500 italic">
-                No zone status recorded — zone scores appear after a measured MCA run.
-              </p>
+              <MissingRow
+                icon="📉"
+                label="Zone scores"
+                missing="six-zone unbalance scores from a measured MCA run"
+              />
             )}
           </div>
         </div>
@@ -652,8 +771,12 @@ export default function McaResultsDashboard({
 
       {/* 2 — Automated Fault Algorithms */}
       <section className="bg-slate-900/50 border border-white/10 rounded-xl p-6 mb-6">
-        <div className="flex flex-wrap items-center gap-3 mb-5">
+        <div className="flex flex-wrap items-center gap-3 mb-4">
           <h3 className="text-lg font-bold text-white">Automated Fault Algorithms</h3>
+          <RecordedChip
+            present={[statorVerdict, rotorVerdict].filter(Boolean).length}
+            required={3}
+          />
           <span className="inline-flex rounded border border-cyan-500/30 bg-cyan-500/10 px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-cyan-300 break-words">
             {MCA_SECTION_PROVENANCE_LABELS[
               mcaSectionProvenance(barChart != null, winding.fromTelemetry)
@@ -661,39 +784,47 @@ export default function McaResultsDashboard({
           </span>
         </div>
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          <div className="rounded-xl border border-white/10 bg-slate-950/40 p-5 space-y-3">
+          <div className="rounded-xl border border-white/10 bg-slate-950/40 p-4 space-y-2">
             <p className="text-xs font-bold uppercase tracking-wider text-slate-500">
               Stator Winding Health
             </p>
             <p className="text-[11px] text-slate-400 leading-relaxed break-words">
               Logic: Impedance Imbalance &gt; 3% AND Phase Angle Deviation &gt; 2°
             </p>
-            <p
-              className={`text-sm font-bold break-words ${
-                statorVerdict ? "text-slate-200" : "text-slate-400"
-              }`}
-            >
-              {statorVerdict ?? DIAGNOSE_NOT_RECORDED_FOR_ASSET}
-            </p>
+            {statorVerdict ? (
+              <p className="text-sm font-bold text-slate-200 break-words">
+                {statorVerdict}
+              </p>
+            ) : (
+              <MissingRow
+                icon="🧲"
+                label="Verdict"
+                missing={`stored impedance imbalance and phase-angle deviation (${DIAGNOSE_NOT_RECORDED_FOR_ASSET})`}
+              />
+            )}
           </div>
 
-          <div className="rounded-xl border border-white/10 bg-slate-950/40 p-5 space-y-3">
+          <div className="rounded-xl border border-white/10 bg-slate-950/40 p-4 space-y-2">
             <p className="text-xs font-bold uppercase tracking-wider text-slate-500">
               Rotor Bar Integrity
             </p>
             <p className="text-[11px] text-slate-400 leading-relaxed break-words">
               Logic: Inductance variance during Dynamic Rotation test.
             </p>
-            <p
-              className={`text-sm font-bold break-words ${
-                rotorVerdict ? "text-slate-200" : "text-slate-400"
-              }`}
-            >
-              {rotorVerdict ?? DIAGNOSE_NOT_RECORDED_FOR_ASSET}
-            </p>
+            {rotorVerdict ? (
+              <p className="text-sm font-bold text-slate-200 break-words">
+                {rotorVerdict}
+              </p>
+            ) : (
+              <MissingRow
+                icon="⚙️"
+                label="Verdict"
+                missing={`dynamic-rotation inductance readings (${DIAGNOSE_NOT_RECORDED_FOR_ASSET})`}
+              />
+            )}
           </div>
 
-          <div className="rounded-xl border border-white/10 bg-slate-950/40 p-5 space-y-3">
+          <div className="rounded-xl border border-white/10 bg-slate-950/40 p-4 space-y-2">
             <p className="text-xs font-bold uppercase tracking-wider text-slate-500">
               Winding Contamination
             </p>
@@ -702,159 +833,142 @@ export default function McaResultsDashboard({
               minimum (kV + 1 MΩ from the stored nameplate; never a flat 100 MΩ
               constant). Verdict omitted when no nameplate voltage is stored.
             </p>
-            <p className="text-sm font-bold text-slate-400 break-words">
-              {DIAGNOSE_NOT_RECORDED_FOR_ASSET}
-            </p>
+            <MissingRow
+              icon="💧"
+              label="Verdict"
+              missing={`nameplate voltage and IR readings (${DIAGNOSE_NOT_RECORDED_FOR_ASSET})`}
+            />
           </div>
         </div>
       </section>
 
       {/* 3 — Financial Impact */}
-      <section className="bg-slate-900/50 border border-white/10 rounded-xl p-6 mb-6">
-        <div className="flex flex-wrap items-center gap-3 mb-5">
+      <section className="bg-slate-900/50 border border-white/10 rounded-xl p-5 mb-6">
+        <div className="flex flex-wrap items-center gap-3 mb-3">
           <h3 className="text-lg font-bold text-white">
             Financial Impact &amp; Lifecycle Analysis
           </h3>
+          <RecordedChip present={motorHP != null ? 3 : 0} required={3} />
           <span className="inline-flex rounded border border-cyan-500/30 bg-cyan-500/10 px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-cyan-300 break-words">
             {DIAGNOSE_SAMPLE_DATASET}
           </span>
         </div>
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          <div className="space-y-3">
-            <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
-              Repair vs. Replace
-            </p>
-            <div className="rounded-xl border-2 border-yellow-500/50 bg-yellow-500/5 p-5">
-              <p className="text-sm text-slate-400">Est. Rewind Cost</p>
-              <p className="text-3xl font-black text-yellow-400 tracking-tight break-words">
-                {DIAGNOSE_NOT_RECORDED}
-              </p>
-            </div>
-            <div className="rounded-xl border-2 border-emerald-500/40 bg-emerald-500/5 p-5">
-              <p className="text-sm text-slate-400">New Premium Efficient Motor</p>
-              <p className="text-3xl font-black text-emerald-400 tracking-tight break-words">
-                {DIAGNOSE_NOT_RECORDED}
-              </p>
-            </div>
-            <div
-              className={`rounded-xl border-2 p-4 ${
+        {motorHP != null ? (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+            <ValueCard
+              label="Est. Rewind Cost"
+              value={DIAGNOSE_NOT_RECORDED}
+              unit="USD"
+              verdict={`motor HP ${motorHP}`}
+            />
+            <ValueCard
+              label="New Premium Efficient Motor"
+              value={DIAGNOSE_NOT_RECORDED}
+              unit="USD"
+              verdict="rewind vs. replace comparison"
+            />
+            <ValueCard
+              label="Recommend"
+              value={recommendReplace ? "REPLACE" : "Rewind"}
+              verdict={
                 recommendReplace
-                  ? "border-red-500/50 bg-red-500/5"
-                  : "border-yellow-500/50 bg-yellow-500/5"
-              }`}
-            >
-              {motorHP == null ? (
-                <p className="text-sm text-slate-200 break-words">
-                  Recommend:{" "}
-                  <span
-                    className={`inline-flex rounded border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ${NEUTRAL_BADGE_CLASS}`}
-                  >
-                    {DIAGNOSE_NOT_RECORDED_FOR_ASSET}
-                  </span>
-                </p>
-              ) : recommendReplace ? (
-                <p className="text-sm text-slate-200 break-words">
-                  Recommend:{" "}
-                  <span className="text-red-400 font-bold">REPLACE</span> (Rewind labor costs
-                  exceed asset value for &lt;100HP random-wound motors).
-                </p>
-              ) : (
-                <p className="text-sm text-slate-200 break-words">
-                  Recommend: <span className="text-yellow-400 font-bold">Rewind</span>.
-                </p>
-              )}
-            </div>
+                  ? "rewind labor costs exceed asset value for <100HP random-wound motors"
+                  : "Rewind labor stays below asset value for this motor size"
+              }
+            />
           </div>
-
-          <div className="rounded-xl border border-yellow-500/30 bg-yellow-500/5 p-5 flex flex-col justify-center gap-2">
-            <p className="text-[10px] font-bold uppercase tracking-wider text-yellow-500/80">
-              Resistive Imbalance Cost
-            </p>
-            <p className="text-4xl sm:text-5xl font-black text-yellow-400 tracking-tight break-words">
-              {DIAGNOSE_NOT_RECORDED}
-            </p>
-            <p className="text-sm text-slate-400 break-words">
-              {DIAGNOSE_NOT_RECORDED_FOR_ASSET}
-            </p>
-          </div>
-        </div>
+        ) : (
+          <MissingRow
+            icon="💰"
+            label="Repair vs. Replace · Resistive Imbalance Cost"
+            value={DIAGNOSE_NOT_RECORDED}
+            missing={`Est. Rewind Cost, New Premium Efficient Motor, motor HP, Resistive Imbalance Cost (${DIAGNOSE_NOT_RECORDED_FOR_ASSET})`}
+          />
+        )}
       </section>
 
       {/* 4 — AI Procurement & BOM */}
-      <section className="bg-slate-900/50 border border-white/10 rounded-xl p-6 mb-6">
-        <div className="flex flex-wrap items-center gap-3 mb-1">
+      <section className="bg-slate-900/50 border border-white/10 rounded-xl p-5 mb-6">
+        <div className="flex flex-wrap items-center gap-3 mb-3">
           <h3 className="text-lg font-bold text-white">AI Procurement &amp; Bill of Materials (BOM)</h3>
+          <RecordedChip
+            present={barChart != null || winding.fromTelemetry ? 1 : 0}
+            required={3}
+          />
           <span className="inline-flex rounded border border-cyan-500/30 bg-cyan-500/10 px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-cyan-300 break-words">
             {DIAGNOSE_SAMPLE_DATASET}
           </span>
         </div>
-        <p className="text-sm text-slate-500 mt-0.5 mb-5 break-words">
-          {DIAGNOSE_NOT_RECORDED_FOR_ASSET} - nameplate NEMA Frame &amp; Stator Slots
-        </p>
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          <div className="space-y-4">
-            <p className="text-sm font-bold text-white">
-              Required Action: Motor In-Shop Overhaul &amp; Rewind
-            </p>
-            <p className="text-xs text-slate-500 italic">
-              No BOM configured — parts list is generated once a measured analysis defines the repair scope.
-            </p>
+        {barChart != null || winding.fromTelemetry ? (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+            <ValueCard
+              label="Required Action"
+              value="Motor In-Shop Overhaul & Rewind"
+              verdict="repair scope from the stored run"
+            />
+            <ValueCard
+              label="Nameplate NEMA Frame"
+              value={DIAGNOSE_NOT_RECORDED}
+              verdict={DIAGNOSE_NOT_RECORDED_FOR_ASSET}
+            />
+            <ValueCard
+              label="Stator Slots"
+              value={DIAGNOSE_NOT_RECORDED}
+              verdict={DIAGNOSE_NOT_RECORDED_FOR_ASSET}
+            />
           </div>
-          <div className="flex flex-col gap-3 justify-center">
-            <button
-              type="button"
-              disabled
-              title="Procurement integration pending — order endpoint not connected"
-              className="w-full bg-slate-800 border border-slate-700 text-slate-400 py-3 px-4 rounded-lg text-sm font-bold cursor-not-allowed transition-colors"
-            >
-              🛒 Order Overhaul Kit
-            </button>
-            <button
-              type="button"
-              disabled
-              title="Rewind shop dispatch pending — rewind shop endpoint not connected"
-              className="w-full border border-slate-700 bg-slate-800 text-slate-400 py-3 px-4 rounded-lg text-sm font-bold cursor-not-allowed transition-colors"
-            >
-              🔧 Dispatch to Approved Rewind Shop
-            </button>
-          </div>
+        ) : (
+          <MissingRow
+            icon="📦"
+            label="Required Action: Motor In-Shop Overhaul & Rewind"
+            value={DIAGNOSE_NOT_RECORDED_FOR_ASSET}
+            missing="BOM parts list, nameplate NEMA Frame, Stator Slots"
+            note="No BOM configured — parts list is generated once a measured analysis defines the repair scope."
+          />
+        )}
+        <div className="mt-3 flex flex-col sm:flex-row gap-2 sm:justify-end">
+          <button
+            type="button"
+            disabled
+            title="Procurement integration pending — order endpoint not connected"
+            className="bg-slate-800 border border-slate-700 text-slate-400 py-2 px-4 rounded-lg text-xs font-bold cursor-not-allowed transition-colors"
+          >
+            🛒 Order Overhaul Kit
+          </button>
+          <button
+            type="button"
+            disabled
+            title="Rewind shop dispatch pending — rewind shop endpoint not connected"
+            className="border border-slate-700 bg-slate-800 text-slate-400 py-2 px-4 rounded-lg text-xs font-bold cursor-not-allowed transition-colors"
+          >
+            🔧 Dispatch to Approved Rewind Shop
+          </button>
         </div>
       </section>
 
       {/* 5 — Visual Verification */}
-      <section className="bg-slate-900/50 border border-white/10 rounded-xl p-6 mb-6">
-        <div className="flex flex-wrap items-center gap-3 mb-5">
+      <section className="bg-slate-900/50 border border-white/10 rounded-xl p-5 mb-6">
+        <div className="flex flex-wrap items-center gap-3 mb-3">
           <h3 className="text-lg font-bold text-white">
             Visual Verification (Trending &amp; Analytics)
           </h3>
+          <RecordedChip present={0} required={2} />
           <span className="inline-flex rounded border border-cyan-500/30 bg-cyan-500/10 px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-cyan-300 break-words">
             {DIAGNOSE_SAMPLE_DATASET}
           </span>
         </div>
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          <div className="rounded-xl border border-white/10 bg-slate-950/40 p-4 min-w-0">
-            <h4 className="text-sm font-bold text-white mb-3">
-              Insulation Resistance / Stator Signature
-            </h4>
-            <div className="h-48 w-full flex items-center justify-center rounded-lg border border-dashed border-slate-700 bg-slate-950/40 px-4 text-center">
-              <p className="text-xs text-slate-500">No insulation or stator signature data captured — run a measured MCA analysis to populate this chart.</p>
-            </div>
-          </div>
-
-          <div className="rounded-xl border border-white/10 bg-slate-950/40 p-4 min-w-0">
-            <span className="inline-flex items-center gap-2 px-2 py-1 rounded text-xs bg-cyan-500/10 text-cyan-400 border border-cyan-500/30 mb-2 break-words">
-              🛡️ {DIAGNOSE_NORMALIZATION_NOT_APPLIED}
-            </span>
-            <h4 className="text-sm font-bold text-white mb-3">
-              Historical Resistance Trend (3 Years)
-            </h4>
-            <div className="h-56 w-full flex items-center justify-center rounded-lg border border-dashed border-slate-700 bg-slate-950/40 px-4 text-center">
-              <p className="text-xs text-slate-500">
-                No resistance trend captured — 3-phase historical readings appear after periodic measured runs.
-              </p>
-            </div>
-          </div>
-        </div>
+        <MissingRow
+          icon="📈"
+          label={
+            <>
+              <span>Insulation Resistance / Stator Signature</span>
+              <span className="text-slate-600"> · </span>
+              <span>Historical Resistance Trend (3 Years)</span>
+            </>
+          }
+          missing="insulation / stator signature readings, 3-phase historical resistance readings"
+          note={`🛡️ ${DIAGNOSE_NORMALIZATION_NOT_APPLIED} · No insulation or stator signature data captured — run a measured MCA analysis to populate this chart. · No resistance trend captured — 3-phase historical readings appear after periodic measured runs.`}
+        />
       </section>
 
       {/* 6 — CMMS Work Order Bridge (last content section) */}
