@@ -19,10 +19,8 @@ vi.mock("pdfjs-dist/build/pdf.worker.min.mjs?url", () => ({
 }));
 
 import TrendAnalyzer from "./TrendAnalyzer";
-import {
-  saveEquipmentStore,
-  type EquipmentStore
-} from "../data/equipmentDb";
+import { saveEquipmentStore, type EquipmentStore } from "../data/equipmentDb";
+import type { SurgeDataPoint } from "../lib/mca/surgeCalculator";
 
 const NOW = new Date().toISOString();
 
@@ -1011,5 +1009,78 @@ describe("SW-2 surge test-voltage adequacy", () => {
       "unverified - nameplate voltage not stored"
     );
     expect(card.textContent).not.toMatch(/\bNORMAL\b|\bWARNING\b/);
+  });
+});
+
+describe("SW-3 pairwise surge audit", () => {
+  function surgeRow(
+    waveform: SurgeDataPoint[],
+    testVoltageV: number | null = null
+  ): Row {
+    return {
+      id: "mca-surge-row",
+      asset_id: "M-101",
+      component: null,
+      analysis_type: "mca",
+      timestamp: NOW,
+      health_score: 70,
+      primary_fault: "Surge",
+      recommendations: [],
+      peaks: [
+        {
+          type: "mca",
+          surge: { waveform, test_voltage_v: testVoltageV, ear: 3.2 }
+        }
+      ]
+    };
+  }
+
+  async function openSurgeTab() {
+    render(<TrendAnalyzer selectedAssetId="asset-1" />);
+    const cards = await screen.findByTestId("trend-tech-cards");
+    fireEvent.click(
+      within(cards).getByRole("button", { name: /Motor Circuit Analysis/ })
+    );
+    const tab = await screen.findByRole("button", { name: "Surge Waveforms" });
+    fireEvent.click(tab);
+    await waitFor(() => {
+      expect(screen.queryByText("Loading MCA trends…")).toBeNull();
+    });
+  }
+
+  it("renders the %WD for a synthetic series with a known area difference", async () => {
+    // V12 = 100, V23 = 50, V31 = 50 constant -> pair V12-V23 area difference = 50%
+    const waveform: SurgeDataPoint[] = [];
+    for (let t = 0; t <= 1000; t += 10) {
+      waveform.push({ time: t, v12: 100, v23: 50, v31: 50 });
+    }
+    rows = [surgeRow(waveform)];
+    await openSurgeTab();
+    await waitFor(() => {
+      expect(screen.getByText(/Pairwise Surge Audit/)).toBeTruthy();
+    });
+    expect(screen.getByText(/50\.00/)).toBeTruthy();
+  });
+
+  it("renders the WARNING turn-to-turn suspect for a frequency-shifted series", async () => {
+    // Frequency-shifted series: V12 runs at 1000 Hz with double amplitude while
+    // V23 / V31 run at 1100 Hz. Pair V12-V23 has ~45% area difference (>10% WD)
+    // and the pairs are frequency-shifted -> WARNING turn-to-turn suspect.
+    const waveform: SurgeDataPoint[] = [];
+    const twoPi = 2 * Math.PI;
+    for (let t = 0; t <= 5000; t += 10) {
+      const s = t / 1e6;
+      waveform.push({
+        time: t,
+        v12: 2 * Math.sin(twoPi * 1000 * s),
+        v23: Math.sin(twoPi * 1100 * s),
+        v31: Math.sin(twoPi * 1100 * s)
+      });
+    }
+    rows = [surgeRow(waveform)];
+    await openSurgeTab();
+    await waitFor(() => {
+      expect(screen.getAllByText(/turn-to-turn suspect/).length).toBeGreaterThan(0);
+    });
   });
 });

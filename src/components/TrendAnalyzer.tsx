@@ -149,8 +149,11 @@ import {
   calculateSurgeDamping,
   calculateSurgeHealth,
   evaluateSurgeTestVoltage,
+  errorAreaRatio,
   parseSurgeClipboardText,
+  sanitizeSurgeSeries,
   surgeHealthFromManualEar,
+  trapezoidalArea,
   type SurgeDataPoint
 } from "../lib/mca/surgeCalculator";
 import {
@@ -2540,6 +2543,97 @@ function readSpecString(
   return null;
 }
 
+type SurgePairAudit = {
+  pair: string;
+  areaPct: number | null;
+  freqHz: number | null;
+  deltaTUs: number | null;
+  freqShiftPct: number | null;
+  warning: boolean;
+  verdict: string;
+};
+
+function zeroCrossingStats(points: Array<{ t: number; y: number }>): {
+  count: number;
+  firstT: number | null;
+} {
+  let count = 0;
+  let firstT: number | null = null;
+  for (let i = 1; i < points.length; i++) {
+    const y0 = points[i - 1].y;
+    const y1 = points[i].y;
+    if (!Number.isFinite(y0) || !Number.isFinite(y1)) continue;
+    if (y0 === 0 || y1 === 0) continue;
+    if ((y0 > 0) !== (y1 > 0)) {
+      count += 1;
+      if (firstT === null) {
+        firstT =
+          points[i - 1].t + ((0 - y0) * (points[i].t - points[i - 1].t)) / (y1 - y0);
+      }
+    }
+  }
+  return { count, firstT };
+}
+
+/**
+ * SW-3 pairwise surge audit. For each phase pair (V12−V23, V23−V31, V31−V12):
+ * area difference % (%WD/EAR via trapezoidal integration), dominant oscillation
+ * frequency from zero-crossing count over the window, and zero-crossing time
+ * shift vs the reference pair (V12−V23). No composite score.
+ */
+function pairwiseSurgeAudit(data: SurgeDataPoint[]): SurgePairAudit[] {
+  const cleaned = sanitizeSurgeSeries(data);
+  if (cleaned.length < 2) return [];
+  const phaseAreas: Record<string, number> = {
+    v12: trapezoidalArea(cleaned.map((p) => ({ x: p.time, y: p.v12 }))),
+    v23: trapezoidalArea(cleaned.map((p) => ({ x: p.time, y: p.v23 }))),
+    v31: trapezoidalArea(cleaned.map((p) => ({ x: p.time, y: p.v31 })))
+  };
+  const durationUs =
+    cleaned[cleaned.length - 1].time - cleaned[0].time;
+  const durationS = durationUs / 1e6;
+  const pairs: Array<[string, string, string]> = [
+    ["V12−V23", "v12", "v23"],
+    ["V23−V31", "v23", "v31"],
+    ["V31−V12", "v31", "v12"]
+  ];
+  const diffSignals = pairs.map(([, a, b]) =>
+    cleaned.map((p) => ({ t: p.time, y: Number(p[a]) - Number(p[b]) }))
+  );
+  const zc = diffSignals.map((sig) => zeroCrossingStats(sig));
+  const refFreq =
+    zc[0].count >= 2 && durationS > 0 ? (zc[0].count / 2) / durationS : null;
+  return pairs.map(([pair, a, b], i) => {
+    const areaPct = errorAreaRatio(phaseAreas[a], phaseAreas[b]);
+    const count = zc[i].count;
+    const freqHz =
+      count >= 2 && durationS > 0 ? (count / 2) / durationS : null;
+    const freqShiftPct =
+      refFreq != null && freqHz != null && refFreq > 0
+        ? Math.abs((freqHz - refFreq) / refFreq) * 100
+        : null;
+    const deltaTUs =
+      zc[0].firstT != null && zc[i].firstT != null ? zc[i].firstT - zc[0].firstT : null;
+    const warning =
+      (areaPct != null && areaPct > 10) ||
+      (freqShiftPct != null && freqShiftPct > 5);
+    const fText = freqHz == null ? "—" : freqHz.toFixed(2);
+    const dText = i === 0 ? "0" : deltaTUs == null ? "—" : deltaTUs.toFixed(1);
+    const verdict = warning
+      ? `WARNING turn-to-turn suspect · f ${fText} Hz · Δt ${dText} us`
+      : `OK · f ${fText} Hz · Δt ${dText} us`;
+    return {
+      pair,
+      areaPct,
+      freqHz,
+      deltaTUs: i === 0 ? 0 : deltaTUs,
+      freqShiftPct,
+      warning,
+      verdict
+    };
+  });
+}
+
 export default function TrendAnalyzer({
   trendData,
   onAddTrendPoint,
@@ -3807,6 +3901,15 @@ export default function TrendAnalyzer({
     (mcaRecord.meta.source === "vision" || mcaRecord.meta.source === "telemetry");
   /** When the IEEE 522 ceiling guard applies, verdicts are blocked instead of numeric. */
   const surgeCeilingBlocked = surgeVoltageGuard.applicable;
+
+  /**
+   * SW-3 pairwise surge audit — computed ONLY from a stored multi-point series.
+   * Withheld (empty rows) when no series is present.
+   */
+  const surgePairAudit = useMemo(
+    () => (surgeHasWaveform ? pairwiseSurgeAudit(surgeData) : []),
+    [surgeData, surgeHasWaveform]
+  );
 
   /**
    * Surge test-voltage adequacy against the stored nameplate voltage E.
@@ -11976,6 +12079,37 @@ export default function TrendAnalyzer({
                   />
                 )}
               </div>
+
+              {surgePairAudit.length > 0 && (
+                <div className={`${CARD} mb-6`}>
+                  <p className="text-[10px] font-bold uppercase tracking-widest text-slate-500 mb-3">
+                    Pairwise Surge Audit — turn-to-turn suspect check
+                  </p>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-3">
+                    {surgePairAudit.map((p) => (
+                      <ValueCard
+                        key={p.pair}
+                        label={p.pair}
+                        value={
+                          p.areaPct == null ? "—" : Number(p.areaPct).toFixed(2)
+                        }
+                        unit="% WD"
+                        verdict={
+                          surgeCeilingBlocked
+                            ? "blocked - IEEE 522 test-voltage ceiling exceeded"
+                            : p.verdict
+                        }
+                      />
+                    ))}
+                  </div>
+                  <p className="text-[10px] text-slate-500 mt-1">
+                    V12−V23 is the reference pair (Δt = 0 us). A turn fault lowers
+                    L which raises f and shifts zero crossings earlier. &gt;10% WD
+                    or &gt;5% frequency shift = WARNING "turn-to-turn suspect". No
+                    composite score.
+                  </p>
+                </div>
+              )}
               <ComplianceCard clauses={mcaCompliance} />
             </>
           ) : !hasMcaData ? (
