@@ -61,6 +61,11 @@ import {
 } from "../lib/analysisPersistence";
 import TelemetryProvenanceBadge from "./diagnostics/TelemetryProvenanceBadge";
 import {
+  MissingRow,
+  RecordedChip,
+  ValueCard
+} from "./McaResultsDashboard";
+import {
   NOT_DETECTED,
   NOT_MEASURED,
   NOT_REPORTED,
@@ -10984,6 +10989,15 @@ export default function TrendAnalyzer({
                       {ricData.length} RIC points
                       {mcaPdfFileName ? ` · ${mcaPdfFileName}` : ""}
                     </p>
+                    <RecordedChip
+                      present={[
+                        ricData.some((p) => typeof p.angle === "number"),
+                        ricData.some((p) => typeof p.l12 === "number"),
+                        ricData.some((p) => typeof p.l23 === "number"),
+                        ricData.some((p) => typeof p.l31 === "number")
+                      ].filter(Boolean).length}
+                      required={4}
+                    />
                     <span
                       data-testid="mca-ric-header-provenance"
                       className="text-[10px] font-semibold border rounded px-2 py-0.5 inline-block text-emerald-300 border-emerald-500/40"
@@ -11013,73 +11027,13 @@ export default function TrendAnalyzer({
                   </div>
                 </div>
               ) : (
-              <div
-                className={`mb-6 border-2 border-dashed rounded-xl p-6 text-center cursor-pointer transition-colors ${
-                  mcaPdfDragOver
-                    ? "border-purple-400 bg-purple-500/10"
-                    : "border-purple-500/30 hover:border-purple-400 bg-slate-900/50"
-                }`}
-                onClick={() => mcaPdfInputRef.current?.click()}
-                onDragOver={(e) => {
-                  e.preventDefault();
-                  setMcaPdfDragOver(true);
-                }}
-                onDragLeave={() => setMcaPdfDragOver(false)}
-                onDrop={(e) => {
-                  e.preventDefault();
-                  setMcaPdfDragOver(false);
-                  const f = e.dataTransfer.files?.[0];
-                  void handleMcaPdfFile(f);
-                }}
-                role="button"
-                tabIndex={0}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" || e.key === " ") {
-                    e.preventDefault();
-                    mcaPdfInputRef.current?.click();
-                  }
-                }}
-              >
-                <input
-                  ref={mcaPdfInputRef}
-                  type="file"
-                  accept="application/pdf,.pdf,image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp"
-                  className="hidden"
-                  onChange={(e) => {
-                    const f = e.target.files?.[0];
-                    void handleMcaPdfFile(f);
-                    e.target.value = "";
-                  }}
-                />
-                <div className="flex flex-col items-center gap-3">
-                  {mcaPdfParsing ? (
-                    <>
-                      <Loader2 className="h-8 w-8 text-purple-400 animate-spin" />
-                      <p className="text-sm font-semibold text-purple-300">
-                        Parsing MCA report…
-                      </p>
-                    </>
-                  ) : (
-                    <>
-                      <div className="w-12 h-12 rounded-xl border border-purple-500/40 bg-purple-500/10 text-purple-400 flex items-center justify-center">
-                        <RotateCw className="h-5 w-5" />
-                      </div>
-                      <p className="text-sm font-semibold text-slate-200">
-                        Upload MCA PDF or screenshot (RIC / Rotor Influence)
-                      </p>
-                      <p className="text-xs text-slate-500 max-w-md">
-                        Auto-extract angle vs L12 / L23 / L31 from text PDF or vision screenshot.
-                      </p>
-                      <p className="text-xs text-slate-500 mt-2">
-                        withheld - no RIC series stored
-                      </p>
-                    </>
-                  )}
-                </div>
-                {mcaPdfError && (
-                  <p className="mt-3 text-xs text-amber-400">{mcaPdfError}</p>
-                )}
-              </div>
+              <MissingRow
+                icon="🔄"
+                label="Rotor Influence Check"
+                missing="angle / L12 / L23 / L31 RIC series"
+                value="withheld - no RIC series stored"
+                note="Upload an MCA PDF or screenshot, or paste RIC clipboard rows (Angle, L12, L23, L31) to populate the rotor influence view."
+              />
               )}
 
               <div className="mb-4 flex flex-wrap items-center gap-2">
@@ -11227,68 +11181,59 @@ export default function TrendAnalyzer({
               )}
 
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
-                <div className={CARD}>
-                  <p className="text-[10px] font-bold uppercase tracking-widest text-slate-500 mb-2">
-                    Max Inductance Variation
-                  </p>
-                  <p className="text-2xl font-bold text-purple-400 font-mono">
-                    {hasRicData
+                <ValueCard
+                  label="Max Inductance Variation"
+                  value={
+                    hasRicData
                       ? `${ricResult!.maxVariation.toFixed(2)}%`
-                      : "---"}
-                  </p>
-                  <p className="text-xs text-slate-500 mt-1">
-                    {hasRicData
+                      : ricProvWithheld
+                  }
+                  unit="%"
+                  verdict={
+                    hasRicData
                       ? ricProvDerived("peak-to-peak inductance variation %")
-                      : ricProvWithheld}
-                  </p>
-                </div>
-                <div className={CARD}>
-                  <p className="text-[10px] font-bold uppercase tracking-widest text-slate-500 mb-2">
-                    Eccentricity Index
-                  </p>
-                  <p className="text-2xl font-bold text-purple-400 font-mono">
-                    {hasRicData
+                      : ricProvWithheld
+                  }
+                />
+                <ValueCard
+                  label="Eccentricity Index"
+                  value={
+                    hasRicData
                       ? `${ricResult!.eccentricityIndex.toFixed(2)}%`
-                      : "---"}
-                  </p>
-                  <p className="text-xs text-slate-500 mt-1">
-                    {hasRicData
+                      : ricProvWithheld
+                  }
+                  unit="%"
+                  verdict={
+                    hasRicData
                       ? ricProvDerived("mean phase peak-to-peak variation")
-                      : ricProvWithheld}
-                  </p>
-                </div>
-                <div className={CARD}>
-                  <p className="text-[10px] font-bold uppercase tracking-widest text-slate-500 mb-2">
-                    Peak Variance
-                  </p>
-                  <p className="text-2xl font-bold text-purple-400 font-mono">
-                    {hasRicData
-                      ? `${ricResult!.peakVariance.toFixed(2)}`
-                      : "---"}
-                  </p>
-                  <p className="text-xs text-slate-500 mt-1">
-                    {hasRicData
-                      ? ricProvDerived("peak variance")
-                      : ricProvWithheld}
-                  </p>
-                </div>
-                <div className={CARD}>
-                  <p className="text-[10px] font-bold uppercase tracking-widest text-slate-500 mb-2">
-                    Baseline Degradation
-                  </p>
-                  <p className="text-2xl font-bold text-purple-400 font-mono">
-                    {hasRicData && ricResult!.degradationPercent != null
+                      : ricProvWithheld
+                  }
+                />
+                <ValueCard
+                  label="Peak Variance"
+                  value={
+                    hasRicData ? `${ricResult!.peakVariance.toFixed(2)}` : ricProvWithheld
+                  }
+                  verdict={
+                    hasRicData ? ricProvDerived("peak variance") : ricProvWithheld
+                  }
+                />
+                <ValueCard
+                  label="Baseline Degradation"
+                  value={
+                    hasRicData && ricResult!.degradationPercent != null
                       ? `${ricResult!.degradationPercent.toFixed(2)}%`
-                      : "---"}
-                  </p>
-                  <p className="text-xs text-slate-500 mt-1">
-                    {hasRicData && ricResult!.degradationPercent != null
+                      : ricProvWithheld
+                  }
+                  unit="%"
+                  verdict={
+                    hasRicData && ricResult!.degradationPercent != null
                       ? `derived vs oldest stored trace (${new Date(
                           ricHistoricalBaseline!.timestamp
                         ).toLocaleDateString()})`
-                      : "No historical RIC baseline stored"}
-                  </p>
-                </div>
+                      : "No historical RIC baseline stored"
+                  }
+                />
               </div>
 
               {hasRicData &&
@@ -11471,12 +11416,13 @@ export default function TrendAnalyzer({
                       </LineChart>
                     </ResponsiveContainer>
                   ) : (
-                    <div className="h-full flex flex-col items-center justify-center text-center px-6 border border-dashed border-purple-500/20 rounded-lg bg-slate-950/40">
-                      <RotateCw className="h-6 w-6 text-purple-500/50 mb-2" />
-                      <p className="text-sm text-slate-400">
-                        Upload PDF or paste RIC values to view linear trace
-                      </p>
-                    </div>
+                    <MissingRow
+                      icon="🔄"
+                      label="Linear RIC Trace"
+                      missing="stored RIC series (Angle, L12, L23, L31)"
+                      value="withheld - no RIC series stored"
+                      note="Paste RIC clipboard rows or upload an MCA PDF to view inductance vs rotor angle."
+                    />
                   )}
                 </div>
               </div>
@@ -11530,12 +11476,13 @@ export default function TrendAnalyzer({
                       </RadarChart>
                     </ResponsiveContainer>
                   ) : (
-                    <div className="h-full flex flex-col items-center justify-center text-center px-6 border border-dashed border-purple-500/20 rounded-lg bg-slate-950/40">
-                      <RotateCw className="h-6 w-6 text-purple-500/50 mb-2" />
-                      <p className="text-sm text-slate-400">
-                        Upload PDF or paste RIC values to view polar map
-                      </p>
-                    </div>
+                    <MissingRow
+                      icon="🔄"
+                      label="Polar Magnetic Map"
+                      missing="stored RIC series (L12 · L23 · L31)"
+                      value="withheld - no RIC series stored"
+                      note="Paste RIC clipboard rows or upload an MCA PDF to view the polar magnetic map."
+                    />
                   )}
                 </div>
               </div>
@@ -11557,6 +11504,17 @@ export default function TrendAnalyzer({
                       : surgeProvRecordedTelemetry
                     : surgeProvWithheld}
                 </span>
+                <RecordedChip
+                  present={
+                    hasSurgeData ||
+                    (surgeTestVoltageV != null &&
+                      surgeTestVoltageV > 0 &&
+                      manualEar != null)
+                      ? 1
+                      : 0
+                  }
+                  required={1}
+                />
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-4">
                   <label className="flex flex-col gap-1">
                     <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
@@ -11706,64 +11664,53 @@ export default function TrendAnalyzer({
               )}
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-6">
-                <div className={CARD}>
-                  <p className="text-[10px] font-bold uppercase tracking-widest text-slate-500 mb-2">
-                    Max Error Area Ratio (EAR)
-                  </p>
-                  <p className="text-2xl font-bold text-emerald-400 font-mono">
-                    {hasSurgeData
+                <ValueCard
+                  label="Max Error Area Ratio (EAR)"
+                  value={
+                    hasSurgeData
                       ? surgeCeilingBlocked
                         ? surgeProvBlockedCeiling
                         : `${surgeResult!.maxEar.toFixed(2)}%`
-                      : "---"}
-                  </p>
-                  <p className="text-xs text-slate-500 mt-1">
-                    {!hasSurgeData
-                      ? "Awaiting Data"
+                      : surgeProvWithheld
+                  }
+                  unit="%"
+                  verdict={
+                    !hasSurgeData
+                      ? surgeProvWithheld
                       : surgeCeilingBlocked
                         ? surgeProvBlockedCeiling
                         : surgeIsVisionAlias
                           ? surgeProvVision
                           : surgeHasWaveform
                             ? surgeProvDerivedWaveform
-                            : surgeProvAssumedManual}
+                            : surgeProvAssumedManual
+                  }
+                />
+                {hasSurgeData && (
+                  <p
+                    data-testid="mca-surge-ear-source"
+                    className="text-[10px] text-slate-500 mt-1"
+                  >
+                    {surgeResult!.severitySource}
                   </p>
-                  {hasSurgeData && (
-                    <p
-                      data-testid="mca-surge-ear-source"
-                      className="text-[10px] text-slate-500 mt-1"
-                    >
-                      {surgeResult!.severitySource}
-                    </p>
-                  )}
-                </div>
-                <div className={CARD}>
-                  <p className="text-[10px] font-bold uppercase tracking-widest text-slate-500 mb-2">
-                    Surge Health Status
-                  </p>
-                  {hasSurgeData && !surgeCeilingBlocked ? (
-                    <span
-                      className={`inline-flex items-center px-2.5 py-1 rounded-md border text-xs font-bold tracking-wide ${mcaFaultBadgeClass(surgeResult!.severity)}`}
-                    >
-                      {surgeResult!.fault}
-                    </span>
-                  ) : hasSurgeData ? (
-                    <p className="text-2xl font-bold text-emerald-400 font-mono">
-                      {surgeProvBlockedCeiling}
-                    </p>
-                  ) : (
-                    <p className="text-2xl font-bold text-emerald-400 font-mono">
-                      ---
-                    </p>
-                  )}
-                  <p className="text-xs text-slate-500 mt-2">
-                    {!hasSurgeData
-                      ? "Awaiting Data"
+                )}
+                <ValueCard
+                  label="Surge Health Status"
+                  value={
+                    hasSurgeData && !surgeCeilingBlocked
+                      ? surgeResult!.fault
+                      : hasSurgeData
+                        ? surgeProvBlockedCeiling
+                        : surgeProvWithheld
+                  }
+                  verdict={
+                    !hasSurgeData
+                      ? surgeProvWithheld
                       : surgeCeilingBlocked
                         ? surgeProvBlockedCeiling
-                        : surgeResult!.severity}
-                  </p>
-                </div>
+                        : surgeResult!.severity
+                  }
+                />
               </div>
 
               {surgeDamping && (
@@ -11895,17 +11842,13 @@ export default function TrendAnalyzer({
                       </LineChart>
                     </ResponsiveContainer>
                   ) : (
-                    <div className="h-full flex flex-col items-center justify-center text-center px-6 border border-dashed border-emerald-500/20 rounded-lg bg-slate-950/40">
-                      <Activity className="h-6 w-6 text-emerald-500/50 mb-2" />
-                      <p className="text-sm text-slate-400">
-                        Upload Surge CSV or paste Time / V12 / V23 / V31 to
-                        overlay waveforms
-                      </p>
-                      <p className="text-xs text-slate-600 mt-2 max-w-md">
-                        Overlapping waves form a solid healthy trace; separation
-                        reveals turn insulation asymmetry.
-                      </p>
-                    </div>
+                    <MissingRow
+                      icon="📈"
+                      label="Comparative Surge Waveforms"
+                      missing="multi-point waveform / EAR / testV"
+                      value="withheld - no surge series stored"
+                      note="Upload a Surge CSV or paste Time / V12 / V23 / V31 samples, or enter a manual EAR with test voltage, to populate the surge waveform view."
+                    />
                   )}
                 </div>
               </div>
