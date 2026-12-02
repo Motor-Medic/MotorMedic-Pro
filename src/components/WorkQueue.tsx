@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { ClipboardList, RefreshCw } from "lucide-react";
 import { navigateToTab } from "../navigation";
 import { can } from "../lib/roles";
+import { MissingRow, RecordedChip, ValueCard } from "./McaResultsDashboard";
 
 interface QueueItem {
   assignment_id: number | null;
@@ -74,6 +75,10 @@ function formatTimestamp(value: string | null): string {
 
 function routeLabel(item: QueueItem): string {
   return item.route_name || `Route #${item.route_id}`;
+}
+
+function recordedCount(items: QueueItem[]): number {
+  return items.filter((i) => i.route_name && i.state).length;
 }
 
 function AnalystPill({ item }: { item: QueueItem }) {
@@ -246,6 +251,10 @@ export default function WorkQueue({
               }`}
             >
               {entry.label}
+              <RecordedChip
+                present={recordedCount(queue?.[entry.key] ?? [])}
+                required={queue?.counts?.[entry.key] ?? 0}
+              />
               <span className={selected ? "ml-1.5 text-slate-800" : "ml-1.5 text-slate-500"}>
                 {count}
               </span>
@@ -270,13 +279,11 @@ export default function WorkQueue({
           </button>
         </div>
       ) : items.length === 0 ? (
-        <div className="rounded-xl border border-slate-800 bg-slate-950/50 p-10 text-center">
-          <ClipboardList className="h-8 w-8 text-slate-600 mx-auto mb-3" />
-          <p className="text-sm font-semibold text-slate-300">{activeTab.empty}</p>
-          <p className="text-xs text-slate-500 mt-1 max-w-md mx-auto">
-            This tab only shows routes owned by the signed-in tenant.
-          </p>
-        </div>
+        <MissingRow
+          icon="📭"
+          label={activeTab.empty}
+          missing="This tab only shows routes owned by the signed-in tenant."
+        />
       ) : (
         <section className="overflow-x-auto rounded-xl border border-slate-800 bg-slate-950/50">
           <table className="w-full text-left text-xs min-w-[980px]">
@@ -306,7 +313,7 @@ export default function WorkQueue({
                   key={`${tab}-${item.assignment_id ?? item.route_id}`}
                   className="border-b border-slate-800/80 last:border-b-0 hover:bg-slate-900/50"
                 >
-                  <td className="px-3 py-2.5">
+                  <td className="px-3 py-2">
                     <button
                       type="button"
                       onClick={() => navigateToTab("assets")}
@@ -318,27 +325,37 @@ export default function WorkQueue({
                     <div className="text-[10px] text-slate-500 mt-0.5">
                       {item.plant_name || "Plant not recorded"}
                     </div>
+                    <ValueCard
+                      label="Hierarchy"
+                      value={[
+                        item.plant_name || "Plant not recorded",
+                        item.route_name || `Route #${item.route_id}`
+                      ].filter(Boolean).join(" › ")}
+                    />
                   </td>
-                  <td className="px-3 py-2.5 whitespace-nowrap">
+                  <td className="px-3 py-2 whitespace-nowrap">
                     <AnalystPill item={item} />
+                    <span className="inline-flex items-center rounded-lg border border-slate-700 bg-slate-900/60 px-2 py-0.5 text-[10px] font-bold text-slate-300 mt-0.5">
+                      {item.state.replace(/_/g, " ").toUpperCase()}
+                    </span>
                   </td>
-                  <td className="px-3 py-2.5 text-slate-400 whitespace-nowrap">
-                    {formatTimestamp(item.checked_out_at)}
+                  <td className="px-3 py-2 text-slate-400 whitespace-nowrap">
+                    {formatTimestamp(item.checked_out_at) || "not recorded"}
                   </td>
-                  <td className="px-3 py-2.5 text-slate-400 whitespace-nowrap">
-                    {formatTimestamp(item.checked_in_at)}
+                  <td className="px-3 py-2 text-slate-400 whitespace-nowrap">
+                    {formatTimestamp(item.checked_in_at) || "not recorded"}
                   </td>
-                  <td className="px-3 py-2.5 text-slate-400 whitespace-nowrap">
-                    {formatTimestamp(item.closed_at)}
+                  <td className="px-3 py-2 text-slate-400 whitespace-nowrap">
+                    {formatTimestamp(item.closed_at) || "not recorded"}
                   </td>
-                  <td className="px-3 py-2.5 text-slate-300 max-w-[260px]">
+                  <td className="px-3 py-2 text-slate-300 max-w-[260px]">
                     {item.notes ? (
                       <span className="line-clamp-2">{item.notes}</span>
                     ) : (
                       <span className="text-slate-500">No notes</span>
                     )}
                   </td>
-                  <td className="px-3 py-2.5 whitespace-nowrap">
+                  <td className="px-3 py-2 whitespace-nowrap">
                     {tab === "unassigned" ? (
                       mayCheckout ? (
                         <button
