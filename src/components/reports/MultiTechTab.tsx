@@ -49,6 +49,7 @@ import {
 } from "../../lib/diagnostics/faultFamily";
 import { TechPrescriptionCard } from "./TechPrescriptionCard";
 import { PlanningInputsCard } from "./PlanningInputsCard";
+import { MissingRow, RecordedChip, ValueCard } from "./fusionPrimitives";
 import { fetchPlanningBundle } from "../../lib/diagnostics/cmmsPayload";
 
 export interface MultiTechTabProps {
@@ -265,36 +266,30 @@ export default function MultiTechTab({
         </p>
       ) : (
         <>
-          <div className="grid grid-cols-5 gap-2 mb-5">
-            {report.technologies.map((t) => (
-              <div
-                key={t.technology}
-                className={`rounded-lg border p-2.5 text-center ${
-                  t.hasData
-                    ? "border-white/10 bg-slate-950/40"
-                    : "border-dashed border-slate-700/60 bg-slate-950/20"
-                }`}
-              >
-                <p className="text-[11px] font-bold text-white truncate">{t.label}</p>
-                {t.hasData ? (
-                  <>
-                    <p className="text-[10px] text-slate-400 mt-1">
-                      {recordCounts[t.technology] ?? 0} record{(recordCounts[t.technology] ?? 0) !== 1 ? "s" : ""}
-                    </p>
-                    {t.recordedAt && (
-                      <p className="text-[9px] text-slate-500 mt-0.5 truncate">
-                        {formatWhen(t.recordedAt)}
-                      </p>
-                    )}
-                  </>
-                ) : (
-                  <p className="text-[9px] text-slate-500 mt-1">
-                    No {t.label.toLowerCase()} data collected — not part of assessment scope
-                  </p>
-                )}
-              </div>
-            ))}
+          <div className="mb-3 flex items-start justify-between gap-3">
+            <p className="text-xs font-bold text-slate-400 uppercase tracking-widest">
+              Technology coverage
+            </p>
+            <RecordedChip
+              n={report.technologies.filter((t) => t.hasData).length}
+              m={report.technologies.length}
+            />
           </div>
+          {report.technologies.filter((t) => !t.hasData).length > 0 ? (
+            <div className="space-y-1.5 mb-4">
+              {report.technologies
+                .filter((t) => !t.hasData)
+                .map((t) => (
+                  <MissingRow
+                    key={t.technology}
+                    label={t.label}
+                    missing={[
+                      `No ${t.label.toLowerCase()} data collected — not part of assessment scope`
+                    ]}
+                  />
+                ))}
+            </div>
+          ) : null}
 
           {temporalSpanDays > 30 && (
             <p className="mb-4 flex items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-300">
@@ -373,71 +368,36 @@ export default function MultiTechTab({
           )}
 
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3 mb-5">
-            {report.technologies.map((tech) => {
-              const ageDays = tech.recordedAt
-                ? Math.floor((Date.now() - new Date(tech.recordedAt).getTime()) / 86400000)
-                : null;
-              return (
-                <div key={tech.technology} className="rounded-xl border border-white/10 bg-slate-950/40 p-4">
-                  <div className="flex items-start justify-between gap-3 mb-3">
-                    <p className="text-sm font-bold text-white truncate">{tech.label}</p>
-                    <span className="flex items-center gap-1.5 shrink-0">
-                      <span className={`rounded-md border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ${SEVERITY_STYLE[tech.severity]}`}>
-                        {SEVERITY_LABEL[tech.severity]}
-                      </span>
-                      <TelemetryProvenanceBadge provenance={tech.telemetryProvenance ?? null} />
-                    </span>
-                  </div>
-                  {!tech.hasData ? (
-                    <p className="rounded-lg border border-slate-700/60 bg-slate-900/50 px-3 py-2.5 text-xs text-slate-400">
-                      {tech.emptyMessage}
-                    </p>
-                  ) : (
-                    <div className="space-y-2">
-                      {tech.primaryFault && (
-                        <p className="text-xs text-slate-300">
-                          <span className="text-slate-500">Primary fault: </span>
-                          <span className="font-semibold text-white">{tech.primaryFault}</span>
-                        </p>
-                      )}
-                      {tech.readings.slice(0, 4).map((r) => (
-                        <div key={`${tech.technology}-${r.label}`} className="flex items-baseline justify-between gap-3">
-                          <span className="text-[11px] text-slate-400 truncate">{r.label}</span>
-                          <span className="flex items-baseline gap-2 shrink-0">
-                            <span className={`text-xs font-mono font-bold ${r.status === "over" ? "text-red-400" : "text-slate-100"}`}>{r.value}</span>
-                            {r.limit && <span className="text-[10px] text-slate-600 font-mono">/ {r.limit}</span>}
-                          </span>
-                        </div>
-                      ))}
-                      {tech.healthScore != null && (
-                        <p className="text-[10px] text-slate-500 pt-1 border-t border-white/5 flex items-center gap-1.5">
-                          Health score: {tech.healthScore}/100
-                          <TelemetryProvenanceBadge provenance={tech.telemetryProvenance ?? null} />
-                          <span className="text-slate-600 ml-1">
-                            {tech.technology === "mca" ? "(MCA index — not comparable across technologies)" : "(0–100 consensus engine)"}
-                          </span>
-                        </p>
-                      )}
-                      <div className="flex items-center gap-2 pt-1 border-t border-white/5">
-                        <span className="text-[10px] text-slate-500">{formatWhen(tech.recordedAt)}</span>
-                        {ageDays != null && (
-                          <span className={`rounded border px-1.5 py-0.5 text-[9px] font-bold ${ageDays === 0 ? "border-emerald-500/30 text-emerald-400" : "border-slate-600 text-slate-400"}`}>
-                            {ageDays === 0 ? "today" : `${ageDays}d old`}
-                          </span>
-                        )}
-                      </div>
-                      <TechPrescriptionCard
-                        tech={tech}
-                        records={records}
-                        loadedAnalyses={records}
-                        planningInputs={planningBundle.planningInputs}
-                        repairCosts={planningBundle.repairCosts}
-                      />
-                    </div>
-                  )}
-                </div>
-              );
-            })}
+            {report.technologies
+              .filter((tech) => tech.hasData)
+              .map((tech) => {
+                const readings = [
+                  ...(tech.primaryFault
+                    ? [{ label: "Primary fault", value: tech.primaryFault, verdict: null }]
+                    : []),
+                  ...tech.readings.slice(0, 4).map((r) => ({
+                    label: r.label,
+                    value: r.value,
+                    unit: r.limit ? ` / ${r.limit}` : undefined,
+                    verdict: r.status
+                  })),
+                  ...(tech.healthScore != null
+                    ? [{ label: "Health score", value: String(tech.healthScore), unit: "/100", verdict: null }]
+                    : [])
+                ];
+                return (
+                  <ValueCard
+                    key={tech.technology}
+                    technology={tech.technology}
+                    label={tech.label}
+                    readings={readings}
+                    recordedAt={tech.recordedAt}
+                    assetId={assetId}
+                    severity={tech.severity}
+                    healthScore={tech.healthScore}
+                  />
+                );
+              })}
           </div>
 
           {report.faultDiagnoses.length > 0 && (
