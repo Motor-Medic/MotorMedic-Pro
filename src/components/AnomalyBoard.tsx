@@ -6,6 +6,7 @@ import {
   type AnomalyBoardItem,
   type AnomalySeverityBucket
 } from "../lib/anomalyBoard";
+import { MissingRow, RecordedChip, ValueCard } from "./McaResultsDashboard";
 
 const INPUT =
   "min-h-[36px] rounded-lg bg-slate-950 border border-slate-700 px-2.5 text-xs text-slate-100 focus:outline-none focus:border-[#FFC700]/70";
@@ -155,17 +156,12 @@ export default function AnomalyBoard() {
           </button>
         </div>
       ) : !board || board.empty ? (
-        <div className="rounded-xl border border-slate-800 bg-slate-950/50 p-10 text-center">
-          <BellRing className="h-8 w-8 text-slate-600 mx-auto mb-3" />
-          <p className="text-sm font-semibold text-slate-300">
-            No open anomalies recorded for this tenant yet.
-          </p>
-          <p className="text-xs text-slate-500 mt-1 max-w-md mx-auto">
-            The board only shows anomalies opened in the signed-in tenant's
-            session. It will populate when a diagnostics run records a fault
-            that opens an alert.
-          </p>
-        </div>
+        <MissingRow
+          icon="🔔"
+          label="No open anomalies recorded for this tenant yet"
+          missing="none — honest zero-anomaly state"
+          note="The board only shows anomalies opened in the signed-in tenant's session. It will populate when a diagnostics run records a fault that opens an alert."
+        />
       ) : (
         <>
           <section className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
@@ -308,8 +304,12 @@ export default function AnomalyBoard() {
               <tbody>
                 {filtered.length === 0 ? (
                   <tr>
-                    <td colSpan={8} className="px-3 py-8 text-center text-slate-500 text-sm">
-                      No open anomalies match these filters.
+                    <td colSpan={8} className="px-3 py-8 text-center">
+                      <MissingRow
+                        icon="⚠️"
+                        label="No open anomalies match these filters"
+                        missing="severity / module / days-open / work-order / opened fields not recorded by current filter set"
+                      />
                     </td>
                   </tr>
                 ) : grouped ? (
@@ -321,6 +321,7 @@ export default function AnomalyBoard() {
                           className="px-3 py-2 text-[10px] font-bold uppercase tracking-widest text-slate-400"
                         >
                           {label} &middot; {items.length}
+                          <RecordedChip present={items.length} required={filtered.length} />
                         </td>
                       </tr>
                       {items.map((item) => (
