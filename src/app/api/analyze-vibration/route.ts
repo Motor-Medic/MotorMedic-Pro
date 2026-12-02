@@ -22,6 +22,11 @@ import {
   jsonResponseBody
 } from "../../../lib/safeApiJson";
 import { tenantIdFromNextRequest } from "../../../lib/auth/tenantFromRequest";
+import {
+  aiPerTenantLimiter,
+  checkDailyTokenQuota,
+  recordTokenUsage
+} from "../../../lib/secRateLimit";
 
 export const maxDuration = 60;
 export const dynamic = "force-dynamic";
@@ -72,8 +77,31 @@ export async function POST(req: Request) {
     );
   }
 
+  // SEC-3: per-tenant rate limit + daily AI token quota before provider call.
+  const rateDecision = aiPerTenantLimiter.check(`tenant:${tenantId}`);
+  if (!rateDecision.allowed) {
+    const retryAfterSec = Math.ceil(rateDecision.retryAfterMs / 1000);
+    return new Response(
+      JSON.stringify({ error: "Rate limit exceeded", code: "RATE_LIMITED", retryAfterSec }),
+      { status: 429, headers: { "Content-Type": "application/json", "Retry-After": String(retryAfterSec) } }
+    );
+  }
+  const quota = await checkDailyTokenQuota(tenantId);
+  if (!quota.allowed) {
+    const retryAfterSec = Math.ceil(quota.retryAfterMs / 1000);
+    return new Response(
+      JSON.stringify({ error: "daily AI quota reached", code: "DAILY_AI_QUOTA_REACHED", retryAfterSec }),
+      { status: 429, headers: { "Content-Type": "application/json", "Retry-After": String(retryAfterSec) } }
+    );
+  }
+
   try {
     const result = await runConsensusVibrationAnalysis(body);
+    if (result.success === true) {
+      await recordTokenUsage(tenantId, 1000).catch(() => {
+        /* best-effort */
+      });
+    }
 
     if (result.success === false) {
       logPipelineFail(

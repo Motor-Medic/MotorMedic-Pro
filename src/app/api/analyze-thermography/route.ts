@@ -8,6 +8,11 @@ import { ANALYZE_THERMOGRAPHY_API_PATH } from "../../../lib/thermographyAnalysis
 import { runThermographyAnalysis } from "../../../lib/thermographyAnalysisEngine";
 import type { AnalyzeThermographyRequest } from "../../../lib/thermographyAnalysis";
 import { tenantIdFromNextRequest } from "../../../lib/auth/tenantFromRequest";
+import {
+  aiPerTenantLimiter,
+  checkDailyTokenQuota,
+  recordTokenUsage
+} from "../../../lib/secRateLimit";
 
 export const runtime = "nodejs";
 export { ANALYZE_THERMOGRAPHY_API_PATH };
@@ -63,7 +68,30 @@ export async function POST(req: Request) {
     );
   }
 
+  // SEC-3: per-tenant rate limit + daily AI token quota before provider call.
+  const rateDecision = aiPerTenantLimiter.check(`tenant:${tenantId}`);
+  if (!rateDecision.allowed) {
+    const retryAfterSec = Math.ceil(rateDecision.retryAfterMs / 1000);
+    return new Response(
+      JSON.stringify({ error: "Rate limit exceeded", code: "RATE_LIMITED", retryAfterSec }),
+      { status: 429, headers: { "Content-Type": "application/json", "Retry-After": String(retryAfterSec) } }
+    );
+  }
+  const quota = await checkDailyTokenQuota(tenantId);
+  if (!quota.allowed) {
+    const retryAfterSec = Math.ceil(quota.retryAfterMs / 1000);
+    return new Response(
+      JSON.stringify({ error: "daily AI quota reached", code: "DAILY_AI_QUOTA_REACHED", retryAfterSec }),
+      { status: 429, headers: { "Content-Type": "application/json", "Retry-After": String(retryAfterSec) } }
+    );
+  }
+
   const outcome = await runThermographyAnalysis(body);
+  if (outcome.success === true) {
+    await recordTokenUsage(tenantId, 1000).catch(() => {
+      /* best-effort */
+    });
+  }
 
   if (outcome.success === false) {
     return jsonResponse(
