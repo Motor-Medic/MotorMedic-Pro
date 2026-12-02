@@ -21,6 +21,7 @@ import {
   buildAnalyzeVibrationSuccessBody,
   jsonResponseBody
 } from "../../../lib/safeApiJson";
+import { tenantIdFromNextRequest } from "../../../lib/auth/tenantFromRequest";
 
 export const maxDuration = 60;
 export const dynamic = "force-dynamic";
@@ -52,6 +53,24 @@ export async function POST(req: Request) {
 
   logPayloadSize("analyze-vibration-next", body.imageBase64);
   logPipelineSend("analyze-vibration-next");
+
+  // SEC-2: require an authenticated session; the tenant id is derived
+  // server-side from the session cookie only — never from the client.
+  // Reject anonymous requests with 401 before any provider call or DB access.
+  const tenantId = await tenantIdFromNextRequest(req);
+  if (tenantId == null) {
+    logPipelineFail("analyze-vibration-next:auth", startTime, new Error("NO_SESSION"));
+    return jsonResponseBody(
+      {
+        success: false,
+        errorType: "UNAUTHENTICATED",
+        error: "Authentication required",
+        message: "Authentication required",
+        code: "NO_SESSION"
+      },
+      401
+    );
+  }
 
   try {
     const result = await runConsensusVibrationAnalysis(body);

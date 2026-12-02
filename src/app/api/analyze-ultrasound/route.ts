@@ -7,6 +7,7 @@
 import { ANALYZE_ULTRASOUND_API_PATH } from "../../../lib/ultrasoundAnalysis";
 import { runUltrasoundAnalysis } from "../../../lib/ultrasoundAnalysisEngine";
 import type { AnalyzeUltrasoundRequest } from "../../../lib/ultrasoundAnalysis";
+import { tenantIdFromNextRequest } from "../../../lib/auth/tenantFromRequest";
 
 export const runtime = "nodejs";
 export { ANALYZE_ULTRASOUND_API_PATH };
@@ -24,6 +25,17 @@ export async function POST(req: Request) {
     body = (await req.json()) as AnalyzeUltrasoundRequest;
   } catch {
     return jsonResponse({ error: "Invalid JSON request body." }, 400);
+  }
+
+  // SEC-2: require an authenticated session; the tenant id is derived
+  // server-side from the session cookie only — never from the client.
+  // Reject anonymous requests with 401 before any provider call or DB access.
+  const tenantId = await tenantIdFromNextRequest(req);
+  if (tenantId == null) {
+    return jsonResponse(
+      { error: "Authentication required", code: "NO_SESSION" },
+      401
+    );
   }
 
   const outcome = await runUltrasoundAnalysis(body);
