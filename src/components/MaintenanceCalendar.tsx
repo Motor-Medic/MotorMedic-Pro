@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { Loader2, Sparkles, Zap } from "lucide-react";
+import { MissingRow, RecordedChip, ValueCard } from "./McaResultsDashboard";
 import { fetchAlerts, fetchAnalysisResults, type SavedAlert, type SavedAnalysisResult } from "../lib/analysisPersistence";
 import RouteCadenceSection from "./planning/RouteCadenceSection";
 import WorkOrderVerificationSection from "./planning/WorkOrderVerificationSection";
@@ -593,17 +594,35 @@ export default function MaintenanceCalendar({
       )}
 
       {!loading && events.length === 0 && (
-        <section className={`${CARD} mb-6 text-center py-16 px-4`}>
+        <section className={`${CARD} mb-6`}>
           {fetchFailed ? (
-            <p className="text-sm text-amber-400">alerts unavailable - fetch failed</p>
+            <MissingRow
+              icon="⚠️"
+              label="alerts unavailable - fetch failed"
+              missing="saved alerts, action plans and sign-offs (reload to retry)"
+              value="not recorded"
+            />
           ) : (
-            <>
-              <p className="text-sm font-semibold text-slate-300 mb-1">No maintenance events on file.</p>
-              <p className="text-xs text-slate-500 max-w-md mx-auto">
-                Saved diagnostics alerts, engineer sign-offs, and action-plan recommendations will
-                appear here once recorded.
-              </p>
-            </>
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-[10px] font-bold uppercase tracking-widest text-slate-500">
+                  Scheduled events
+                </p>
+                <RecordedChip present={0} required={3} />
+              </div>
+              <MissingRow
+                icon="📭"
+                label="No maintenance events on file"
+                missing="saved diagnostics alerts, engineer sign-offs, and action-plan recommendations"
+                value="not recorded"
+                note="Appear here once recorded."
+              />
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <ValueCard label="Alerts" value="0" unit="recorded" />
+                <ValueCard label="Action plans" value="0" unit="recorded" />
+                <ValueCard label="Sign-offs" value="0" unit="recorded" />
+              </div>
+            </div>
           )}
         </section>
       )}
@@ -837,30 +856,56 @@ export default function MaintenanceCalendar({
 
       {/* ===== TAB 2: RESOURCE & SKILLS ===== */}
       {activeCalTab === 2 && (
-        <section className={`${CARD} mb-6 text-center py-16 px-4`}>
-          <p className="text-sm font-semibold text-slate-300 mb-1">No technician workload data.</p>
-          <p className="text-xs text-slate-500 max-w-md mx-auto">
-            Resource scheduling requires work-order assignees from your CMMS. Events on the Schedule
-            tab show saved alerts and action plans only.
-          </p>
+        <section className={`${CARD} mb-6 space-y-2`}>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-[10px] font-bold uppercase tracking-widest text-slate-500">
+              Resource &amp; Skills
+            </p>
+            <RecordedChip present={0} required={1} />
+          </div>
+          <MissingRow
+            icon="👷"
+            label="No technician workload data"
+            missing="work-order assignees from your CMMS"
+            value="not recorded"
+            note="Events on the Schedule tab show saved alerts and action plans only."
+          />
         </section>
       )}
 
       {activeCalTab === 3 && (
-        <section className={`${CARD} mb-6 text-center py-16 px-4`}>
-          <p className="text-sm font-semibold text-slate-300 mb-1">No parts reservations on file.</p>
-          <p className="text-xs text-slate-500 max-w-md mx-auto">
-            Parts kitting links to work orders once CMMS integration is connected.
-          </p>
+        <section className={`${CARD} mb-6 space-y-2`}>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-[10px] font-bold uppercase tracking-widest text-slate-500">
+              Parts &amp; Downtime
+            </p>
+            <RecordedChip present={0} required={1} />
+          </div>
+          <MissingRow
+            icon="📦"
+            label="No parts reservations on file"
+            missing="work-order-linked parts kitting"
+            value="not recorded"
+            note="Parts kitting links to work orders once CMMS integration is connected."
+          />
         </section>
       )}
 
       {activeCalTab === 4 && (
-        <section className={`${CARD} mb-6 text-center py-16 px-4`}>
-          <p className="text-sm font-semibold text-slate-300 mb-1">No PM/PdM templates saved.</p>
-          <p className="text-xs text-slate-500 max-w-md mx-auto">
-            Template studio will populate when recurring routes are configured in your CMMS.
-          </p>
+        <section className={`${CARD} mb-6 space-y-2`}>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-[10px] font-bold uppercase tracking-widest text-slate-500">
+              PM/PdM Templates
+            </p>
+            <RecordedChip present={0} required={1} />
+          </div>
+          <MissingRow
+            icon="📋"
+            label="No PM/PdM templates saved"
+            missing="recurring routes configured in your CMMS"
+            value="not recorded"
+            note="Template studio will populate when recurring routes are configured."
+          />
         </section>
       )}
     </div>
