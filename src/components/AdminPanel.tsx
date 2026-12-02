@@ -14,6 +14,7 @@ import {
   FREQUENCY_DISPLAY_OPTIONS,
   VELOCITY_DISPLAY_OPTIONS
 } from "../lib/vibration/units";
+import { MissingRow, RecordedChip, ValueCard } from "./reports/fusionPrimitives";
 
 interface Company {
   id: number;
@@ -522,11 +523,17 @@ export default function AdminPanel({
           >
             {/* Left Column: Form */}
             <div className="lg:col-span-2 space-y-6">
-              <div className="bg-slate-900/40 border border-slate-900 rounded-2xl p-6 space-y-5">
-                <h3 className="text-sm font-bold text-slate-200 uppercase tracking-widest flex items-center gap-2">
-                  <Building className="w-4.5 h-4.5 text-yellow-400" />
-                  Subscription Allocation
-                </h3>
+              <div className="bg-slate-900/40 border border-slate-900 rounded-2xl p-5 space-y-4">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-sm font-bold text-slate-200 uppercase tracking-widest flex items-center gap-2">
+                    <Building className="w-4.5 h-4.5 text-yellow-400" />
+                    Subscription Allocation
+                  </h3>
+                  <RecordedChip n={companies.length > 0 ? 2 : 0} m={2} />
+                </div>
+                <p className="text-[10px] text-slate-500 font-mono">
+                  scope: tenant · last changed: not recorded
+                </p>
 
                 {/* Select Company */}
                 <div className="space-y-1.5">
@@ -570,7 +577,14 @@ export default function AdminPanel({
                 <div className="p-3 bg-yellow-400/5 border border-yellow-400/10 rounded-xl flex items-start gap-2.5 text-yellow-100 text-xs">
                   <Info className="w-4 h-4 text-yellow-400 mt-0.5 shrink-0" />
                   <div className="space-y-1">
-                    <span className="font-bold">{currentPlanMeta.title} active</span>
+                    <span className="font-bold flex flex-wrap items-center gap-2">
+                      {currentPlanMeta.title} active
+                      {!companyBillingData?.subscription_plan && (
+                        <span className="rounded border border-amber-400/40 bg-amber-400/10 px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase tracking-wider text-amber-300">
+                          default score · plan not recorded
+                        </span>
+                      )}
+                    </span>
                     <p className="text-[11px] text-slate-400 leading-normal">{currentPlanMeta.desc}</p>
                   </div>
                 </div>
@@ -591,24 +605,27 @@ export default function AdminPanel({
 
               {/* SLICE-H2 - Display units (presentation only) */}
               <div
-                className="bg-slate-900/40 border border-slate-900 rounded-2xl p-6 space-y-5"
+                className="bg-slate-900/40 border border-slate-900 rounded-2xl p-5 space-y-4"
                 id="admin-display-units-section"
               >
-                <div>
-                  <h3 className="text-sm font-bold text-slate-200 uppercase tracking-widest flex items-center gap-2">
-                    <Sliders className="w-4.5 h-4.5 text-yellow-400" />
-                    Display Units
-                  </h3>
-                  <p className="text-[11px] text-slate-400 mt-1">
-                    Presentation only for the signed-in tenant. Readings stay stored
-                    and classified in canonical mm/s RMS, g and Hz.
-                  </p>
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <h3 className="text-sm font-bold text-slate-200 uppercase tracking-widest flex items-center gap-2">
+                      <Sliders className="w-4.5 h-4.5 text-yellow-400" />
+                      Display Units
+                    </h3>
+                    <p className="text-[10px] text-slate-500 font-mono mt-1">
+                      scope: tenant · last changed: not recorded
+                    </p>
+                  </div>
+                  <RecordedChip n={displayUnitsLoading ? 0 : 3} m={3} />
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                  <div className="space-y-1.5">
-                    <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div className="rounded-lg border border-white/10 bg-slate-950/40 px-3 py-2 space-y-1.5">
+                    <label className="flex items-center justify-between text-[10px] font-bold text-slate-400 uppercase tracking-wider">
                       Velocity
+                      <span className="text-[9px] text-slate-600 font-mono normal-case">tenant</span>
                     </label>
                     <select
                       value={displayUnits.velocity}
@@ -619,7 +636,7 @@ export default function AdminPanel({
                         })
                       }
                       disabled={displayUnitsLoading}
-                      className="w-full bg-slate-950 border border-slate-800 hover:border-slate-700 text-slate-100 text-xs font-semibold rounded-xl px-3.5 py-2.5 focus:outline-none focus:ring-1 focus:ring-yellow-400/30 cursor-pointer disabled:opacity-50"
+                      className="w-full bg-slate-950 border border-slate-800 hover:border-slate-700 text-slate-100 text-xs font-semibold rounded-lg px-2.5 py-1.5 focus:outline-none focus:ring-1 focus:ring-yellow-400/30 cursor-pointer disabled:opacity-50"
                       id="admin-units-velocity"
                     >
                       {VELOCITY_DISPLAY_OPTIONS.map((unit) => (
@@ -630,9 +647,10 @@ export default function AdminPanel({
                     </select>
                   </div>
 
-                  <div className="space-y-1.5">
-                    <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
+                  <div className="rounded-lg border border-white/10 bg-slate-950/40 px-3 py-2 space-y-1.5">
+                    <label className="flex items-center justify-between text-[10px] font-bold text-slate-400 uppercase tracking-wider">
                       Acceleration
+                      <span className="text-[9px] text-slate-600 font-mono normal-case">tenant</span>
                     </label>
                     <select
                       value={displayUnits.acceleration}
@@ -643,7 +661,7 @@ export default function AdminPanel({
                         })
                       }
                       disabled={displayUnitsLoading}
-                      className="w-full bg-slate-950 border border-slate-800 hover:border-slate-700 text-slate-100 text-xs font-semibold rounded-xl px-3.5 py-2.5 focus:outline-none focus:ring-1 focus:ring-yellow-400/30 cursor-pointer disabled:opacity-50"
+                      className="w-full bg-slate-950 border border-slate-800 hover:border-slate-700 text-slate-100 text-xs font-semibold rounded-lg px-2.5 py-1.5 focus:outline-none focus:ring-1 focus:ring-yellow-400/30 cursor-pointer disabled:opacity-50"
                       id="admin-units-acceleration"
                     >
                       {ACCELERATION_DISPLAY_OPTIONS.map((unit) => (
@@ -654,9 +672,10 @@ export default function AdminPanel({
                     </select>
                   </div>
 
-                  <div className="space-y-1.5">
-                    <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
+                  <div className="rounded-lg border border-white/10 bg-slate-950/40 px-3 py-2 space-y-1.5">
+                    <label className="flex items-center justify-between text-[10px] font-bold text-slate-400 uppercase tracking-wider">
                       Frequency
+                      <span className="text-[9px] text-slate-600 font-mono normal-case">tenant</span>
                     </label>
                     <select
                       value={displayUnits.frequency}
@@ -667,7 +686,7 @@ export default function AdminPanel({
                         })
                       }
                       disabled={displayUnitsLoading}
-                      className="w-full bg-slate-950 border border-slate-800 hover:border-slate-700 text-slate-100 text-xs font-semibold rounded-xl px-3.5 py-2.5 focus:outline-none focus:ring-1 focus:ring-yellow-400/30 cursor-pointer disabled:opacity-50"
+                      className="w-full bg-slate-950 border border-slate-800 hover:border-slate-700 text-slate-100 text-xs font-semibold rounded-lg px-2.5 py-1.5 focus:outline-none focus:ring-1 focus:ring-yellow-400/30 cursor-pointer disabled:opacity-50"
                       id="admin-units-frequency"
                     >
                       {FREQUENCY_DISPLAY_OPTIONS.map((unit) => (
@@ -679,16 +698,16 @@ export default function AdminPanel({
                   </div>
                 </div>
 
-                <div className="p-3 bg-slate-950/40 border border-slate-900 rounded-xl text-[11px] text-slate-400">
+                <p className="text-[10px] text-slate-500 leading-snug">
                   Frequency orders need a recorded running speed. Without RPM the
                   Trend Analyzer falls back to Hz and shows a hint instead of guessing.
-                </div>
+                </p>
 
                 {displayUnitsError && (
                   <p className="text-xs text-amber-400">{displayUnitsError}</p>
                 )}
 
-                <div className="pt-2">
+                <div className="pt-1">
                   <button
                     onClick={() => void handleSaveDisplayUnits()}
                     disabled={isSavingUnits || displayUnitsLoading}
@@ -703,17 +722,21 @@ export default function AdminPanel({
 
               {/* USERS-1 - Users & Invites */}
               <div
-                className="bg-slate-900/40 border border-slate-900 rounded-2xl p-6 space-y-5"
+                className="bg-slate-900/40 border border-slate-900 rounded-2xl p-5 space-y-4"
                 id="admin-users-invites-section"
               >
-                <div className="flex items-center justify-between">
-                  <div>
-                    <h3 className="text-sm font-bold text-slate-200 uppercase tracking-widest flex items-center gap-2">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <h3 className="text-sm font-bold text-slate-200 uppercase tracking-widest flex flex-wrap items-center gap-2">
                       <Users className="w-4.5 h-4.5 text-yellow-400" />
                       Users &amp; Invites
+                      <RecordedChip
+                        n={(users.length > 0 ? 1 : 0) + (pendingInvites.length > 0 ? 1 : 0)}
+                        m={2}
+                      />
                     </h3>
-                    <p className="text-[11px] text-slate-400 mt-1">
-                      Everyone here belongs to the signed-in tenant only.
+                    <p className="text-[10px] text-slate-500 font-mono mt-1">
+                      scope: tenant · last changed: not recorded
                     </p>
                   </div>
                   <button
@@ -730,35 +753,52 @@ export default function AdminPanel({
                   <table className="w-full text-left text-xs border-collapse">
                     <thead>
                       <tr className="border-b border-slate-800 text-slate-400 font-bold font-mono text-[10px] uppercase tracking-wider">
-                        <th className="pb-3 pt-1 pl-2">Email</th>
-                        <th className="pb-3 pt-1">Role</th>
-                        <th className="pb-3 pt-1">Status</th>
-                        <th className="pb-3 pt-1 pr-2 text-right">Actions</th>
+                        <th className="pb-2 pt-1 pl-2">Email</th>
+                        <th className="pb-2 pt-1">Role</th>
+                        <th className="pb-2 pt-1">Status</th>
+                        <th className="pb-2 pt-1 pr-2 text-right">Actions</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-850/40">
                       {isLoadingUsers ? (
                         <tr>
-                          <td colSpan={4} className="py-6 text-center text-slate-500 font-mono text-[11px]">
+                          <td colSpan={4} className="py-4 text-center text-slate-500 font-mono text-[11px]">
                             Loading users...
                           </td>
                         </tr>
                       ) : users.length === 0 ? (
                         <tr>
-                          <td colSpan={4} className="py-6 text-center text-slate-500 font-mono text-[11px]">
-                            No workers have accepted an invite yet. Invite one by email to get started.
+                          <td colSpan={4} className="py-2">
+                            <MissingRow
+                              label="Tenant users"
+                              missing={["accepted invite"]}
+                              honestStatement="not recorded — no worker has accepted an invite yet"
+                            />
                           </td>
                         </tr>
                       ) : (
                         users.map((u) => (
                           <tr key={u.id} className="text-slate-300 hover:bg-slate-900/10">
-                            <td className="py-3 pl-2">
-                              <div className="font-mono text-[11px] text-slate-200">
-                                {u.email || "No email on file"}
+                            <td className="py-2 pl-2">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="font-mono text-[11px] text-slate-200">
+                                  {u.email || "No email on file"}
+                                </span>
+                                <span className="rounded border border-slate-700 bg-slate-800/60 px-1 py-px font-mono text-[8px] font-bold uppercase tracking-wider text-slate-400">
+                                  user
+                                </span>
                               </div>
-                              <div className="text-[10px] text-slate-500">{u.username}</div>
+                              <div className="text-[10px] text-slate-500">
+                                {u.username}
+                                <span className="font-mono text-slate-600">
+                                  {" · last changed: "}
+                                  {u.created_at
+                                    ? new Date(u.created_at).toLocaleString()
+                                    : "not recorded"}
+                                </span>
+                              </div>
                             </td>
-                            <td className="py-3">
+                            <td className="py-2">
                               {mayManageUsers ? (
                                 <select
                                   value={String(u.role || "plant-engineer")}
@@ -781,7 +821,7 @@ export default function AdminPanel({
                                 </span>
                               )}
                             </td>
-                            <td className="py-3">
+                            <td className="py-2">
                               <span
                                 className={`px-2 py-0.5 rounded-full text-[9px] font-bold border uppercase tracking-wider ${
                                   u.is_disabled
@@ -792,7 +832,7 @@ export default function AdminPanel({
                                 {u.status || (u.is_disabled ? "Disabled" : "Active")}
                               </span>
                             </td>
-                            <td className="py-3 pr-2 text-right">
+                            <td className="py-2 pr-2 text-right">
                               <button
                                 onClick={() => void handleToggleUser(u)}
                                 className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[10px] font-bold border transition-all cursor-pointer ${
@@ -818,7 +858,7 @@ export default function AdminPanel({
                   </table>
                 </div>
 
-                <div className="pt-2 border-t border-slate-900 space-y-3">
+                <div className="pt-2 border-t border-slate-900 space-y-2">
                   <div className="flex items-center justify-between gap-3">
                     <h4 className="text-[10px] font-bold text-slate-400 uppercase tracking-widest flex items-center gap-2">
                       <Mail className="w-3.5 h-3.5 text-yellow-400" />
@@ -832,9 +872,13 @@ export default function AdminPanel({
                     </button>
                   </div>
                   {pendingInvites.length === 0 ? (
-                    <p className="text-[11px] text-slate-500 font-mono" id="admin-pending-invites-empty">
-                      No pending invites. Invite a worker by email to get started.
-                    </p>
+                    <div id="admin-pending-invites-empty">
+                      <MissingRow
+                        label="Pending invites"
+                        missing={["invite email"]}
+                        honestStatement="not recorded — no pending invites for this tenant"
+                      />
+                    </div>
                   ) : (
                     <div className="overflow-x-auto">
                       <table className="w-full text-left text-[11px] border-collapse">
@@ -850,20 +894,27 @@ export default function AdminPanel({
                         <tbody className="divide-y divide-slate-900">
                           {pendingInvites.map((invite) => (
                             <tr key={invite.id} className="text-slate-300">
-                              <td className="py-2.5 pl-2 font-mono text-slate-200">
-                                {invite.email}
+                              <td className="py-2 pl-2">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span className="font-mono text-slate-200">
+                                    {invite.email}
+                                  </span>
+                                  <span className="rounded border border-slate-700 bg-slate-800/60 px-1 py-px font-mono text-[8px] font-bold uppercase tracking-wider text-slate-400">
+                                    invite
+                                  </span>
+                                </div>
                               </td>
-                              <td className="py-2.5 text-slate-400 font-mono whitespace-nowrap">
+                              <td className="py-2 text-slate-400 font-mono whitespace-nowrap">
                                 {invite.sent_at
                                   ? new Date(invite.sent_at).toLocaleString()
-                                  : "-"}
+                                  : "not recorded"}
                               </td>
-                              <td className="py-2.5 text-slate-400 font-mono whitespace-nowrap">
+                              <td className="py-2 text-slate-400 font-mono whitespace-nowrap">
                                 {invite.expires_at
                                   ? new Date(invite.expires_at).toLocaleString()
-                                  : "-"}
+                                  : "not recorded"}
                               </td>
-                              <td className="py-2.5">
+                              <td className="py-2">
                                 <span
                                   className={`px-2 py-0.5 rounded-full text-[9px] font-bold border uppercase tracking-wider ${
                                     invite.status === "failed"
@@ -874,7 +925,7 @@ export default function AdminPanel({
                                   {invite.status || "pending"}
                                 </span>
                               </td>
-                              <td className="py-2.5 pr-2 text-right whitespace-nowrap">
+                              <td className="py-2 pr-2 text-right whitespace-nowrap">
                                 <button
                                   onClick={() => void handleResendInvite(invite)}
                                   className="inline-flex items-center gap-1 px-2 py-1 mr-1 rounded-lg text-[10px] font-bold text-yellow-300 bg-yellow-400/10 border border-yellow-400/20 hover:bg-yellow-400/20"
@@ -948,16 +999,18 @@ export default function AdminPanel({
             className="space-y-6"
             id="admin-notifications-section"
           >
-            <div className="bg-slate-900/40 border border-slate-900 rounded-2xl p-6 space-y-4">
-              <div>
-                <h3 className="text-sm font-bold text-slate-200 uppercase tracking-widest flex items-center gap-2">
-                  <Mail className="w-4.5 h-4.5 text-yellow-400" />
-                  Alert Recipients
-                </h3>
-                <p className="text-[11px] text-slate-400 mt-1">
-                  Every high-severity alert sends one email to each address in
-                  this tenant. Recipients are tenant-scoped from the session.
-                </p>
+            <div className="bg-slate-900/40 border border-slate-900 rounded-2xl p-5 space-y-3">
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-bold text-slate-200 uppercase tracking-widest flex flex-wrap items-center gap-2">
+                    <Mail className="w-4.5 h-4.5 text-yellow-400" />
+                    Alert Recipients
+                    <RecordedChip n={alertRecipients.length > 0 ? 1 : 0} m={1} />
+                  </h3>
+                  <p className="text-[10px] text-slate-500 font-mono mt-1">
+                    scope: tenant · last changed: not recorded
+                  </p>
+                </div>
               </div>
 
               <form
@@ -969,13 +1022,13 @@ export default function AdminPanel({
                   value={newRecipientEmail}
                   onChange={(e) => setNewRecipientEmail(e.target.value)}
                   placeholder="reliability-lead@example.com"
-                  className="flex-1 bg-slate-950 border border-slate-800 text-slate-100 text-xs rounded-xl px-3.5 py-2.5 focus:outline-none focus:ring-1 focus:ring-yellow-400/30"
+                  className="flex-1 bg-slate-950 border border-slate-800 text-slate-100 text-xs rounded-xl px-3.5 py-2 focus:outline-none focus:ring-1 focus:ring-yellow-400/30"
                   id="alert-recipient-email-input"
                 />
                 <button
                   type="submit"
                   disabled={isAddingRecipient}
-                  className="px-4 py-2.5 bg-yellow-400 hover:bg-yellow-300 text-slate-950 rounded-xl text-xs font-bold disabled:opacity-50"
+                  className="px-4 py-2 bg-yellow-400 hover:bg-yellow-300 text-slate-950 rounded-xl text-xs font-bold disabled:opacity-50"
                   id="alert-recipient-add-btn"
                 >
                   {isAddingRecipient ? "Adding..." : "Add Recipient"}
@@ -983,24 +1036,39 @@ export default function AdminPanel({
               </form>
 
               {alertRecipients.length === 0 ? (
-                <p className="text-[11px] text-slate-500 font-mono">
-                  No alert recipients configured for this tenant.
-                </p>
+                <MissingRow
+                  label="Alert recipients"
+                  missing={["recipient email"]}
+                  honestStatement="not configured — no alert recipients for this tenant"
+                />
               ) : (
-                <ul className="divide-y divide-slate-900 rounded-xl border border-slate-900 overflow-hidden">
+                <ul className="divide-y divide-white/10 rounded-lg border border-white/10 bg-slate-950/40 overflow-hidden">
                   {alertRecipients.map((recipient) => (
                     <li
                       key={recipient.id}
-                      className="flex items-center justify-between gap-3 px-4 py-3 bg-slate-950/40 text-xs"
+                      className="flex items-center justify-between gap-3 px-3 py-2 text-xs"
                     >
-                      <span className="font-mono text-slate-200">
-                        {recipient.email}
-                      </span>
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-mono text-slate-200 truncate">
+                            {recipient.email}
+                          </span>
+                          <span className="rounded border border-slate-700 bg-slate-800/60 px-1 py-px font-mono text-[8px] font-bold uppercase tracking-wider text-slate-400">
+                            tenant
+                          </span>
+                        </div>
+                        <span className="font-mono text-[10px] text-slate-500">
+                          last changed:{" "}
+                          {recipient.created_at
+                            ? new Date(recipient.created_at).toLocaleString()
+                            : "not recorded"}
+                        </span>
+                      </div>
                       <button
                         onClick={() =>
                           void handleRemoveAlertRecipient(recipient.id)
                         }
-                        className="text-red-400 hover:text-red-300 font-semibold"
+                        className="text-red-400 hover:text-red-300 font-semibold text-[11px] shrink-0"
                         id={`alert-recipient-remove-${recipient.id}`}
                       >
                         Remove
@@ -1011,15 +1079,16 @@ export default function AdminPanel({
               )}
             </div>
 
-            <div className="bg-slate-900/40 border border-slate-900 rounded-2xl p-6 space-y-4">
+            <div className="bg-slate-900/40 border border-slate-900 rounded-2xl p-5 space-y-3">
               <div className="flex items-center justify-between gap-3">
                 <div>
-                  <h3 className="text-sm font-bold text-slate-200 uppercase tracking-widest flex items-center gap-2">
+                  <h3 className="text-sm font-bold text-slate-200 uppercase tracking-widest flex flex-wrap items-center gap-2">
                     <Bell className="w-4.5 h-4.5 text-yellow-400" />
                     Notification Audit Trail
+                    <RecordedChip n={notificationRows.length > 0 ? 1 : 0} m={1} />
                   </h3>
-                  <p className="text-[11px] text-slate-400 mt-1">
-                    Failed and skipped sends are shown explicitly - never silent.
+                  <p className="text-[10px] text-slate-500 font-mono mt-1">
+                    scope: tenant · failed and skipped sends are never silent
                   </p>
                 </div>
                 <button
@@ -1033,9 +1102,11 @@ export default function AdminPanel({
               {isLoadingNotifications ? (
                 <p className="text-[11px] text-slate-500 font-mono">Loading...</p>
               ) : notificationRows.length === 0 ? (
-                <p className="text-[11px] text-slate-500 font-mono">
-                  No notification rows yet.
-                </p>
+                <MissingRow
+                  label="Notification audit"
+                  missing={["send record"]}
+                  honestStatement="not recorded — no notification rows yet"
+                />
               ) : (
                 <div className="overflow-x-auto">
                   <table className="w-full text-left text-[11px]" id="notification-audit-table">
@@ -1055,7 +1126,7 @@ export default function AdminPanel({
                           <td className="py-2 pr-3 text-slate-400 font-mono whitespace-nowrap">
                             {row.created_at
                               ? new Date(row.created_at).toLocaleString()
-                              : "-"}
+                              : "not recorded"}
                           </td>
                           <td className="py-2 pr-3 text-slate-300 font-mono">
                             {row.channel}
@@ -1064,7 +1135,7 @@ export default function AdminPanel({
                             {row.kind}
                           </td>
                           <td className="py-2 pr-3 text-slate-400 font-mono">
-                            {row.recipient_email || "-"}
+                            {row.recipient_email || "not recorded"}
                           </td>
                           <td className="py-2 pr-3">
                             <span
@@ -1101,10 +1172,12 @@ export default function AdminPanel({
             id="admin-billing-section"
           >
             {/* Subscription Status Display Card */}
-            <div className="bg-slate-900/40 border border-slate-900 rounded-2xl p-6 space-y-6" id="square-billing-summary-widget">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-900/60 pb-5">
-                <div className="space-y-1">
-                  <span className="text-[10px] font-bold text-slate-500 uppercase tracking-widest font-mono">Current Status</span>
+            <div className="bg-slate-900/40 border border-slate-900 rounded-2xl p-5 space-y-4" id="square-billing-summary-widget">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-900/60 pb-3">
+                <div className="space-y-0.5">
+                  <span className="text-[10px] font-bold text-slate-500 uppercase tracking-widest font-mono">
+                    Current Status · scope: tenant
+                  </span>
                   <h3 className="text-sm font-bold text-slate-200">Organization Plan Details</h3>
                 </div>
                 {companyBillingData?.square_customer_id && (
@@ -1114,54 +1187,71 @@ export default function AdminPanel({
                 )}
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-6">
-                {/* Plan Info */}
-                <div className="space-y-1.5 bg-slate-950/40 p-4 rounded-xl border border-slate-900/50">
-                  <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Plan Name</span>
-                  <p className="text-xs font-extrabold text-white">
-                    {companyBillingData?.subscription_plan === "vibration_only" && "Starter (Vibration Only)"}
-                    {companyBillingData?.subscription_plan === "vibration_ir" && "Professional (Vibration + IR)"}
-                    {companyBillingData?.subscription_plan === "full_suite" && "Enterprise (Full Suite)"}
-                    {companyBillingData?.subscription_plan === "ir_only" && "IR Only"}
-                    {companyBillingData?.subscription_plan === "custom" && "Custom Plan"}
-                    {!companyBillingData?.subscription_plan && "Starter (Vibration Only)"}
-                  </p>
-                  <p className="text-[10px] text-slate-500 font-medium">Mapped key: {companyBillingData?.subscription_plan || "vibration_only"}</p>
-                </div>
-
-                {/* Status Info */}
-                <div className="space-y-1.5 bg-slate-950/40 p-4 rounded-xl border border-slate-900/50">
-                  <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Payment Status</span>
-                  <div className="flex items-center gap-2">
-                    <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[9px] font-bold uppercase tracking-wider ${
-                      companyBillingData?.subscription_status === "active" 
-                        ? "bg-emerald-500/10 border border-emerald-500/20 text-emerald-400"
-                        : companyBillingData?.subscription_status === "past_due"
-                        ? "bg-rose-500/10 border border-rose-500/20 text-rose-400"
-                        : "bg-slate-800 text-slate-400 border border-slate-700"
-                    }`}>
-                      {companyBillingData?.subscription_status ? companyBillingData.subscription_status.toUpperCase() : "NO ACTIVE SUBSCRIPTION"}
-                    </span>
-                  </div>
-                  <p className="text-[10px] text-slate-500 font-medium">Billed through Square</p>
-                </div>
-
-                {/* Next Billing Date */}
-                <div className="space-y-1.5 bg-slate-950/40 p-4 rounded-xl border border-slate-900/50">
-                  <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Next Renewal Date</span>
-                  <p className="text-xs font-extrabold text-slate-200">
-                    {companyBillingData?.next_billing_date 
-                      ? new Date(companyBillingData.next_billing_date).toLocaleDateString("en-US", {
-                          year: "numeric",
-                          month: "short",
-                          day: "numeric"
-                        })
-                      : "No renewal scheduled"
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <ValueCard
+                  technology="Plan"
+                  label="Plan Name"
+                  readings={[
+                    {
+                      label: "plan",
+                      value:
+                        companyBillingData?.subscription_plan === "vibration_only"
+                          ? "Starter (Vibration Only)"
+                          : companyBillingData?.subscription_plan === "vibration_ir"
+                            ? "Professional (Vibration + IR)"
+                            : companyBillingData?.subscription_plan === "full_suite"
+                              ? "Enterprise (Full Suite)"
+                              : companyBillingData?.subscription_plan === "ir_only"
+                                ? "IR Only"
+                                : companyBillingData?.subscription_plan === "custom"
+                                  ? "Custom Plan"
+                                  : "not recorded"
                     }
-                  </p>
-                  <p className="text-[10px] text-slate-500 font-medium">Auto-renew active</p>
-                </div>
+                  ]}
+                  recordedAt={null}
+                  assetId="tenant"
+                  severity={companyBillingData?.subscription_plan ? null : "default score"}
+                />
+
+                <ValueCard
+                  technology="Payment"
+                  label="Payment Status"
+                  readings={[
+                    {
+                      label: "status",
+                      value: companyBillingData?.subscription_status
+                        ? companyBillingData.subscription_status.toUpperCase()
+                        : "not recorded"
+                    }
+                  ]}
+                  recordedAt={null}
+                  assetId="tenant"
+                  severity={companyBillingData?.subscription_status || null}
+                />
+
+                <ValueCard
+                  technology="Renewal"
+                  label="Next Renewal Date"
+                  readings={[
+                    {
+                      label: "renewal",
+                      value: companyBillingData?.next_billing_date
+                        ? new Date(companyBillingData.next_billing_date).toLocaleDateString("en-US", {
+                            year: "numeric",
+                            month: "short",
+                            day: "numeric"
+                          })
+                        : "not recorded"
+                    }
+                  ]}
+                  recordedAt={companyBillingData?.next_billing_date ?? null}
+                  assetId="tenant"
+                />
               </div>
+
+              <p className="text-[10px] text-slate-500 font-mono">
+                Mapped key: {companyBillingData?.subscription_plan || "vibration_only (default score)"}
+              </p>
 
               {/* Customer Portal (Manage Subscription) component */}
               <CustomerPortal 
