@@ -18,6 +18,7 @@ import {
 } from "../lib/analysisPersistence";
 import TelemetryProvenanceBadge from "./diagnostics/TelemetryProvenanceBadge";
 import { confirmArtifactExport } from "./ArtifactDisclaimer";
+import { MissingRow, RecordedChip, ValueCard } from "./McaResultsDashboard";
 
 /* ========================================================================== */
 /* Props (kept for History.tsx wrapper)                                       */
@@ -623,16 +624,18 @@ export default function DiagnosisLogs({
               {dbLogs.length === 1 ? "y" : "ies"}
             </p>
           </div>
+          {dbLogs.length > 0 ? (
+            <RecordedChip present={dbLogs.length} required={dbLogs.length} />
+          ) : null}
         </div>
         {dbLogsError && <p className="text-xs text-amber-400">{dbLogsError}</p>}
         {dbLogs.length === 0 ? (
-          <div className="flex flex-col items-center justify-center text-center py-10 px-4">
-            <Activity className="h-8 w-8 text-slate-600 mb-3" />
-            <p className="text-sm font-semibold text-slate-300">No data available</p>
-            <p className="text-xs text-slate-500 mt-1">
-              No diagnosis runs saved yet. Complete a Run Diagnostics analysis to populate this list.
-            </p>
-          </div>
+          <MissingRow
+            icon="⚠"
+            label="No diagnosis logs recorded"
+            missing="no saved diagnosis runs"
+            note="Complete a Run Diagnostics analysis to populate this list."
+          />
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
@@ -701,16 +704,6 @@ export default function DiagnosisLogs({
           </div>
         )}
       </section>
-
-      {flatEquipment.length === 0 && dbLogs.length === 0 ? (
-        <div className="rounded-2xl border border-slate-800 bg-slate-900/50 flex flex-col items-center justify-center text-center py-12 px-4">
-          <Activity className="h-8 w-8 text-slate-600 mb-3" />
-          <p className="text-sm font-semibold text-slate-300">No data available</p>
-          <p className="text-xs text-slate-500 mt-1">
-            Complete a Run Diagnostics analysis to populate diagnosis history.
-          </p>
-        </div>
-      ) : null}
 
       {/* Mock incident timeline disabled — only DB diagnosis_logs are shown above */}
       {false && flatEquipment.length > 0 && events.length > 0 ? (
@@ -956,12 +949,20 @@ export default function DiagnosisLogs({
               {incidents.length} incidents · {filteredEvents.length} events
             </p>
           </div>
+          {filteredEvents.length > 0 ? (
+            <RecordedChip present={filteredEvents.length} required={events.length} />
+          ) : null}
         </div>
 
         <div className="max-h-[640px] overflow-y-auto divide-y divide-slate-800/80 rounded-b-2xl border-t border-slate-800">
-          {incidents.length === 0 && (
-            <p className="p-8 text-center text-sm text-slate-500">No logs match your filters.</p>
-          )}
+          {incidents.length === 0 ? (
+            <MissingRow
+              icon="⚠"
+              label="No logs match your filters"
+              missing="no recorded diagnosis log entries"
+              note="Adjust the source, status, or date filters, or run a new diagnosis."
+            />
+          ) : null}
 
           {incidents.map((inc) => {
             const isOpen = expanded.has(inc.id);
@@ -1015,12 +1016,10 @@ export default function DiagnosisLogs({
                         onMouseLeave={endHover}
                       >
                         <div className="flex flex-col lg:flex-row lg:items-start gap-3">
-                          <div className="min-w-[140px] relative z-10">
-                            <p className="text-[11px] font-mono text-slate-400 inline-flex items-center gap-1">
-                              <Clock className="h-3 w-3" /> {ev.timestamp}
-                            </p>
-                            <p className="text-xs font-bold text-white mt-0.5">{ev.assetName}</p>
-                            <p className="text-[10px] font-mono text-amber-300">{ev.assetTag}</p>
+                          <div className="min-w-[140px] relative z-10 space-y-2">
+                            <ValueCard label="Timestamp" value={ev.timestamp} unit="" />
+                            <ValueCard label="Asset" value={ev.assetName} unit={ev.assetTag} />
+                            <ValueCard label="Verdict" value={ev.severity} unit={ev.status} />
                             {hoverId === ev.id && (
                               <div className="mt-2 rounded-xl border border-slate-700 bg-slate-800 p-2.5 shadow-2xl min-w-[180px] max-w-[200px]">
                                 <p className="text-[10px] font-bold text-white mb-1.5">Vibration context</p>
@@ -1033,7 +1032,19 @@ export default function DiagnosisLogs({
                           <div className="flex-1 min-w-0 space-y-1.5">
                             <div className="flex flex-wrap gap-1.5 items-center">
                               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-slate-700 text-[10px] font-bold text-slate-300">
-                                <SourceIcon source={ev.source} /> {ev.source}
+                                {ev.source === "Manual Check" ? (
+                                  <>
+                                    <Wrench className="h-3 w-3" /> manual
+                                  </>
+                                ) : ev.source === "Predictive Scan" ? (
+                                  <>
+                                    <Bot className="h-3 w-3 text-violet-300" /> vision
+                                  </>
+                                ) : (
+                                  <>
+                                    <AlertTriangle className="h-3 w-3 text-orange-300" /> prefilled
+                                  </>
+                                )}
                               </span>
                               <span className={`inline-flex px-2 py-0.5 rounded-md border text-[10px] font-bold ${severityBadge(ev.severity)}`}>
                                 {ev.severity}
