@@ -11,6 +11,7 @@ import {
 import { loadCostModel, COST_MODEL_EVENT, type CostModel } from "./scorecard/CostDock";
 import TelemetryProvenanceBadge from "./diagnostics/TelemetryProvenanceBadge";
 import { type TelemetryProvenance } from "../lib/maintenance/prescriptiveDictionary";
+import { MissingRow, RecordedChip, ValueCard } from "./McaResultsDashboard";
 
 /* ========================================================================== */
 /* Props (unchanged contract for App.tsx / sidebar)                           */
@@ -215,6 +216,13 @@ function EmptyActionButton({
   );
 }
 
+const EMPTY_ICON: Record<string, string> = {
+  Activity: "⚡",
+  AlertTriangle: "🚨",
+  Radio: "📡",
+  TrendingUp: "📉"
+};
+
 function EmptyBlock({
   icon: Icon,
   title,
@@ -228,13 +236,10 @@ function EmptyBlock({
   action?: DashboardEmptyAction | null;
   ctaTestId?: string;
 }) {
+  const emoji = EMPTY_ICON[Icon.name ?? ""] ?? "•";
   return (
-    <div className="flex flex-col items-center justify-center text-center py-10 px-4">
-      <div className="w-11 h-11 rounded-xl border border-slate-700 bg-slate-950 flex items-center justify-center mb-3">
-        <Icon className="h-5 w-5 text-slate-500" />
-      </div>
-      <p className="text-sm font-semibold text-slate-300">{title}</p>
-      <p className="text-xs text-slate-500 mt-1.5 max-w-sm">{message}</p>
+    <div className="rounded-lg border border-white/10 bg-slate-950/40 px-3 py-1.5">
+      <MissingRow icon={emoji} label={title} missing={message} />
       {action ? <EmptyActionButton action={action} testId={ctaTestId} /> : null}
     </div>
   );
