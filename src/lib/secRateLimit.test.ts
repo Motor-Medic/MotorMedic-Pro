@@ -106,6 +106,10 @@ describe("SEC-3 Turnstile", () => {
 });
 
 describe("SEC-3 key custody scan", () => {
+  // SITE_KEY suffix is public-by-design (Cloudflare Turnstile site key); only
+  // KEY/SECRET/PASSWORD/TOKEN in other positions are forbidden.
+  const allowed = new Set(["NEXT_PUBLIC_TURNSTILE_SITE_KEY"]);
+
   it("no NEXT_PUBLIC_* variable name contains KEY/SECRET/PASSWORD/TOKEN", () => {
     const files = scanDir("src").concat(["server.ts", ".env.example"]);
 
@@ -120,7 +124,7 @@ describe("SEC-3 key custody scan", () => {
       const matches = content.matchAll(/\bNEXT_PUBLIC_[A-Z0-9_]*/g);
       for (const m of matches) {
         const name = m[0];
-        if (forbidden.test(name)) {
+        if (forbidden.test(name) && !allowed.has(name)) {
           foundLeak = true;
           console.error(`LEAK: ${name} in ${file}`);
         }

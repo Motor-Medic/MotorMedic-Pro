@@ -34,6 +34,16 @@ export default function Login({ onLoginSuccess, onShowLegal }: LoginProps) {
   const [termsAccepted, setTermsAccepted] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [turnstileToken, setTurnstileToken] = useState<string | null>(null);
+  const turnstileSiteKey = import.meta.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY ?? null;
+
+  // SEC-3: expose the Turnstile callback globally so the widget container can
+  // invoke it and store the token in form state.
+  React.useEffect(() => {
+    if (turnstileSiteKey) {
+      window.__turnstileVerify = (token: string) => setTurnstileToken(token);
+    }
+  }, [turnstileSiteKey]);
   // AR-29 — production builds never offer open self-signup.
   const isProdBuild = import.meta.env.PROD;
 
@@ -51,7 +61,11 @@ export default function Login({ onLoginSuccess, onShowLegal }: LoginProps) {
       const response = await fetch("/api/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ username: username.trim(), password: password.trim() }),
+        body: JSON.stringify({
+          username: username.trim(),
+          password: password.trim(),
+          turnstile_token: turnstileToken ?? undefined
+        }),
       });
 
       const data = await response.json();
@@ -94,7 +108,8 @@ export default function Login({ onLoginSuccess, onShowLegal }: LoginProps) {
           plantCompanyName: plantCompanyName.trim(),
           email: email.trim() || null,
           inviteToken: inviteToken.trim() || undefined,
-          termsAccepted: true
+          termsAccepted: true,
+          turnstile_token: turnstileToken ?? undefined
         }),
       });
 
@@ -114,6 +129,13 @@ export default function Login({ onLoginSuccess, onShowLegal }: LoginProps) {
 
   return (
     <div className="min-h-screen w-full flex items-center justify-center bg-slate-950 bg-[radial-gradient(ellipse_80%_80%_at_50%_-20%,rgba(16,185,129,0.08),rgba(0,0,0,0))]" id="login-screen">
+      {turnstileSiteKey && (
+        <script
+          async
+          defer
+          src="https://challenges.cloudflare.com/turnstile/v0/api.js"
+        />
+      )}
       <div className="w-full max-w-md p-2">
         
         {/* Upper Brand Badge */}
@@ -317,6 +339,15 @@ export default function Login({ onLoginSuccess, onShowLegal }: LoginProps) {
                   </button>
                 </label>
               </div>
+            )}
+
+            {/* Turnstile widget */}
+            {turnstileSiteKey && (
+              <div
+                className="turnstile-widget"
+                data-sitekey={turnstileSiteKey}
+                data-callback="__turnstileVerify"
+              />
             )}
 
             {/* Submit Button */}

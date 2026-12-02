@@ -17,6 +17,16 @@ export default function InviteAccept({ token, onAccepted }: InviteAcceptProps) {
   const [loadingInvite, setLoadingInvite] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [turnstileToken, setTurnstileToken] = useState<string | null>(null);
+  const turnstileSiteKey = import.meta.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY ?? null;
+
+  // SEC-3: expose the Turnstile callback globally so the widget container can
+  // invoke it and store the token in form state.
+  React.useEffect(() => {
+    if (turnstileSiteKey) {
+      window.__turnstileVerify = (token: string) => setTurnstileToken(token);
+    }
+  }, [turnstileSiteKey]);
 
   useEffect(() => {
     let active = true;
@@ -66,7 +76,8 @@ export default function InviteAccept({ token, onAccepted }: InviteAcceptProps) {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             username: username.trim(),
-            password
+            password,
+            turnstile_token: turnstileToken ?? undefined
           })
         }
       );
@@ -84,6 +95,13 @@ export default function InviteAccept({ token, onAccepted }: InviteAcceptProps) {
 
   return (
     <div className="min-h-screen w-full bg-[#080c14] flex items-center justify-center p-4">
+      {turnstileSiteKey && (
+        <script
+          async
+          defer
+          src="https://challenges.cloudflare.com/turnstile/v0/api.js"
+        />
+      )}
       <motion.div
         initial={{ opacity: 0, y: 12 }}
         animate={{ opacity: 1, y: 0 }}
@@ -177,6 +195,14 @@ export default function InviteAccept({ token, onAccepted }: InviteAcceptProps) {
               <p className="text-xs text-red-400" id="invite-accept-error">
                 {error}
               </p>
+            )}
+
+            {turnstileSiteKey && (
+              <div
+                className="turnstile-widget"
+                data-sitekey={turnstileSiteKey}
+                data-callback="__turnstileVerify"
+              />
             )}
 
             <button
