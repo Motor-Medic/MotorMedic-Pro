@@ -18,6 +18,7 @@ import {
 } from "../lib/analysisPersistence";
 import TelemetryProvenanceBadge from "./diagnostics/TelemetryProvenanceBadge";
 import { useQueryParam } from "../lib/useQueryParam";
+import { MissingRow, RecordedChip, ValueCard } from "./reports/fusionPrimitives";
 
 /* ========================================================================== */
 /* Props (unchanged contract for App.tsx)                                     */
@@ -296,6 +297,16 @@ export default function RootCauseAnalysis({ selectedCompanyId }: RootCauseAnalys
 
   const hasRcaData = faultNodes.length > 0;
 
+  const recordedFaultCount = faultNodes.filter(
+    (n) =>
+      n.evidence &&
+      !n.evidence.startsWith("No evidence") &&
+      !n.evidence.includes("without detailed evidence")
+  ).length;
+  const recordsWithFaults = assetRecords.filter(
+    (r) => extractFaultNodes(r).length > 0
+  ).length;
+
   if (loading) {
     return (
       <div className="w-full min-h-full bg-slate-950 text-white px-4 py-6 md:px-6 flex items-center gap-2 text-sm text-slate-400">
@@ -308,11 +319,17 @@ export default function RootCauseAnalysis({ selectedCompanyId }: RootCauseAnalys
   if (!hasRcaData) {
     return (
       <div className="w-full min-h-full bg-slate-950 text-white px-4 py-6 md:px-6">
-        <section className={`${CARD} text-center py-16 px-6`}>
-          <p className="text-lg font-bold text-white mb-2">
-            No root-cause analysis recorded — run a diagnosis.
+        <section className={CARD}>
+          <p className="text-[10px] font-bold uppercase tracking-widest text-slate-500 mb-3">
+            Root Cause Analysis Engine
           </p>
-          <p className="text-sm text-slate-400 max-w-md mx-auto">
+          <MissingRow
+            icon="🌳"
+            label="Root-cause analysis"
+            missing={["saved multi-technology diagnosis with fault evidence"]}
+            honestStatement="No root-cause analysis recorded — run a diagnosis."
+          />
+          <p className="mt-2 text-xs text-slate-500">
             Save a multi-technology diagnosis from Run Diagnostics. Identified faults and evidence
             strings from that record will populate the logic tree here.
           </p>
@@ -325,9 +342,12 @@ export default function RootCauseAnalysis({ selectedCompanyId }: RootCauseAnalys
     <div className="w-full min-h-full bg-slate-950 text-white px-4 py-6 md:px-6">
       {/* ===== GLOBAL HEADER ===== */}
       <div className={`${CARD} mb-6`}>
-        <p className="text-[10px] font-bold uppercase tracking-widest text-slate-500 mb-3">
-          Root Cause Analysis Engine
-        </p>
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+          <p className="text-[10px] font-bold uppercase tracking-widest text-slate-500">
+            Root Cause Analysis Engine
+          </p>
+          <RecordedChip n={recordsWithFaults} m={assetRecords.length} />
+        </div>
         <div className="flex flex-wrap gap-2 items-center">
           {assetIds.length > 1 && (
             <select
@@ -409,7 +429,10 @@ export default function RootCauseAnalysis({ selectedCompanyId }: RootCauseAnalys
 
           {rcaView === "logic" && (
             <div className={`${CARD} mb-6`}>
-              <h3 className="text-base font-bold text-white mb-6">PROACT Logic Tree</h3>
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-6">
+                <h3 className="text-base font-bold text-white">PROACT Logic Tree</h3>
+                <RecordedChip n={recordedFaultCount} m={faultNodes.length} />
+              </div>
               <div className="flex flex-col items-center">
                 <div className="rounded-xl border border-red-500/40 bg-red-500/10 px-5 py-3 text-center max-w-md">
                   <p className="text-[10px] font-bold uppercase tracking-widest text-red-400 mb-1">
@@ -439,7 +462,17 @@ export default function RootCauseAnalysis({ selectedCompanyId }: RootCauseAnalys
                             className="rounded-lg border border-white/10 bg-slate-950/80 p-3"
                           >
                             <p className="text-xs text-slate-200 mb-2 leading-snug">{node.text}</p>
-                            <EvidenceBadge status={node.status} />
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <EvidenceBadge status={node.status} />
+                              <span className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-[10px] text-slate-400">
+                                {selectedAssetId || "—"}
+                              </span>
+                              {(latestRecord?.timestamp || latestRecord?.created_at) && (
+                                <span className="text-[10px] text-slate-500">
+                                  {formatRecordDate(latestRecord?.timestamp || latestRecord?.created_at)}
+                                </span>
+                              )}
+                            </div>
                           </div>
                         ))}
                         <button
@@ -461,7 +494,10 @@ export default function RootCauseAnalysis({ selectedCompanyId }: RootCauseAnalys
 
           {rcaView === "fishbone" && (
             <div className={`${CARD} mb-6 overflow-x-auto`}>
-              <h3 className="text-base font-bold text-white mb-6">Ishikawa Diagram (6Ms)</h3>
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-6">
+                <h3 className="text-base font-bold text-white">Ishikawa Diagram (6Ms)</h3>
+                <RecordedChip n={faultNodes.length} m={faultNodes.length} />
+              </div>
               <div className="min-w-[720px] relative py-8">
                 <div className="absolute left-8 right-28 top-1/2 h-0.5 bg-cyan-500/60 -translate-y-1/2" />
                 <div className="absolute right-8 top-1/2 -translate-y-1/2 rounded-xl border border-red-500/40 bg-red-500/10 px-4 py-3 max-w-[160px] text-center">
@@ -523,7 +559,10 @@ export default function RootCauseAnalysis({ selectedCompanyId }: RootCauseAnalys
 
           {rcaView === "5whys" && (
             <div className={`${CARD} mb-6`}>
-              <h3 className="text-base font-bold text-white mb-4">5 Whys Sequence</h3>
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+                <h3 className="text-base font-bold text-white">5 Whys Sequence</h3>
+                <RecordedChip n={fiveWhys.length} m={Math.min(faultNodes.length, 5)} />
+              </div>
               <ol className="space-y-4">
                 {fiveWhys.map((row, idx) => (
                   <li
@@ -549,9 +588,12 @@ export default function RootCauseAnalysis({ selectedCompanyId }: RootCauseAnalys
       {activeRcaTab === 2 && (
         <>
           <div className={`${CARD} mb-6`}>
-            <h3 className="text-base font-bold text-white mb-1">
-              Synchronized Telemetry–Visual Timeline
-            </h3>
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
+              <h3 className="text-base font-bold text-white">
+                Synchronized Telemetry–Visual Timeline
+              </h3>
+              <RecordedChip n={timelineEvents.length} m={Math.min(assetRecords.length, 6)} />
+            </div>
             <p className="text-xs text-slate-400 mb-6">
               Event track aligned with bearing temperature and vibration RMS sparklines.
             </p>
@@ -645,17 +687,32 @@ export default function RootCauseAnalysis({ selectedCompanyId }: RootCauseAnalys
       {/* ===== TAB 3: 3-TIER CAUSE BREAKDOWN ===== */}
       {activeRcaTab === 3 && (
         <div className="mb-6 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-base font-bold text-white">3-Tier Cause Breakdown</h3>
+            <RecordedChip n={recordedFaultCount} m={faultNodes.length} />
+          </div>
           {faultNodes.map((node, idx) => (
-            <div key={`${node.title}-${idx}`} className="bg-slate-900/50 border border-white/10 rounded-lg p-4">
-              <p className="text-[10px] font-bold uppercase tracking-widest text-red-400 mb-2">
-                Diagnosed fault {idx + 1}
-              </p>
-              <p className="text-base font-bold text-white mb-2">{node.title}</p>
-              <p className="text-sm text-slate-400">Evidence: {node.evidence}</p>
-              <div className="mt-2">
-                <EvidenceBadge status={node.status} />
-              </div>
-            </div>
+            <ValueCard
+              key={`${node.title}-${idx}`}
+              technology={node.title}
+              label={node.title}
+              readings={[
+                {
+                  label: "Evidence",
+                  value: node.evidence,
+                  verdict:
+                    node.status === "verified"
+                      ? "ok"
+                      : node.status === "disproved"
+                        ? "over"
+                        : null
+                }
+              ]}
+              recordedAt={latestRecord?.timestamp || latestRecord?.created_at || null}
+              assetId={selectedAssetId || "—"}
+              severity={node.status}
+              healthScore={latestRecord?.health_score ?? null}
+            />
           ))}
         </div>
       )}
@@ -664,16 +721,22 @@ export default function RootCauseAnalysis({ selectedCompanyId }: RootCauseAnalys
       {activeRcaTab === 4 && (
         <>
           {recommendations.length === 0 ? (
-            <section className={`${CARD} mb-6 text-center py-12`}>
-              <p className="text-sm text-slate-400">
-                No corrective action recommendations recorded for this asset.
-              </p>
+            <section className={`${CARD} mb-6`}>
+              <MissingRow
+                icon="💰"
+                label="Corrective actions (CAPA & ROI)"
+                missing={["corrective action recommendations"]}
+                honestStatement="No corrective action recommendations recorded for this asset."
+              />
             </section>
           ) : (
             <div className={`${CARD} mb-6`}>
-              <h3 className="text-base font-bold text-white mb-4">
-                Corrective Actions (from saved diagnoses)
-              </h3>
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+                <h3 className="text-base font-bold text-white">
+                  Corrective Actions (from saved diagnoses)
+                </h3>
+                <RecordedChip n={recommendations.length} m={recommendations.length} />
+              </div>
               <ul className="space-y-2">
                 {recommendations.map((rec) => (
                   <li
