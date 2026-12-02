@@ -18,6 +18,7 @@ import {
   fetchAlerts,
   type SavedAlert
 } from "../lib/analysisPersistence";
+import { MissingRow, RecordedChip, ValueCard } from "./McaResultsDashboard";
 
 /* ========================================================================== */
 /* Props                                                                      */
@@ -1618,13 +1619,12 @@ export default function AlertsControl({ userId }: AlertsControlProps) {
         </div>
         {dbAlertsError && <p className="text-xs text-amber-400">{dbAlertsError}</p>}
         {dbAlerts.length === 0 ? (
-          <div className="flex flex-col items-center justify-center text-center py-10 px-4">
-            <BellRing className="h-8 w-8 text-slate-600 mb-3" />
-            <p className="text-sm font-semibold text-slate-300">No data available</p>
-            <p className="text-xs text-slate-500 mt-1 max-w-sm">
-              No diagnostics alerts yet. Run an analysis with HIGH-severity faults to populate this list.
-            </p>
-          </div>
+          <MissingRow
+            icon="🛎️"
+            label="Diagnostics alerts"
+            missing="none recorded — run an analysis with HIGH-severity faults to populate this list"
+            note="sample dataset: no diagnostics alerts stored yet"
+          />
         ) : (
           <div className="space-y-3">
             {(["HIGH", "MEDIUM", "LOW"] as const).map((sev) => {
@@ -1761,13 +1761,12 @@ export default function AlertsControl({ userId }: AlertsControlProps) {
 
       {/* TAB: Active Alarms & History — real diagnostics alerts only above; no mock history */}
       {activeTab === "alarms" && history.length === 0 && (
-        <div className="rounded-2xl border border-slate-800 bg-[#0A0E1A] flex flex-col items-center justify-center text-center py-12 px-4">
-          <Bell className="h-8 w-8 text-slate-600 mb-3" />
-          <p className="text-sm font-semibold text-slate-300">No alarm history yet</p>
-          <p className="text-xs text-slate-500 mt-1">
-            Diagnostics alerts will appear here when analyses generate threshold exceedances.
-          </p>
-        </div>
+        <MissingRow
+          icon="🛎️"
+          label="Alarm history"
+          missing="no alerts recorded — diagnostics alerts will appear here when analyses generate threshold exceedances"
+          note="default score: no prior alarms on record"
+        />
       )}
       {activeTab === "alarms" && history.length > 0 && (
         <div className="space-y-5">
