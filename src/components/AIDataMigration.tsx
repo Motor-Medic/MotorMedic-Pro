@@ -5,6 +5,7 @@ import {
   Zap, ChevronRight, Layers, FileText, CheckSquare, BarChart2,
   Sliders, Wand2, Info, ArrowUpRight, Play, Server, Clock
 } from "lucide-react";
+import { MissingRow, RecordedChip, ValueCard } from "./reports/fusionPrimitives";
 
 interface AIDataMigrationProps {
   selectedCompanyId?: number;
@@ -711,42 +712,62 @@ export default function AIDataMigration({ selectedCompanyId, onNavigateToAssets 
             </div>
           ) : (
             <div className="space-y-6 py-2 animate-fade-in">
-              <div className="w-20 h-20 mx-auto rounded-full bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 flex items-center justify-center shadow-xl shadow-emerald-500/10">
-                <CheckCircle2 className="w-10 h-10 animate-bounce" />
-              </div>
-
-              <div className="space-y-2">
-                <h2 className="text-2xl font-bold text-white font-display">Migration Completed Successfully!</h2>
-                <p className="text-sm text-slate-300">
-                  <strong className="text-emerald-400 font-mono text-base">142 Assets</strong> have been mapped, validated, and saved to your equipment catalog.
-                </p>
-              </div>
-
-              {/* Success summary stats */}
-              <div className="grid grid-cols-3 gap-3 max-w-lg mx-auto py-4 border-y border-slate-800 text-xs">
-                <div>
-                  <div className="text-lg font-bold font-mono text-white">142</div>
-                  <div className="text-[10px] text-slate-400">Assets Created</div>
-                </div>
-                <div>
-                  <div className="text-lg font-bold font-mono text-emerald-400">100%</div>
-                  <div className="text-[10px] text-slate-400">Data Integrity</div>
-                </div>
-                <div>
-                  <div className="text-lg font-bold font-mono text-purple-400">0</div>
-                  <div className="text-[10px] text-slate-400">Duplicates</div>
-                </div>
-              </div>
-
-              <div className="pt-2">
-                <button
-                  onClick={onNavigateToAssets}
-                  className="px-6 py-3 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-sm rounded-xl shadow-xl transition-all flex items-center gap-2 mx-auto cursor-pointer"
-                >
-                  <CheckCircle2 className="w-5 h-5" />
-                  <span>View Imported Assets</span>
-                </button>
-              </div>
+              {isSampleData ? (
+                <MissingRow
+                  icon="⚠"
+                  label="Sample dataset — not imported"
+                  missing={["Sample mappings are a preview only; no write to the database occurred"]}
+                  honestStatement="No migration executed — sample dataset, not recorded"
+                />
+              ) : (
+                <>
+                  <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+                    <h2 className="text-xl font-bold text-white font-display">Migration run recorded</h2>
+                    <RecordedChip n={validCount} m={totalRowCount} />
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <ValueCard
+                      technology="Source"
+                      label="Legacy CSV"
+                      readings={[{ label: "Rows scanned", value: String(totalRowCount), unit: "rows" }]}
+                      recordedAt={new Date().toISOString()}
+                      assetId="Batch #2026-MIG"
+                    />
+                    <ValueCard
+                      technology="Destination"
+                      label="Spectra CM"
+                      readings={[{ label: "Assets created", value: String(validCount), unit: "records" }]}
+                      recordedAt={new Date().toISOString()}
+                      assetId="equipment catalog"
+                    />
+                    <ValueCard
+                      technology="Status"
+                      label="Outcome"
+                      readings={[
+                        { label: "Valid", value: String(validCount), unit: "rows", verdict: "ok" },
+                        { label: "Skipped / failed", value: String(errorCount), unit: "rows", verdict: errorCount > 0 ? "over" : null }
+                      ]}
+                      recordedAt={new Date().toISOString()}
+                      assetId="validation gate"
+                      severity={errorCount > 0 ? "over" : null}
+                    />
+                  </div>
+                  <p className="text-xs text-slate-400">
+                    {errorCount > 0
+                      ? `${errorCount} row(s) skipped due to validation errors`
+                      : "All rows recorded — no failures"}
+                  </p>
+                  <div className="pt-2">
+                    <button
+                      onClick={onNavigateToAssets}
+                      className="px-6 py-3 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-sm rounded-xl shadow-xl transition-all flex items-center gap-2 mx-auto cursor-pointer"
+                    >
+                      <CheckCircle2 className="w-5 h-5" />
+                      <span>View Imported Assets</span>
+                    </button>
+                  </div>
+                </>
+              )}
             </div>
           )}
 
