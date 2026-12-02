@@ -51,6 +51,7 @@ import { navigateToTab } from "../navigation";
 import { useSingleFlight } from "../lib/useSingleFlight";
 import { useToast } from "./Toast";
 import { confirmArtifactExport } from "./ArtifactDisclaimer";
+import { MissingRow, RecordedChip, ValueCard } from "./McaResultsDashboard";
 import ComponentKinematicsSpecsForm, {
   type CbmKinematics
 } from "./ComponentKinematicsSpecsForm";
@@ -1284,7 +1285,7 @@ function SpecPill({ label, value }: { label: string; value: string }) {
         }`}
         title={value}
       >
-        <span className="truncate">{empty ? "Not set" : value}</span>
+        <span className="truncate">{empty ? "not recorded" : value}</span>
       </div>
     </div>
   );
@@ -3649,10 +3650,36 @@ export default function EquipmentExplorer({
                 ? demoProfile?.label ||
                   "Component · Equipment & Kinematics Hub"
                 : isAsset
-                  ? "Asset · Field photo only"
+                  ? `TAG ${summaryEntity.asset?.tag || "not recorded"} · ${selectedNode.path.replace(/➔/g, " › ")}`
                   : "Hierarchy location summary"}
             </span>
+            <RecordedChip
+              present={
+                isAsset
+                  ? [
+                      summaryEntity.asset?.tag,
+                      summaryEntity.asset?.name,
+                      summaryEntity.asset?.machineType,
+                      summaryEntity.asset?.speedRpm
+                    ].filter(Boolean).length
+                  : isComponent
+                    ? [
+                        selectedNode.label,
+                        selectedComponentEntity?.componentType,
+                        selectedComponentEntity?.speedRpm
+                      ].filter(Boolean).length
+                    : 0
+              }
+              required={isAsset ? 4 : isComponent ? 3 : 0}
+            />
           </div>
+          {isAsset && summaryEntity.asset ? (
+            <div className="mt-3 flex flex-wrap gap-3">
+              <ValueCard label="Voltage" value={specs.voltage} unit="" />
+              <ValueCard label="Motor HP / kW" value={specs.motorHpKw} unit="" />
+              <ValueCard label="Rated RPM" value={specs.ratedRpm} unit="" />
+            </div>
+          ) : null}
           {isComponent ? (
             <div className="mt-3">
               {assessmentLoading ? (
@@ -3681,9 +3708,12 @@ export default function EquipmentExplorer({
                   </span>
                 </div>
               ) : (
-                <p className="text-[11px] text-slate-500">
-                  No guided assessment recorded for this component yet.
-                </p>
+                <MissingRow
+                  icon="📋"
+                  label="No guided assessment recorded for this component yet"
+                  missing="component assessment"
+                  note="Use Assess on the component node to record a guided assessment."
+                />
               )}
             </div>
           ) : null}
@@ -3904,6 +3934,7 @@ export default function EquipmentExplorer({
               <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-[#FFC700]">
                 Location Summary
               </p>
+              <RecordedChip present={4} required={4} />
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <SpecPill label="Location Name" value={selectedNode.label} />
@@ -3919,9 +3950,12 @@ export default function EquipmentExplorer({
                 Child Nodes ({selectedNode.children.length})
               </p>
               {selectedNode.children.length === 0 ? (
-                <p className="text-sm text-slate-500">
-                  No child nodes under this location.
-                </p>
+                <MissingRow
+                  icon="🌿"
+                  label="No child nodes under this location"
+                  missing="units, routes, assets, components, collection points"
+                  note="Add the next hierarchy level from Quick Add Level or the node actions above."
+                />
               ) : (
                 <ul className="space-y-1.5 max-h-56 overflow-y-auto pr-1">
                   {selectedNode.children.map((child) => (
@@ -4089,6 +4123,10 @@ export default function EquipmentExplorer({
             <h3 className="text-sm font-bold text-white mt-1">
               Equipment Maintenance Plan
             </h3>
+            <RecordedChip
+              present={CBM_TECH_MATRIX.filter((r) => r.monitored).length}
+              required={CBM_TECH_MATRIX.length}
+            />
           </div>
           <p className="text-[11px] text-slate-500">
             {KIND_ICON[selectedNode.kind]} {selectedNode.label}
@@ -4290,6 +4328,10 @@ export default function EquipmentExplorer({
               CBM Exception Log
             </p>
             <h3 className="text-sm font-bold text-white mt-1">Active Exceptions</h3>
+            <RecordedChip
+              present={scopedExceptions.length}
+              required={Math.max(1, scopedExceptions.length)}
+            />
             <p className="text-[11px] text-slate-500 mt-0.5 truncate max-w-md">
               {nodeLocationLabel}
             </p>
@@ -4416,9 +4458,14 @@ export default function EquipmentExplorer({
                 <tr>
                   <td
                     colSpan={5}
-                    className="px-3 py-8 text-center text-slate-500 text-sm"
+                    className="px-3 py-2"
                   >
-                    No active exceptions for this location.
+                    <MissingRow
+                      icon="⚠️"
+                      label="No active exceptions for this location"
+                      missing="exception records"
+                      note="Log an exception using Add Exception above."
+                    />
                   </td>
                 </tr>
               ) : (
@@ -4461,6 +4508,10 @@ export default function EquipmentExplorer({
           <h3 className="text-sm font-bold text-white mt-1">
             Feedback &amp; Findings
           </h3>
+          <RecordedChip
+            present={scopedFeedback.length}
+            required={Math.max(1, scopedFeedback.length)}
+          />
           <p className="text-[11px] text-slate-500 mt-0.5">
             Post-inspection notes for {selectedNode.label}
           </p>
@@ -4543,9 +4594,14 @@ export default function EquipmentExplorer({
                 <tr>
                   <td
                     colSpan={6}
-                    className="px-3 py-8 text-center text-slate-500 text-sm"
+                    className="px-3 py-2"
                   >
-                    No field feedback logged yet for this location.
+                    <MissingRow
+                      icon="💬"
+                      label="No field feedback logged yet for this location"
+                      missing="feedback entries"
+                      note="Submit a finding using Submit New Finding above."
+                    />
                   </td>
                 </tr>
               ) : (
@@ -4744,11 +4800,12 @@ export default function EquipmentExplorer({
             {empty ? (
               <div className="space-y-2">
                 {siteRoot ? renderTreeNode(siteRoot, 0) : null}
-                <div className="px-3 py-6 text-center">
-                  <p className="text-xs text-slate-400 leading-relaxed">
-                    Facility empty. Use Quick Add Level above to begin.
-                  </p>
-                </div>
+                <MissingRow
+                  icon="🏢"
+                  label="No assets in Equipment DB"
+                  missing="units, routes, assets, components, collection points"
+                  note="Honest zero-asset state: use Quick Add Level above to begin building under the licensed facility."
+                />
               </div>
             ) : (
               tree.map((node, index) =>
@@ -4808,12 +4865,12 @@ export default function EquipmentExplorer({
                     />
                   </button>
                 ) : (
-                  <div
-                    className="shrink-0 w-14 h-14 rounded-lg border border-dashed border-slate-600 bg-slate-950/60 flex items-center justify-center"
-                    title="No equipment photo attached"
-                  >
-                    <Camera className="h-5 w-5 text-slate-600" />
-                  </div>
+                  <MissingRow
+                    icon="📷"
+                    label="No equipment photo attached"
+                    missing="field photo / nameplate photo"
+                    note="Upload a photo on the Asset or Component node."
+                  />
                 )
               ) : null}
             </div>
@@ -4821,21 +4878,12 @@ export default function EquipmentExplorer({
 
           <div className="flex-1 overflow-y-auto p-4 sm:p-5">
             {empty && mode !== "create" && mode !== "edit" ? (
-              <div className="h-full min-h-[240px] flex flex-col items-center justify-center gap-3 text-center">
-                <p className="text-slate-400 text-sm max-w-md leading-relaxed">
-                  Your licensed site{" "}
-                  {facilityName ? (
-                    <span className="text-white font-semibold">
-                      {facilityName}
-                    </span>
-                  ) : null}{" "}
-                  is ready. Choose a level from{" "}
-                  <span className="text-slate-200 font-medium">
-                    Quick Add Level
-                  </span>{" "}
-                  above to start building under the facility.
-                </p>
-              </div>
+              <MissingRow
+                icon="🏢"
+                label="No assets in Equipment DB"
+                missing="units, routes, assets, components, collection points"
+                note="Honest zero-asset state: choose a level from Quick Add Level above to start building under the facility."
+              />
             ) : mode === "create" || mode === "edit" ? (
               renderCreateForm()
             ) : (
