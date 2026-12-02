@@ -1084,3 +1084,44 @@ describe("SW-3 pairwise surge audit", () => {
     });
   });
 });
+
+describe("SW-4 pulse-to-pulse / stepped-voltage withheld row", () => {
+  it("withholds pulse-to-pulse with no stepped series stored and keeps same-asset cross-links", async () => {
+    saveEquipmentStore(storeWithVoltage("460 V"));
+    rows = [];
+    render(<TrendAnalyzer selectedAssetId="asset-1" />);
+    const cards = await screen.findByTestId("trend-tech-cards");
+    fireEvent.click(
+      within(cards).getByRole("button", { name: /Motor Circuit Analysis/ })
+    );
+    const tab = await screen.findByRole("button", { name: "Surge Waveforms" });
+    fireEvent.click(tab);
+
+    const row = await screen.findByText("Pulse-to-Pulse / Stepped-Voltage");
+    const rowText = row.closest("div")?.parentElement?.textContent ?? "";
+    expect(rowText).toContain("withheld - no stepped-voltage series stored");
+    expect(rowText).toContain("stepped-voltage series");
+    expect(rowText).toContain("per-step peak voltages");
+    expect(rowText).toContain("step count");
+    expect(rowText).toContain(
+      "Phase pairs are not a stepped-voltage sweep and are never used to infer pulse-to-pulse rise."
+    );
+
+    const context = screen.getByTestId("mca-surge-same-asset-context");
+    expect(
+      screen.getByTestId("mca-surge-same-asset-caption").textContent
+    ).toBe("cross-tab presence only - no merged score");
+    expect(
+      within(context).getByRole("button", { name: "Winding & Phase Balance" })
+    ).toBeTruthy();
+    expect(
+      within(context).getByRole("button", { name: "Groundwall Insulation" })
+    ).toBeTruthy();
+    expect(
+      within(context).getByRole("button", { name: "Thermography Trend" })
+    ).toBeTruthy();
+    expect(
+      within(context).getByRole("button", { name: "Vibration Trend" })
+    ).toBeTruthy();
+  });
+});

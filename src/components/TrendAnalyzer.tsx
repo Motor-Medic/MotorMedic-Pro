@@ -11678,6 +11678,65 @@ export default function TrendAnalyzer({
             </>
           ) : mcaMode === "surge" ? (
             <>
+              <div
+                data-testid="mca-surge-same-asset-context"
+                className={`${CARD} mb-6`}
+              >
+                <p className="text-[10px] font-bold uppercase tracking-widest text-slate-500 mb-2">
+                  Same-asset context
+                </p>
+                <div className="flex flex-wrap items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setMcaMode("winding")}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-semibold border border-slate-600 bg-slate-900 text-slate-300 hover:border-amber-400/50 hover:text-amber-200 cursor-pointer"
+                  >
+                    Winding &amp; Phase Balance
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMcaMode("insulation")}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-semibold border border-slate-600 bg-slate-900 text-slate-300 hover:border-cyan-400/50 hover:text-cyan-200 cursor-pointer"
+                  >
+                    Groundwall Insulation
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setTrendTech("thermography")}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-semibold border border-slate-600 bg-slate-900 text-slate-300 hover:border-red-400/50 hover:text-red-200 cursor-pointer"
+                  >
+                    Thermography Trend
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setTrendTech("vibration")}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-semibold border border-slate-600 bg-slate-900 text-slate-300 hover:border-yellow-400/50 hover:text-yellow-200 cursor-pointer"
+                  >
+                    Vibration Trend
+                  </button>
+                  <p
+                    data-testid="mca-surge-same-asset-caption"
+                    className="text-[10px] text-slate-500 mt-2 italic ml-1"
+                  >
+                    cross-tab presence only - no merged score
+                  </p>
+                </div>
+              </div>
+              {(
+                mcaRecord as unknown as {
+                  surge?: {
+                    stepped_series?: readonly unknown[] | null;
+                  } | null;
+                } | null
+              )?.surge?.stepped_series?.length ? null : (
+                <MissingRow
+                  icon="⚡"
+                  label="Pulse-to-Pulse / Stepped-Voltage"
+                  missing="stepped-voltage series, per-step peak voltages, per-step time index, step count"
+                  value="withheld - no stepped-voltage series stored"
+                  note="The stored surge SSOT holds only a single-voltage V12/V23/V31 waveform. Phase pairs are not a stepped-voltage sweep and are never used to infer pulse-to-pulse rise."
+                />
+              )}
               <div className={`${CARD} mb-6 border border-emerald-500/20`}>
                 <p className="text-[10px] font-bold uppercase tracking-widest text-slate-500 mb-3">
                   Surge Test Inputs
