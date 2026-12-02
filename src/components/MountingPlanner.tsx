@@ -6,6 +6,7 @@ import {
 } from "lucide-react";
 import { useToast } from "./Toast";
 import { confirmArtifactExport } from "./ArtifactDisclaimer";
+import { MissingRow, RecordedChip, ValueCard } from "./McaResultsDashboard";
 
 // Types for Reference Guides and Scanner
 export interface ReferencePoint {
@@ -1156,7 +1157,10 @@ export default function MountingPlanner() {
       {/* ===== Equipment selection ===== */}
       <section className={`${CARD} p-4 sm:p-5 space-y-3`}>
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-xs font-bold text-slate-300 uppercase tracking-widest">Sample Equipment</h2>
+          <h2 className="text-xs font-bold text-slate-300 uppercase tracking-widest flex items-center gap-2">
+            <span>Sample Equipment</span>
+            <RecordedChip present={filteredGalleryPresets.length} required={SCAN_PRESETS.length} />
+          </h2>
           <p className="text-xs text-slate-400">
             Select an asset to load its mounting points, or upload your own photo below.
           </p>
@@ -1245,7 +1249,13 @@ export default function MountingPlanner() {
           })}
         </div>
         {filteredGalleryPresets.length === 0 && (
-          <p className="text-xs text-slate-500 text-center py-3">No sample assets match that filter.</p>
+          <MissingRow
+            icon="🔍"
+            label="No sample assets match that filter"
+            missing="equipment gallery filter"
+            value="sample dataset"
+            note="Adjust the search or category filter to load mounting points."
+          />
         )}
       </section>
 
@@ -1638,6 +1648,7 @@ export default function MountingPlanner() {
               <span className="px-2 py-0.5 rounded border border-emerald-500/30 bg-emerald-500/10 text-[10px] font-bold font-mono text-emerald-400">
                 {customImage ? "LIVE SCAN" : "PRESET"}
               </span>
+              <RecordedChip present={3} required={3} />
             </div>
             <dl className="space-y-2.5">
               <div className="rounded-xl border border-slate-700 bg-[#0A0E1A] px-3 py-2.5">
@@ -1724,6 +1735,11 @@ export default function MountingPlanner() {
               </span>
               <p className="text-sm font-bold text-white leading-snug">{activePoint.locationName}</p>
             </div>
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 pt-2">
+              <ValueCard label="Location" value={activePoint.locationName} unit="" />
+              <ValueCard label="Quality" value={activePoint.quality} unit="" />
+              <ValueCard label="Role" value={activePoint.primary ? "Optimal" : "Secondary"} unit="" />
+            </div>
 
             {activePoint.quality === "Avoid" ? (
               <div className="rounded-xl border border-red-500/40 bg-red-500/10 p-3 text-xs text-red-200 leading-relaxed">
@@ -1743,8 +1759,8 @@ export default function MountingPlanner() {
                 <Wrench className="h-4 w-4 text-yellow-400" />
                 <span>Step-by-Step Mounting Guide</span>
               </h2>
-              <span className="px-2 py-0.5 rounded bg-slate-900 border border-slate-700 text-[11px] font-mono font-bold text-slate-400">
-                {checkedSteps.length}/3 VERIFIED
+              <span className="px-2 py-0.5 rounded border text-[11px] font-bold font-mono">
+                <RecordedChip present={checkedSteps.length} required={3} />
               </span>
             </div>
 
@@ -2047,17 +2063,13 @@ export default function MountingPlanner() {
                   </p>
 
                   {filteredGuides.length === 0 ? (
-                    <div className="rounded-2xl border border-slate-700 bg-slate-800/50 p-8 flex flex-col items-center gap-3 text-center">
-                      <Info className="h-6 w-6 text-slate-500" />
-                      <p className="text-sm font-bold text-slate-300">No guides match these filters</p>
-                      <button
-                        type="button"
-                        onClick={clearGuideFilters}
-                        className="min-h-[40px] px-4 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs font-bold text-slate-200 hover:border-yellow-400/50 hover:text-yellow-400 transition-colors cursor-pointer"
-                      >
-                        Clear filters
-                      </button>
-                    </div>
+                    <MissingRow
+                      icon="📖"
+                      label="No guides match these filters"
+                      missing="reference library filter"
+                      value="sample dataset"
+                      note="Clear filters or choose a broader category to view ISO 10816 mounting layouts."
+                    />
                   ) : (
                     <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
                       {filteredGuides.map((guide) => (
@@ -2318,9 +2330,13 @@ export default function MountingPlanner() {
                           </div>
                         </div>
                       ) : (
-                        <div className={`${CARD} p-6 text-center text-xs text-slate-500`}>
-                          Click any point on the diagram to see technical details.
-                        </div>
+                        <MissingRow
+                          icon="📍"
+                          label="No point selected"
+                          missing="measurement point on the diagram"
+                          value="not recorded"
+                          note="Click any point on the diagram to see technical details."
+                        />
                       )}
 
                       {/* General standard */}
