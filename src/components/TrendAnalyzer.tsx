@@ -6009,23 +6009,7 @@ export default function TrendAnalyzer({
                 </p>
               </>
             )}
-            <button
-              type="button"
-              onClick={() => {
-                const trendData = { exported: new Date().toISOString() };
-                const blob = new Blob([JSON.stringify(trendData, null, 2)], { type: 'application/json' });
-                const url = URL.createObjectURL(blob);
-                const a = document.createElement('a');
-                a.href = url;
-                a.download = `trend-package-${Date.now()}.json`;
-                a.click();
-                URL.revokeObjectURL(url);
-              }}
-              className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border border-slate-700 text-white hover:bg-slate-800 text-xs font-semibold cursor-pointer transition-colors shrink-0"
-            >
-              <Download className="h-3.5 w-3.5" />
-              Export
-            </button>
+
           </div>
         </div>
         {(displayUnits.frequency === "orders" && !machineSpecs.rpm) ||
@@ -12408,15 +12392,33 @@ export default function TrendAnalyzer({
           className="inline-flex items-center gap-2 border border-slate-700 text-white hover:bg-slate-800 px-4 py-2 rounded-lg text-sm cursor-pointer transition-colors"
         >
           <FileText className="h-4 w-4" />
-          Export PDF Report
+          Export JSON Report
         </button>
         <button
           type="button"
           onClick={() => {
             // LEGAL-WRAPPER-A (E7) — confirm before the file leaves the app.
             if (!confirmArtifactExport("Export CSV")) return;
-            const csvData = "Sample CSV export data";
-            const blob = new Blob([csvData], { type: 'text/csv' });
+            const runs = dbAnalyses;
+            const flatten = (obj: unknown, prefix = ""): Record<string, unknown> => {
+              const out: Record<string, unknown> = {};
+              if (obj && typeof obj === "object" && !Array.isArray(obj)) {
+                for (const [k, v] of Object.entries(obj as Record<string, unknown>)) {
+                  Object.assign(out, flatten(v, prefix + k + "."));
+                }
+                return out;
+              }
+              out[prefix.slice(0, -1) || "value"] = obj ?? "";
+              return out;
+            };
+            const rows = runs.map((r) => flatten(r));
+            const keys = [...new Set(rows.flatMap((r) => Object.keys(r)))];
+            const esc = (v: unknown): string => {
+              const s = String(v ?? "");
+              return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+            };
+            const csv = [keys.join(","), ...rows.map((r) => keys.map((k) => esc(r[k])).join(","))].join("\r\n");
+            const blob = new Blob([csv], { type: 'text/csv' });
             const url = URL.createObjectURL(blob);
             const a = document.createElement('a');
             a.href = url;

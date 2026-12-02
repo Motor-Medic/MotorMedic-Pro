@@ -1359,14 +1359,6 @@ function RepairActionsPanel({
               disabledReason: canExport ? null : "Load an analysis report before exporting"
             },
             {
-              label: "Email to Manager",
-              hint: "Sends summary",
-              icon: Mail,
-              primary: false,
-              onClick: undefined,
-              disabledReason: "Email delivery pending — no report mailing endpoint is connected"
-            },
-            {
               label: "Create Work Order",
               hint: "Pre-populated with findings",
               icon: Wrench,
@@ -2276,26 +2268,6 @@ function ThermographyRepairActions({
         >
           <Wrench className="h-3.5 w-3.5" />
           Create Work Order
-        </button>
-        <button
-          type="button"
-          onClick={onExportPdf}
-          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg border border-white/30 bg-transparent hover:border-yellow-500/50 text-slate-200 text-xs font-bold cursor-pointer transition-colors"
-        >
-          <Download className="h-3.5 w-3.5" />
-          Export PDF Report
-        </button>
-        <button
-          type="button"
-          onClick={onEmailManager}
-          disabled={!onEmailManager}
-          title={onEmailManager ? undefined : PENDING_EMAIL}
-          className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-lg border border-white/30 bg-transparent text-slate-200 text-xs font-bold transition-colors ${
-            onEmailManager ? "hover:border-yellow-500/50 cursor-pointer" : PENDING_BTN
-          }`}
-        >
-          <Mail className="h-3.5 w-3.5" />
-          Email Facility Manager
         </button>
       </div>
     </div>
@@ -3650,14 +3622,6 @@ function UltrasoundRepairActions({
             Create Electrical Repair Work Order
           </button>
         )}
-        <button
-          type="button"
-          onClick={onExportPdf}
-          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg border border-white/30 bg-transparent hover:border-yellow-500/50 text-slate-200 text-xs font-bold cursor-pointer transition-colors"
-        >
-          <Download className="h-3.5 w-3.5" />
-          Export PDF Report
-        </button>
       </div>
     </div>
   );
@@ -4390,14 +4354,6 @@ function McaRepairActions({
         >
           <Calendar className="h-3.5 w-3.5 text-cyan-400" />
           Schedule Shop Rewind
-        </button>
-        <button
-          type="button"
-          onClick={onExportPdf}
-          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg border border-slate-600 bg-transparent hover:border-yellow-500/50 text-slate-200 text-xs font-bold cursor-pointer transition-colors"
-        >
-          <Download className="h-3.5 w-3.5" />
-          Export PDF Report
         </button>
       </div>
     </div>

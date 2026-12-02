@@ -1125,3 +1125,28 @@ describe("SW-4 pulse-to-pulse / stepped-voltage withheld row", () => {
     ).toBeTruthy();
   });
 });
+
+describe("TA-C17 Export CSV wired to stored run data", () => {
+  it("yields a CSV containing a real stored value from the selected run and not the sample placeholder", async () => {
+    rows = [mcaRow(VALID_IR, { id: "run-csv-1", timestamp: NOW })];
+    await openGroundwallTab();
+
+    let capturedBlob: Blob | null = null;
+    const createObjectURL = vi.spyOn(URL, "createObjectURL");
+    createObjectURL.mockImplementation((blob: Blob) => {
+      capturedBlob = blob;
+      return "mock-url";
+    });
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function () {
+      void this;
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Export CSV" }));
+
+    expect(capturedBlob).not.toBeNull();
+    const csv = await (capturedBlob as Blob).text();
+    expect(csv).toContain("M-101");
+    expect(csv).toContain("4");
+    expect(csv).not.toContain("Sample CSV export data");
+  });
+});
