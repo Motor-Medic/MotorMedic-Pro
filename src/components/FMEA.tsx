@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from "react";
 import { Sparkles } from "lucide-react";
+import { MissingRow, RecordedChip, ValueCard } from "./reports/fusionPrimitives";
 
 /* ========================================================================== */
 /* Props (unchanged contract for App.tsx)                                     */
@@ -162,7 +163,12 @@ export default function FMEA({ selectedCompanyId }: FMEAProps) {
               FMEA / FMECA Engine
             </p>
             <div className="flex flex-wrap gap-2">
-              <div className={PILL}>No saved FMEA worksheet</div>
+              <MissingRow
+                icon="⊖"
+                label="FMEA worksheet"
+                missing={["not recorded"]}
+                honestStatement="No saved FMEA worksheet — not recorded. Risk matrix remains available as a scoring reference."
+              />
               <div className={PILL}>Risk matrix available as reference</div>
             </div>
           </div>
@@ -323,31 +329,35 @@ export default function FMEA({ selectedCompanyId }: FMEAProps) {
                 Clear matrix filter (S{selectedCell.s}×O{selectedCell.o})
               </button>
             ) : (
-              <p className="text-xs text-slate-400">No saved FMEA worksheet rows</p>
+              <RecordedChip
+                n={SAVED_FMECA_ROWS.length}
+                m={SAVED_FMECA_ROWS.length}
+                label="worksheet rows"
+              />
             )}
           </div>
 
           <div className="w-full overflow-x-auto rounded-lg border border-white/10">
             {SAVED_FMECA_ROWS.length === 0 ? (
-              <div className="py-16 text-center px-4">
-                <p className="text-sm font-semibold text-slate-300 mb-1">
-                  No FMEA entries saved for this asset.
-                </p>
-                <p className="text-xs text-slate-500 max-w-md mx-auto">
-                  Run an FMEA workshop or import a worksheet when the FMEA persistence table is
-                  available. The risk matrix above remains available as a scoring reference.
-                </p>
-              </div>
+              <MissingRow
+                icon="⊖"
+                label="FMECA worksheet"
+                missing={[
+                  "0 failure modes — not recorded",
+                  "no stored FMEA row; no sample dataset substituted; no default score computed"
+                ]}
+                honestStatement="0 failure modes — not recorded (no stored FMEA row; no sample dataset used; no default score computed). Risk matrix above remains available as a scoring reference."
+              />
             ) : (
             <table className="w-full text-sm min-w-[980px]">
               <thead>
                 <tr className="bg-slate-950/80 text-slate-400 text-left text-[10px] uppercase tracking-widest">
                   <th className="px-3 py-2 font-bold">Item / Function</th>
                   <th className="px-3 py-2 font-bold">Failure Mode &amp; Effect</th>
-                  <th className="px-3 py-2 font-bold">Initial (S × O × D)</th>
+                  <th className="px-3 py-2 font-bold">Initial S · O · D</th>
                   <th className="px-3 py-2 font-bold">Live Sensor Tag</th>
                   <th className="px-3 py-2 font-bold">Controls &amp; Mitigations</th>
-                  <th className="px-3 py-2 font-bold">Residual (S′ × O′ × D′)</th>
+                  <th className="px-3 py-2 font-bold">Residual S′ · O′ · D′</th>
                   <th className="px-3 py-2 font-bold">Status</th>
                 </tr>
               </thead>
@@ -355,54 +365,89 @@ export default function FMEA({ selectedCompanyId }: FMEAProps) {
                 {selectedCell && filteredRows.length === 0 ? (
                   <tr>
                     <td colSpan={7} className="p-3">
-                      <div className="col-span-full py-12 text-center bg-slate-900/30 rounded-lg border border-dashed border-slate-700">
-                        <p className="text-sm text-slate-300">
-                          No failure modes mapped to this specific risk cell.
-                        </p>
-                        <button
-                          type="button"
-                          onClick={() => setSelectedCell(null)}
-                          className="mt-3 px-4 py-2 bg-cyan-500/10 text-cyan-400 border border-cyan-500/30 rounded-lg hover:bg-cyan-500/20 transition-colors text-sm cursor-pointer"
-                        >
-                          Show All Failure Modes
-                        </button>
-                      </div>
+                      <MissingRow
+                        icon="⊖"
+                        label="No failure modes mapped to this specific risk cell."
+                        missing={[
+                          "failure modes in risk cell S" + selectedCell.s + " × O" + selectedCell.o
+                        ]}
+                        honestStatement="No failure modes mapped to this specific risk cell."
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setSelectedCell(null)}
+                        className="mt-3 px-4 py-2 bg-cyan-500/10 text-cyan-400 border border-cyan-500/30 rounded-lg hover:bg-cyan-500/20 transition-colors text-sm cursor-pointer"
+                      >
+                        Show All Failure Modes
+                      </button>
                     </td>
                   </tr>
                 ) : (
-                  filteredRows.map((row) => (
-                    <tr key={row.id} className="border-t border-white/10 align-top">
-                      <td className="px-3 py-3 text-white font-medium whitespace-nowrap">
-                        {row.item}
-                      </td>
-                      <td className="px-3 py-3 text-slate-300">{row.failureMode}</td>
-                      <td className="px-3 py-3 font-mono text-xs whitespace-nowrap">
-                        <span className="text-slate-400">
-                          {row.initial.s} × {row.initial.o} × {row.initial.d} ={" "}
-                        </span>
-                        <span className={rpnTone(row.initial.rpn)}>{row.initial.rpn}</span>
-                      </td>
-                      <td className="px-3 py-3 text-cyan-400 text-xs">{row.sensorTag}</td>
-                      <td className="px-3 py-3 text-slate-300 text-xs">{row.controls}</td>
-                      <td className="px-3 py-3 font-mono text-xs whitespace-nowrap">
-                        <span className="text-slate-400">
-                          {row.residual.s} × {row.residual.o} × {row.residual.d} ={" "}
-                        </span>
-                        <span className={rpnTone(row.residual.rpn)}>
-                          {row.residual.rpn}
-                        </span>
-                      </td>
-                      <td className="px-3 py-3">
-                        <span
-                          className={`inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold ${statusBadgeClass(
-                            row.status
-                          )}`}
-                        >
-                          {row.statusLabel}
-                        </span>
-                      </td>
-                    </tr>
-                  ))
+                  filteredRows.map((row) => {
+                    const initialHas = [row.initial.s, row.initial.o, row.initial.d].every((v) =>
+                      Number.isFinite(v)
+                    );
+                    const residualHas = [row.residual.s, row.residual.o, row.residual.d].every((v) =>
+                      Number.isFinite(v)
+                    );
+                    return (
+                      <tr key={row.id} className="border-t border-white/10 align-top">
+                        <td className="px-3 py-3 text-white font-medium whitespace-nowrap">
+                          {row.item}
+                        </td>
+                        <td className="px-3 py-3 text-slate-300">
+                          <div>{row.failureMode}</div>
+                          <div className="mt-1 flex flex-wrap gap-1">
+                            <span className="inline-flex rounded border border-white/10 bg-slate-800/60 px-1.5 py-0.5 text-[10px] text-cyan-300">
+                              asset: {row.sensorTag}
+                            </span>
+                            <span className="inline-flex rounded border border-white/10 bg-slate-800/60 px-1.5 py-0.5 text-[10px] text-slate-300">
+                              action: {row.controls}
+                            </span>
+                          </div>
+                        </td>
+                        <td className="px-3 py-3 font-mono text-xs whitespace-nowrap">
+                          <div className="text-slate-400">
+                            S{row.initial.s} · O{row.initial.o} · D{row.initial.d}
+                          </div>
+                          {initialHas ? (
+                            <span className={rpnTone(row.initial.rpn)}>RPN {row.initial.rpn}</span>
+                          ) : (
+                            <span className="text-amber-300">withheld - missing S/O/D inputs</span>
+                          )}
+                        </td>
+                        <td className="px-3 py-3 align-top">
+                          <ValueCard
+                            technology="Asset"
+                            label="Live sensor tag"
+                            assetId={row.sensorTag}
+                            recordedAt={null}
+                            readings={[{ label: "tag", value: row.sensorTag }]}
+                          />
+                        </td>
+                        <td className="px-3 py-3 text-slate-300 text-xs">{row.controls}</td>
+                        <td className="px-3 py-3 font-mono text-xs whitespace-nowrap">
+                          <div className="text-slate-400">
+                            S′{row.residual.s} · O′{row.residual.o} · D′{row.residual.d}
+                          </div>
+                          {residualHas ? (
+                            <span className={rpnTone(row.residual.rpn)}>RPN {row.residual.rpn}</span>
+                          ) : (
+                            <span className="text-amber-300">withheld - missing S/O/D inputs</span>
+                          )}
+                        </td>
+                        <td className="px-3 py-3">
+                          <span
+                            className={`inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold ${statusBadgeClass(
+                              row.status
+                            )}`}
+                          >
+                            {row.statusLabel}
+                          </span>
+                        </td>
+                      </tr>
+                    );
+                  })
                 )}
               </tbody>
             </table>
@@ -413,27 +458,25 @@ export default function FMEA({ selectedCompanyId }: FMEAProps) {
 
       {/* ===== TAB 3: P-F CURVE & CBM TASK MAPPER ===== */}
       {activeFmeaTab === 3 && (
-        <section className={`${CARD} mb-6 text-center py-16 px-4`}>
-          <p className="text-sm font-semibold text-slate-300 mb-1">
-            No P-F interval data on file.
-          </p>
-          <p className="text-xs text-slate-500 max-w-md mx-auto">
-            P-F curve pins populate from saved FMEA failure modes linked to live telemetry. Save an
-            FMECA worksheet to map detection lead times here.
-          </p>
+        <section className={`${CARD} mb-3`}>
+          <MissingRow
+            icon="⊖"
+            label="P-F curve & CBM task mapper"
+            missing={["P-F interval data — not recorded"]}
+            honestStatement="No P-F interval data on file — not recorded. P-F curve pins populate from saved FMEA failure modes linked to live telemetry; save an FMECA worksheet to map detection lead times."
+          />
         </section>
       )}
 
       {/* ===== TAB 4: RESIDUAL RISK ROI ===== */}
       {activeFmeaTab === 4 && (
-        <section className={`${CARD} mb-6 text-center py-16 px-4`}>
-          <p className="text-sm font-semibold text-slate-300 mb-1">
-            No residual risk ROI calculated.
-          </p>
-          <p className="text-xs text-slate-500 max-w-md mx-auto">
-            Financial exposure figures require saved FMECA rows with initial and residual RPN scores.
-            No worksheet is on file yet.
-          </p>
+        <section className={`${CARD} mb-3`}>
+          <MissingRow
+            icon="⊖"
+            label="Residual risk ROI"
+            missing={["residual risk ROI — not recorded", "initial and residual RPN scores"]}
+            honestStatement="No residual risk ROI calculated — not recorded. Financial exposure figures require saved FMECA rows with initial and residual RPN scores; no sample dataset or default score is substituted."
+          />
         </section>
       )}
     </div>
