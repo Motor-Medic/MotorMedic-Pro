@@ -101,7 +101,7 @@ const ROUTE_LOADERS: Partial<Record<AppTab, () => Promise<unknown>>> = {
  */
 const CHUNK_PREFETCHERS: Record<string, () => Promise<unknown>> = {
   jspdf: () => import("jspdf"),
-  xlsx: () => import("xlsx")
+  exceljs: () => import("exceljs")
 };
 
 const TREND_STORAGE_KEY = "reliability_trends_v6";

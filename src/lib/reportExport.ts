@@ -682,20 +682,21 @@ export function exportReportCsv(ctx: ReportExportContext): string {
  * Async: the xlsx vendor chunk loads on demand (never at page load).
  */
 export async function exportReportXlsx(ctx: ReportExportContext): Promise<string> {
-  const XLSX = await import("xlsx");
+  const ExcelJS = await import("exceljs");
   const generatedAt = ctx.generatedAt ?? new Date();
-  const sheet = XLSX.utils.json_to_sheet(measurementRows(ctx), {
-    header: exportColumnLabels(ctx)
-  });
-  const book = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(book, sheet, "Measurements");
-  const notes = XLSX.utils.aoa_to_sheet([
-    ["Disclaimer"],
-    ...ARTIFACT_DISCLAIMER.split("\n\n").map((paragraph) => [paragraph])
-  ]);
-  XLSX.utils.book_append_sheet(book, notes, "Notes");
-
-  const buffer = XLSX.write(book, { bookType: "xlsx", type: "array" });
+  const workbook = new ExcelJS.Workbook();
+  const labels = exportColumnLabels(ctx);
+  const sheet = workbook.addWorksheet("Measurements");
+  sheet.columns = labels.map((label) => ({ header: label, key: label }));
+  for (const row of measurementRows(ctx)) {
+    sheet.addRow(labels.map((label) => row[label] ?? ""));
+  }
+  const notes = workbook.addWorksheet("Notes");
+  notes.addRow(["Disclaimer"]);
+  for (const paragraph of ARTIFACT_DISCLAIMER.split("\n\n")) {
+    notes.addRow([paragraph]);
+  }
+  const buffer = await workbook.xlsx.writeBuffer();
   return download(
     new Blob([buffer], {
       type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"

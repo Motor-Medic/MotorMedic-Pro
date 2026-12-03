@@ -4703,7 +4703,7 @@ useEffect(() => {
               <h2 className={sectionTitle}>Technology</h2>
               <p className={sectionHint}>Select diagnostic modality</p>
             </div>
-            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-2">
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-4 mb-6 pb-4 border-b border-white/10">
               {TECH_CARDS.map(({ id, title, description, Icon, iconClass }) => {
                 const active = activeTech === id;
                 return (
@@ -4716,21 +4716,19 @@ useEffect(() => {
                       setActiveTech(id);
                       setShowResults(false);
                     }}
-                    className={`min-h-[72px] p-2.5 rounded-lg border flex flex-col items-center justify-center cursor-pointer transition-all ${
+                    className={`min-h-[160px] h-40 p-4 rounded-xl border flex flex-col items-center justify-center cursor-pointer transition-all ${
                       active
                         ? "border-yellow-500 bg-yellow-500/10"
                         : "bg-slate-800/50 border-white/80 hover:border-yellow-500 hover:bg-slate-800"
                     }`}
                   >
-                    <div
-                      className={`w-7 h-7 rounded-md border flex items-center justify-center mb-1 mx-auto shrink-0 ${iconClass}`}
-                    >
-                      <Icon className="w-3.5 h-3.5" />
+                    <div className={`w-10 h-10 rounded-lg border flex items-center justify-center mb-2 mx-auto shrink-0 ${iconClass}`}>
+                      <Icon className="w-5 h-5" />
                     </div>
-                    <p className="text-[10px] font-bold text-white text-center leading-tight">
+                    <p className="text-sm font-bold text-white text-center leading-tight">
                       {title}
                     </p>
-                    <p className="text-[9px] text-slate-400 text-center mt-0.5 leading-snug">
+                    <p className="text-[11px] text-slate-400 text-center mt-1 leading-snug">
                       {description}
                     </p>
                   </button>

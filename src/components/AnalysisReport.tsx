@@ -6086,7 +6086,7 @@ export default function AnalysisReport({
     if (typeof requestIdleCallback !== "function") return;
     const idleId = requestIdleCallback(() => {
       void import("jspdf").catch(() => {});
-      void import("xlsx").catch(() => {});
+      void import("exceljs").catch(() => {});
     });
     return () => cancelIdleCallback(idleId);
   }, []);
@@ -6330,7 +6330,7 @@ export default function AnalysisReport({
               <div role="menu" className="absolute right-0 top-full mt-1.5 w-52 bg-slate-900 border border-slate-800 rounded-lg shadow-2xl p-1.5 z-30">
                 {EXPORT_FORMATS.map((format) => (
                   <button key={format.id} type="button" role="menuitem" onClick={() => handleExport(format.id)}
-                    data-prefetch={format.id === "pdf" ? "jspdf" : format.id === "excel" ? "xlsx" : undefined}
+                    data-prefetch={format.id === "pdf" ? "jspdf" : format.id === "excel" ? "exceljs" : undefined}
                     className="w-full text-left px-2.5 py-2 rounded-md hover:bg-slate-950 cursor-pointer transition-colors group">
                     <span className="text-sm font-semibold text-slate-200 group-hover:text-yellow-400 block">{format.label}</span>
                     <span className="text-xs text-slate-500 block">{format.hint}</span>
