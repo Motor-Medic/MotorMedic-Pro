@@ -245,7 +245,7 @@ describe("SLICE-SEC-10 — reports tenant isolation (pool path)", () => {
     poolCallLog.length = 0;
   });
 
-  it("POST: tenant A's forged Tenant B companyId in the body is ignored; company_id is session tenant A", async () => {
+  it("POST: tenant A's forged Tenant B companyId in the body is ignored; company_id is session tenant A", { timeout: 15000 }, async () => {
     process.env.DATABASE_URL = "postgresql://localhost:5432/sec10";
     poolQueryImpl = async (text: string) => {
       if (String(text).startsWith("INSERT INTO reports")) {

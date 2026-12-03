@@ -386,16 +386,21 @@ export default function MultiTechTab({
                     : [])
                 ];
                 return (
-                  <ValueCard
-                    key={tech.technology}
-                    technology={tech.technology}
-                    label={tech.label}
-                    readings={readings}
-                    recordedAt={tech.recordedAt}
-                    assetId={assetId}
-                    severity={tech.severity}
-                    healthScore={tech.healthScore}
-                  />
+                  <>
+                    <ValueCard
+                      key={tech.technology}
+                      technology={tech.technology}
+                      label={tech.label}
+                      readings={readings}
+                      recordedAt={tech.recordedAt}
+                      assetId={assetId}
+                      severity={tech.severity}
+                      healthScore={tech.healthScore}
+                    />
+                    <TelemetryProvenanceBadge
+                      provenance={tech.telemetryProvenance ?? null}
+                    />
+                  </>
                 );
               })}
           </div>

@@ -74,7 +74,7 @@ const harness = vi.hoisted(() => {
     use(...args: any[]) {
       const first = args[0];
       const fn = args[args.length - 1];
-      if (first === "/api" && typeof fn === "function" && fn.length >= 3) {
+      if (first === "/api" && typeof fn === "function" && fn.length >= 3 && apiGuard == null) {
         apiGuard = fn as Handler;
       }
       return app;
