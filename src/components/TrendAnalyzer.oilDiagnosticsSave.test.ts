@@ -48,7 +48,7 @@ describe("SLICE-AJ oil Run Diagnostics → Trend Analyzer Oil tab link", () => {
 
   it("vibration running-state gating is unchanged", () => {
     expect(trend).toContain(
-      'const vibAnalyses = useMemo(\n    () => dbAnalyses.filter((r) => resolveAnalysisType(r) === "vibration"),'
+      'const vibAnalyses = useMemo(\n    () => runRows.filter((r) => resolveAnalysisType(r) === "vibration"),'
     );
     expect(trend).toContain("Running State Only (&gt;80% Load)");
   });

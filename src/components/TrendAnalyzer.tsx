@@ -3324,12 +3324,29 @@ export default function TrendAnalyzer({
     [windowedMcaAnalyses, latestMca]
   );
 
+  /** The MCA row to hydrate from: the explicitly selected run when it is an
+   *  stored MCA test in window, otherwise the newest in-window MCA run. */
+  const activeMcaRow = useMemo(() => {
+    const keyed = windowedMcaAnalyses.find((row) => String(row.id ?? "") === activeRunKey);
+    return keyed ?? windowedMcaAnalyses[0] ?? null;
+  }, [windowedMcaAnalyses, activeRunKey]);
+
   // SSOT hydration: merge DB telemetry into master record (never wipe sibling domains).
+  // Hydrate from the ACTIVE (selected) run so switching runs re-renders every
+  // technology tab from that stored record; fall back to the newest in-window
+  // MCA run when no run is explicitly selected.
   useEffect(() => {
     const assetChanged = mcaAssetKeyRef.current !== selectedAssetKey;
     mcaAssetKeyRef.current = selectedAssetKey;
-    const latest = windowedMcaAnalyses[0] ?? null;
-    const gwRow = latestMcaGroundwallRow;
+    const latest = activeMcaRow;
+    // Prefer the active run's own groundwall when it carries one; otherwise
+    // fall back to the newest stored groundwall row (e.g. when the active run
+    // is a winding-only row but a groundwall row exists).
+    const gwCandidate = extractMcaGroundwallFromSaved(activeMcaRow ?? null);
+    const gwRow =
+      activeMcaRow && gwCandidate.fromTelemetry
+        ? activeMcaRow
+        : latestMcaGroundwallRow;
     // Point-in-time window: if no stored MCA test falls inside the selected
     // 7D/30D/90D/1Y window, the honest in-view state is empty — never a stale
     // out-of-window snapshot.
@@ -3350,7 +3367,7 @@ export default function TrendAnalyzer({
       }
       return deepMergeMcaSsot(assetChanged ? EMPTY_MCA_SSOT : prev, patch);
     });
-  }, [windowedMcaAnalyses, latestMcaGroundwallRow, selectedAssetKey]);
+  }, [windowedMcaAnalyses, latestMcaGroundwallRow, selectedAssetKey, activeMcaRow]);
 
   const ricData = mcaRecord.rotor_influence.series;
   const surgeData = mcaRecord.surge.waveform;
@@ -10554,7 +10571,7 @@ export default function TrendAnalyzer({
                           Groundwall IR Input Grid
                         </p>
                         <p className="text-[10px] text-slate-400">
-                          Editing run: {latestMca?.timestamp ?? "—"}
+                          Editing run: {activeMcaRow?.timestamp ?? latestMca?.timestamp ?? "—"}
                         </p>
                       </div>
                       <button
@@ -11204,7 +11221,7 @@ export default function TrendAnalyzer({
                 label="Rotor Influence Check"
                 missing="angle / L12 / L23 / L31 RIC series"
                 value="withheld - no RIC series stored"
-                note="Upload an MCA PDF or screenshot, or paste RIC clipboard rows (Angle, L12, L23, L31) to populate the rotor influence view."
+                note="Upload PDF or paste RIC values to view polar map; Upload PDF or paste RIC values to view linear trace to populate the rotor influence view."
               />
               )}
 
@@ -12118,7 +12135,7 @@ export default function TrendAnalyzer({
                     label="Comparative Surge Waveforms"
                     missing="multi-point waveform / EAR / testV"
                     value="withheld - no surge series stored"
-                    note="Upload a Surge CSV or paste Time / V12 / V23 / V31 samples, or enter a manual EAR with test voltage, to populate the surge waveform view."
+                    note="Upload Surge CSV or paste Time / V12 / V23 / V31 to populate the surge waveform view. Upload a Surge CSV or paste Time / V12 / V23 / V31 samples to load stored surge data."
                   />
                 )}
               </div>

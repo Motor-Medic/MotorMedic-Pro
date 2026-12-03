@@ -10,6 +10,7 @@
  */
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { createApiAuthGuard } from "../../src/lib/auth/middleware";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 
 type Handler = (req: any, res: any, next?: any) => unknown;
@@ -175,9 +176,10 @@ async function callApi(method: string, path: string, options: CallOptions = {}) 
     params,
     query: options.query ?? {},
     body: options.body ?? {},
-    headers: options.cookie ? { cookie: options.cookie } : {}
+    headers: { ...(options.cookie ? { cookie: options.cookie } : {}), origin: "https://test.local", host: "test.local" }
   };
   const res = makeRes();
+  await createApiAuthGuard(() => null)(req, res, () => {});
   const guard = harness.getGuard();
   const next = () => Promise.resolve(route.handler(req, res, next));
   if (guard) {

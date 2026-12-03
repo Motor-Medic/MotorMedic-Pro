@@ -22,6 +22,7 @@ import {
   failureModeLabel,
   isFailureModeKey
 } from "./failureModes";
+import { createApiAuthGuard } from "../../src/lib/auth/middleware";
 
 const serverSource = readFileSync(
   fileURLToPath(new URL("../../server.ts", import.meta.url)),
@@ -199,9 +200,13 @@ async function callApi(
     params,
     query: {},
     body: options.body ?? {},
-    headers: options.cookie ? { cookie: options.cookie } : {}
+    headers: { ...(options.cookie ? { cookie: options.cookie } : {}), origin: "https://test.local", host: "test.local" }
   };
   const res = makeRes();
+  // Wire the real AR-29 auth guard so req.auth / req.tenantId are populated from
+  // the session cookie (mirrors server.ts mount order: auth guard runs before
+  // route handlers). The test harness exposes only the outermost /api middleware.
+  await createApiAuthGuard(() => null)(req, res, () => {});
   const guard = harness.getGuard();
   const next = () => Promise.resolve(route.handler(req, res, next));
   if (guard) {
