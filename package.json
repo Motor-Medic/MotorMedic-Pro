@@ -12,7 +12,10 @@
     "lint": "tsc --noEmit",
     "check:suppressions": "node scripts/check-suppressions.mjs",
     "vision:smoke": "tsx --env-file=.env scripts/vision-smoke.ts",
-    "test": "vitest run"
+    "test": "vitest run",
+    "security:audit": "npm audit --audit-level=high",
+    "security:semgrep": "npx --yes semgrep scan --config p/owasp-top-ten --config p/typescript --error --metrics=off",
+    "security:zap": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/security-zap.ps1"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.111.0",
