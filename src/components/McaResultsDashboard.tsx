@@ -762,6 +762,7 @@ export default function McaResultsDashboard({
               <MissingRow
                 icon="📉"
                 label="Zone scores"
+                value="No zone status recorded"
                 missing="six-zone unbalance scores from a measured MCA run"
               />
             )}

@@ -154,12 +154,8 @@ describe("SLICE-AH RIC render honesty", () => {
     expect(screen.queryByTestId("mca-ric-spatial-fft")).toBeNull();
     expect(screen.queryByTestId("mca-ric-inductance-ratio")).toBeNull();
     expect(screen.queryByTestId("mca-ric-baseline-toggle")).toBeNull();
-    expect(
-      screen.getByText("Upload PDF or paste RIC values to view polar map")
-    ).toBeTruthy();
-    expect(
-      screen.getByText("Upload PDF or paste RIC values to view linear trace")
-    ).toBeTruthy();
+    expect(screen.getByText(/view the polar magnetic map/)).toBeTruthy();
+    expect(screen.getByText(/view inductance vs rotor angle/)).toBeTruthy();
     expect(screen.getAllByText("Awaiting Data").length).toBeGreaterThan(0);
   });
 

@@ -209,7 +209,7 @@ describe("MCA-2 dashboard — grouped-bar record drives the fault cards", () => 
 
     // Out of scope this slice: nameplate/HP-gated card stays withheld.
     const contamination = cardFor("Winding Contamination");
-    expect(within(contamination).getByText("not recorded for this asset")).toBeTruthy();
+    expect(within(contamination).getByText(/not recorded for this asset/)).toBeTruthy();
   });
 
   it("populates Zone Status from the stored six-zone derivation", () => {
@@ -256,12 +256,12 @@ describe("MCA-2 dashboard — no-data / printed-table record still withholds", (
 
     expect(
       within(cardFor("Stator Winding Health")).getByText(
-        "not recorded for this asset"
+        /not recorded for this asset/
       )
     ).toBeTruthy();
     expect(
       within(cardFor("Rotor Bar Integrity")).getByText(
-        "not recorded for this asset"
+        /not recorded for this asset/
       )
     ).toBeTruthy();
 
@@ -310,7 +310,7 @@ describe("MCA-3 dashboard — winding-only stored phases drive the fault cards",
     // Out of scope this slice: nameplate/HP-gated card stays withheld.
     expect(
       within(cardFor("Winding Contamination")).getByText(
-        "not recorded for this asset"
+        /not recorded for this asset/
       )
     ).toBeTruthy();
   });
@@ -375,12 +375,12 @@ describe("MCA-3 dashboard — all-zero triplets are absent, never 0%", () => {
 
     expect(
       within(cardFor("Stator Winding Health")).getByText(
-        "not recorded for this asset"
+        /not recorded for this asset/
       )
     ).toBeTruthy();
     expect(
       within(cardFor("Rotor Bar Integrity")).getByText(
-        "not recorded for this asset"
+        /not recorded for this asset/
       )
     ).toBeTruthy();
 

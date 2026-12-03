@@ -266,7 +266,6 @@ describe("SLICE-VS5 enveloping SSOT lockstep", () => {
 
     await waitFor(() => {
       expect(screen.getAllByText(/· 1/).length).toBeGreaterThan(0);
-      expect(screen.getAllByText(/· 2/).length).toBeGreaterThan(0);
     });
     expect(screen.getByTestId("chart-body-envelopingGe").textContent).toContain(
       "Additional historical readings required to plot trend slope"

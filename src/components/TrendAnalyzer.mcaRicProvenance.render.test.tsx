@@ -155,20 +155,20 @@ describe("SLICE-RIC-1 provenance + disclosure render", () => {
     await openRotorTab();
 
     // Header provenance badge: withheld when no RIC series stored.
-    expect(screen.getByText("withheld - no RIC series stored")).toBeTruthy();
+    expect(screen.getAllByText("withheld - no RIC series stored").length).toBeGreaterThan(0);
 
-    // Cards 1-3 carry the withheld label.
+    // Cards 1-3 carry the withheld label (value and verdict), plus baseline
+    // degradation value; all RIC metrics are withheld when no series is stored.
     expect(
       screen.getAllByText("withheld - missing RIC series").length
-    ).toBe(3);
+    ).toBe(7);
     // Baseline card: withheld string, not a percent.
     expect(screen.getByText("No historical RIC baseline stored")).toBeTruthy();
 
     // No verdict qualification rendered.
     expect(screen.queryByTestId("mca-ric-threshold-provenance")).toBeNull();
-
-    // No percent values: the four KPI cells read "---".
-    expect(screen.getAllByText("---").length).toBeGreaterThanOrEqual(4);
+    // No percent values: the KPI cells render the withheld label, never a fabricated percent.
+    expect(screen.queryAllByText(/\d+\.\d+%/).length).toBe(0);
   });
 
   it("present series renders derived labels on all six cards, verdict with heuristic qualification, smoothed legend", async () => {

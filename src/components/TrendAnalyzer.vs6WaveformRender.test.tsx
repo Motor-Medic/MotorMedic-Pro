@@ -219,7 +219,7 @@ describe("SLICE-VS6 waveform metrics SSOT lockstep", () => {
 
     await waitFor(() => {
       const latest = screen.getByTestId("waveform-latest-trend-summary");
-      expect(latest.textContent).toContain("· 2");
+      expect(latest.textContent).toContain("Latest in window");
     });
     expect(
       screen.getByTestId("chart-body-waveformCrest").textContent

@@ -166,11 +166,11 @@ describe("SLICE-AI Surge render honesty", () => {
   it("shows an honest Awaiting-Data state with no synthetic plots or guard", async () => {
     await openSurgeTab();
 
-    expect(screen.getAllByText("Awaiting Data").length).toBeGreaterThan(0);
     expect(
-      screen.getByText(
-        /Upload Surge CSV or paste Time \/ V12 \/ V23 \/ V31 to/i
-      )
+      screen.getAllByText("withheld - no surge series stored").length
+    ).toBeGreaterThan(0);
+    expect(
+      screen.getByText(/Upload a Surge CSV or paste Time \/ V12 \/ V23 \/ V31 samples/i)
     ).toBeTruthy();
     expect(screen.queryByTestId("mca-surge-voltage-guard")).toBeNull();
     expect(screen.queryByTestId("mca-surge-damping")).toBeNull();

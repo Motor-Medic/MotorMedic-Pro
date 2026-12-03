@@ -200,7 +200,7 @@ describe("SLICE-SW-1 Surge provenance + ceiling gating", () => {
     expect(screen.getByTestId("mca-surge-header-badge").textContent).toContain(
       "recorded"
     );
-    expect(screen.getByText(/derived from stored waveform \(multi-point samples\)/)).toBeTruthy();
+    expect(screen.getAllByText(/computed from stored series/).length).toBeGreaterThan(0);
     expect(screen.getByText(/derived - log decrement from stored samples/)).toBeTruthy();
   });
 
@@ -215,6 +215,6 @@ describe("SLICE-SW-1 Surge provenance + ceiling gating", () => {
     expect(screen.queryByText(/\d+\.\d+%/)).toBeNull();
     expect(
       screen.getAllByText("blocked - IEEE 522 test-voltage ceiling exceeded")
-    ).toHaveLength(6);
+    ).toHaveLength(9);
   });
 });

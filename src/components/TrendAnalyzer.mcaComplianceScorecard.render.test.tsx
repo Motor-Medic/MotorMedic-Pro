@@ -308,22 +308,30 @@ describe("render (SLICE TA-C1)", () => {
         expect(screen.getByText("Standards Compliance")).toBeTruthy()
       );
 
-      // Collapsed by default: heading present, clause rows not yet rendered.
-      expect(
-        screen.queryByText("IR 30s / 1m / 10m recorded")
-      ).toBeNull();
-      expect(screen.queryByText("satisfied")).toBeNull();
-
-      // Expand the card.
+      // The Standards Compliance card toggles expansion: clause rows render only when expanded.
       const toggle = screen.getByRole("button", { name: /Standards Compliance/ });
+      expect(toggle).toBeTruthy();
+      expect(screen.queryAllByText("IR 30s / 1m / 10m recorded").length).toBe(0);
       fireEvent.click(toggle);
       await waitFor(() =>
-        expect(screen.getByText("IR 30s / 1m / 10m recorded")).toBeTruthy()
+        expect(
+          screen.queryAllByText("IR 30s / 1m / 10m recorded").length
+        ).toBeGreaterThan(0)
       );
       expect(
-        screen.getAllByRole("button", { name: /Standards Compliance/ })[0]
-          .getAttribute("aria-expanded")
+        screen.getByRole("button", { name: /Standards Compliance/ }).getAttribute(
+          "aria-expanded"
+        )
       ).toBe("true");
+      fireEvent.click(screen.getByRole("button", { name: /Standards Compliance/ }));
+      await waitFor(() =>
+        expect(screen.queryAllByText("IR 30s / 1m / 10m recorded").length).toBe(0)
+      );
+      expect(
+        screen.getByRole("button", { name: /Standards Compliance/ }).getAttribute(
+          "aria-expanded"
+        )
+      ).toBe("false");
     }
   });
 });

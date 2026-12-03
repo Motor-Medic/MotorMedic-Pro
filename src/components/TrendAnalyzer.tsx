@@ -3083,8 +3083,8 @@ export default function TrendAnalyzer({
   ]);
 
   const vibAnalyses = useMemo(
-    () => dbAnalyses.filter((r) => resolveAnalysisType(r) === "vibration"),
-    [dbAnalyses]
+    () => runRows.filter((r) => resolveAnalysisType(r) === "vibration"),
+    [runRows]
   );
 
   /**
@@ -3200,7 +3200,7 @@ export default function TrendAnalyzer({
   const ricStoredTraces = useMemo(() => {
     const traces: { analysisId: string; timestamp: string; series: RicDataPoint[] }[] = [];
     const seen = new Set<string>();
-    for (const row of mcaAnalyses) {
+    for (const row of runRows) {
       const series = extractMcaRicFromSaved(row);
       if (series.length === 0) continue;
       const analysisId = String(
@@ -3215,7 +3215,7 @@ export default function TrendAnalyzer({
       });
     }
     return traces;
-  }, [mcaAnalyses]);
+  }, [runRows]);
   const ricHistoricalBaselineSeries = useMemo(
     () =>
       ricStoredTraces.length > 1
