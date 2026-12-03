@@ -356,3 +356,14 @@ export function formatAiBootHealthDetails(
     .map((report) => `${report.label} [${report.status}] — ${report.detail}`)
     .join("\n");
 }
+
+/** Describe the active vision chain and model ids (names only, no keys). */
+export function describeActiveChain(): string {
+  const vision = CONSENSUS_VISION_CHAIN
+    .map((spec) => `${spec.id}/${spec.models[0]}`)
+    .join(" -> ");
+  const text = CONSENSUS_TEXT_CHAIN
+    .map((spec) => `${spec.id}/${spec.models[0]}`)
+    .join(" -> ");
+  return `vision=${vision} | text=${text}`;
+}

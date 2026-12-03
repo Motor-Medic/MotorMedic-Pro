@@ -224,12 +224,10 @@ describe("SLICE-THERMO-RAD — visual-reference-match model repoint (chain lock)
     expect(VISION_PROVIDER_CHAIN.map((p) => p.id)).toEqual([
       "gemini",
       "groq",
-      "mistral",
-      "openai",
       "openrouter"
     ]);
-    expect(VISION_PROVIDER_CHAIN[0].models).toEqual(["gemini-3.5-flash"]);
-    expect(VISION_PROVIDER_CHAIN[3].models).toEqual(["gpt-4o"]);
+    expect(VISION_PROVIDER_CHAIN[0].models).toEqual(["gemini-2.5-flash"]);
+    expect(VISION_PROVIDER_CHAIN[2].models).toContain("openai/gpt-4o");
   });
 
   it("every analysis chain entry is a boot-health VALID provider/key pair", () => {

@@ -48,15 +48,12 @@ describe("consensus cascade chains (AR-25 probe-verified ordering)", () => {
   it("keeps OpenRouter LAST in both vision and text chains", () => {
     expect(chainIds(CONSENSUS_VISION_CHAIN)).toEqual([
       "gemini",
-      "mistral",
-      "openai",
+      "groq",
       "openrouter"
     ]);
     expect(chainIds(CONSENSUS_TEXT_CHAIN)).toEqual([
       "gemini",
       "groq",
-      "mistral",
-      "openai",
       "openrouter"
     ]);
     expect(
@@ -67,14 +64,16 @@ describe("consensus cascade chains (AR-25 probe-verified ordering)", () => {
     ).toBe("openrouter");
   });
 
-  it("uses only strict-200 probe-verified model ids", () => {
+  it("uses free-tier defaults: gemini-2.5-flash then groq scout", () => {
     const visionModels = CONSENSUS_VISION_CHAIN.flatMap((s) => [...s.models]);
     const textModels = CONSENSUS_TEXT_CHAIN.flatMap((s) => [...s.models]);
-    expect(visionModels).toContain("gemini-3.5-flash");
-    expect(visionModels).toContain("pixtral-12b-2409");
-    expect(visionModels).toContain("gpt-4o-mini");
-    expect(textModels).toContain("openai/gpt-oss-120b");
-    expect(textModels).toContain("open-mistral-nemo");
+    expect(visionModels).toContain("gemini-2.5-flash");
+    expect(visionModels).toContain("meta-llama/llama-4-scout-17b-16e-instruct");
+    expect(textModels).toContain("gemini-2.5-flash");
+    expect(textModels).toContain("meta-llama/llama-4-scout-17b-16e-instruct");
+    expect(visionModels).not.toContain("gemini-3.5-flash");
+    expect(textModels).not.toContain("openai/gpt-oss-120b");
+    expect(textModels).not.toContain("open-mistral-nemo");
     expect(visionModels).not.toContain("gemini-flash-latest");
     expect(textModels).not.toContain("llama-3.3-70b-versatile");
     expect(textModels).not.toContain("mistral-small-latest");
@@ -174,8 +173,6 @@ describe("key gating and withheld skip records", () => {
     expect(missing.map((s) => s.envKey).sort()).toEqual([
       "GEMINI_API_KEY",
       "GROQ_API_KEY",
-      "MISTRAL_API_KEY",
-      "OPENAI_API_KEY",
       "OPENROUTER_API_KEY"
     ]);
     const withheld = skips.filter((s) => s.reason === "withheld");

@@ -26,6 +26,36 @@
 - `TURNSTILE_SECRET` — Cloudflare Turnstile secret key (server-side verification).
 - `NEXT_PUBLIC_TURNSTILE_SITE_KEY` — Cloudflare Turnstile site key (client-side widget only).
 
+## Free-tier vision chain limits and paid-launch env switch
+
+Default chain (free-tier-first): `gemini -> groq -> openrouter` (OpenRouter is last resort, used only when credits exist).
+
+Vision model defaults:
+- Gemini: `gemini-2.5-flash` (image-capable free tier)
+- Groq: `meta-llama/llama-4-scout-17b-16e-instruct`
+
+Consensus defaults: `gemini-2.5-flash` then `meta-llama/llama-4-scout-17b-16e-instruct`.
+
+Every model id and the chain order is overridable by env so launch day is a config change, not code:
+- `VISION_CHAIN` — comma-separated provider order (default: `gemini,groq,openrouter`)
+- `VISION_MODEL_GEMINI` — Gemini model id (default: `gemini-2.5-flash`)
+- `VISION_MODEL_GROQ` — Groq model id (default: `meta-llama/llama-4-scout-17b-16e-instruct`)
+- `CONSENSUS_CHAIN` — consensus provider order (default: `gemini,groq,openrouter`)
+
+Free-tier rate limits (approximate; verify on each provider's pricing page):
+- Gemini: 15 RPM / 1,500 daily requests (free tier), image input counts toward token budget.
+- Groq: 30 RPM / 14,400 daily requests (free tier, llama-4-scout), image input counts toward token budget.
+- OpenRouter: credits-based; 402 when exhausted. Never promote above free-tier providers.
+
+Paid launch env switch:
+1. Set `VISION_CHAIN=openrouter,gemini,groq` (or desired paid-first order).
+2. Set `VISION_MODEL_GEMINI` / `VISION_MODEL_GROQ` to paid model ids if desired.
+3. Set `CONSENSUS_CHAIN=openrouter,gemini,groq` for consensus.
+4. Ensure `OPENROUTER_API_KEY` is set with credits; OpenRouter moves from last-resort to active.
+5. Boot health prints the active chain and model ids (names only, never keys) at startup.
+
+Never hard-code keys; provide them via `.env` / platform environment.
+
 ## Render proxy configuration (TRUSTED_PROXY_IPS)
 
 When the service sits behind Render's managed proxy, set `TRUSTED_PROXY_IPS=platform` in the production environment. This trusts the immediate platform hop (one hop) so the client IP for rate-limit buckets is derived from `X-Forwarded-For` only after validating the immediate peer against the trusted list. Untrusted peers fall back to the socket IP; `X-Forwarded-For` is ignored for them, so a client cannot rotate the header to mint a fresh rate-limit bucket.

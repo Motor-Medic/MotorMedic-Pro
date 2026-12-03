@@ -209,8 +209,8 @@ describe("SLICE-VISION-LIVE-2 prompt + serving order", () => {
   it("attaches the grouped-bar addendum on every MCA rung, OpenRouter last", async () => {
     const { requests, error } = await captureAllRungPrompts("mca");
     expect(error).toBeInstanceOf(VisionProviderError);
-    // 4 single-model rungs + 4 OpenRouter models, all attempted.
-    expect(requests.length).toBe(8);
+    // 2 single-model rungs + 4 OpenRouter models, all attempted.
+    expect(requests.length).toBe(6);
     for (const request of requests) {
       expect(request.prompt).toBe(MCA_GROUPED_BAR_PROMPT);
       expect(request.prompt.startsWith(MASTER_VISION_PROMPT)).toBe(true);
@@ -223,7 +223,7 @@ describe("SLICE-VISION-LIVE-2 prompt + serving order", () => {
   it("keeps every non-MCA rung byte-identical to MASTER_VISION_PROMPT", async () => {
     const { requests, error } = await captureAllRungPrompts(null);
     expect(error).toBeInstanceOf(VisionProviderError);
-    expect(requests.length).toBe(8);
+    expect(requests.length).toBe(6);
     for (const request of requests) {
       expect(request.prompt).toBe(MASTER_VISION_PROMPT);
       expect(request.prompt.startsWith(MCA_GROUPED_BAR_PROMPT)).toBe(false);

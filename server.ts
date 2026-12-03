@@ -33,6 +33,7 @@ import {
 } from "./src/lib/consensusEngine";
 import { ConsensusCascadeExhaustedError } from "./src/lib/diagnostics/consensusCascade";
 import {
+  describeActiveChain,
   formatAiBootHealth,
   formatAiBootHealthDetails,
   probeAiBootHealth
@@ -166,6 +167,16 @@ import {
 } from "./src/lib/squareMode";
 import { createInMemoryRateLimiter } from "./src/lib/checkoutRateLimit";
 import {
+  aiPerTenantLimiter,
+  saveResultLimiter,
+  authPerIpLimiter,
+  checkDailyTokenQuota,
+  recordTokenUsage,
+  verifyTurnstile,
+  rateLimitedResponse
+} from "./src/lib/secRateLimit";
+import { allowlistSaveAnalysisBody } from "./src/lib/secAllowlist";
+import {
   buildAnomalyBoard,
   type AnomalyBoardSourceRow
 } from "./src/lib/anomalyBoard";
@@ -281,6 +292,35 @@ app.use(express.json({
   }
 }));
 
+/* ------------------------------------------------------------------ */
+/* SEC-4 — security headers on every response                           */
+/* ------------------------------------------------------------------ */
+const isProd = process.env.NODE_ENV === "production";
+const csp =
+  "default-src 'self'; " +
+  "script-src 'self' https://challenges.cloudflare.com; " +
+  "style-src 'self' 'unsafe-inline'; " +
+  "img-src 'self' data: blob:; " +
+  "connect-src 'self' https://challenges.cloudflare.com; " +
+  "frame-src https://challenges.cloudflare.com; " +
+  "object-src 'none'; " +
+  "base-uri 'self'; " +
+  "frame-ancestors 'none'";
+
+app.use((_req, res, next) => {
+  res.setHeader("Content-Security-Policy", csp);
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("X-Frame-Options", "DENY");
+  res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
+  if (isProd) {
+    res.setHeader(
+      "Strict-Transport-Security",
+      "max-age=31536000; includeSubDomains"
+    );
+  }
+  next();
+});
+
 // AR-29 rules 3/8/9 — global /api guard. Whitelist: auth login/register/
 // session/demo-login, Square webhooks, health. Everything else requires
 // a live server session; req.auth / req.tenantId come only from it.
@@ -305,6 +345,181 @@ registerMemoryUserLoader((userId: number) => {
 });
 
 app.use("/api", createApiAuthGuard(() => pool));
+
+/* ------------------------------------------------------------------ */
+/* SEC-3 — rate limits, daily AI token quota, Turnstile bot verify   */
+/* ------------------------------------------------------------------ */
+let aiUsageTableReady = false;
+app.use("/api", (_req, res, next) => {
+  Promise.resolve(sec3Middleware(_req, res, next)).catch((err) => {
+    console.error("SEC-3 middleware error:", err);
+    next(err);
+  });
+});
+
+/* ------------------------------------------------------------------ */
+/* SEC-4 — CSRF: Origin/Referer allowlist on cookie-authenticated     */
+/* state-changing requests (POST/PUT/PATCH/DELETE).                   */
+/* ------------------------------------------------------------------ */
+const STATE_CHANGING = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+const CSRF_EXEMPT_PATHS = new Set([
+  "/api/auth/login",   // Turnstile-verified public auth route
+  "/api/auth/register" // Turnstile-verified public auth route
+]);
+
+function originAllowed(origin: string | undefined, req: any): boolean {
+  if (!origin) return false;
+  const host = req.headers.host || "";
+  const sameOrigin =
+    origin === `https://${host}` || origin === `http://${host}`;
+  if (sameOrigin) return true;
+  const allowed = (process.env.ALLOWED_ORIGINS || "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  return allowed.includes(origin);
+}
+
+app.use("/api", async (_req, res, next) => {
+  try {
+    await sec4CsrfMiddleware(_req, res, next);
+  } catch (err) {
+    console.error("SEC-4 CSRF middleware error:", err);
+    next(err);
+  }
+});
+
+async function sec4CsrfMiddleware(req: any, res: any, next: any): Promise<void> {
+  if (!STATE_CHANGING.has(req.method)) return next();
+  // req.path is stripped of the "/api" mount prefix; reconstruct full path.
+  const urlPath = (req.baseUrl || "") + req.path;
+  if (CSRF_EXEMPT_PATHS.has(urlPath)) return next();
+
+  const cookie = req.headers.cookie || "";
+  const hasCookie =
+    cookie.trim().length > 0 && cookie.includes(authCookieName());
+  if (!hasCookie) return next(); // server-to-server, no session cookie
+
+  const origin = req.headers.origin || req.headers.referer;
+  if (!origin || !originAllowed(origin, req)) {
+    return res.status(403).json({
+      error: "CSRF origin check failed",
+      code: "CSRF_ORIGIN_MISMATCH"
+    });
+  }
+  return next();
+}
+
+async function sec3Middleware(req: any, res: any, next: any): Promise<void> {
+  const path = req.path;
+  const ip = (req.ip || req.socket?.remoteAddress || "unknown")
+    .toString()
+    .replace(/^::ffff:/, "");
+
+  // Lazy-create ai_usage table.
+  if (pool && !aiUsageTableReady) {
+    try {
+      await pool.query(
+        `CREATE TABLE IF NOT EXISTS ai_usage (
+          tenant_id INTEGER NOT NULL,
+          day DATE NOT NULL,
+          tokens INTEGER NOT NULL DEFAULT 0,
+          PRIMARY KEY (tenant_id, day)
+        )`
+      );
+      aiUsageTableReady = true;
+    } catch {
+      /* table may already exist */
+    }
+  }
+
+  // --- Public auth: 10/min per IP + Turnstile on login/register ---
+  const isAuthPath =
+    path === "/api/auth/login" ||
+    path === "/api/auth/register" ||
+    path === "/api/checkout/create" ||
+    /^\/api\/invite\/.+\/accept$/.test(path);
+
+  if (isAuthPath) {
+    const decision = authPerIpLimiter.check(`ip:${ip}`);
+    if (!decision.allowed) {
+      rateLimitedResponse(res, decision);
+      return;
+    }
+    if (path === "/api/auth/login" || path === "/api/auth/register") {
+      const token =
+        req.body?.turnstile_token ?? req.body?.turnstileToken ?? null;
+      const ts = await verifyTurnstile(token, process.env);
+      if (!ts.allowed) {
+        res.status(403).json({
+          error: "Bot verification required",
+          code: "TURNSTILE_REQUIRED"
+        });
+        return;
+      }
+    }
+  }
+
+  // --- AI routes: 20/min per tenant + daily token quota ---
+  const isAiPath =
+    path === ANALYZE_VIBRATION_API_PATH ||
+    path === ANALYZE_VIBRATION_API_ALIAS ||
+    path === ANALYZE_THERMOGRAPHY_API_PATH ||
+    path === ANALYZE_ULTRASOUND_API_PATH;
+
+  if (isAiPath) {
+    const tenantId = requestTenantId(req);
+    if (tenantId == null) {
+      res.status(401).json({ error: "Authentication required", code: "NO_SESSION" });
+      return;
+    }
+    const decision = aiPerTenantLimiter.check(`tenant:${tenantId}`);
+    if (!decision.allowed) {
+      rateLimitedResponse(res, decision);
+      return;
+    }
+    const quota = await checkDailyTokenQuota(tenantId);
+    if (!quota.allowed) {
+      res.setHeader("Retry-After", String(Math.ceil(quota.retryAfterMs / 1000)));
+      res.status(429).json({
+        error: "daily AI quota reached",
+        code: "DAILY_AI_QUOTA_REACHED",
+        retry_after_ms: quota.retryAfterMs
+      });
+      return;
+    }
+    req.secTenantId = tenantId;
+    req.secAiPath = true;
+  }
+
+  // --- save-analysis-result: 60/min per tenant ---
+  if (path === "/api/save-analysis-result") {
+    const tenantId = requestTenantId(req);
+    if (tenantId == null) {
+      res.status(401).json({ error: "Authentication required", code: "NO_SESSION" });
+      return;
+    }
+    const decision = saveResultLimiter.check(`tenant:${tenantId}`);
+    if (!decision.allowed) {
+      rateLimitedResponse(res, decision);
+      return;
+    }
+  }
+
+// Record tokens after response completes (AI routes only).
+  if (req.secAiPath && pool) {
+    res.on("finish", () => {
+      const tenantId = req.secTenantId;
+      if (tenantId != null) {
+        recordTokenUsage(tenantId, 1000).catch(() => {
+          /* best-effort */
+        });
+      }
+    });
+  }
+
+  next();
+}
 
 // AR-29 — liveness probe (public; carries no tenant data).
 // DEP-2 — stays a fast, instant-200 liveness probe with NO deep DB query.
@@ -1399,7 +1614,13 @@ app.post("/api/save-analysis-result", async (req, res) => {
     return res.status(503).json({ error: "Database is not configured (DATABASE_URL)." });
   }
   try {
-    const body = req.body || {};
+    // SEC-2: scope enrichment and writes to the session tenant; anonymous is 401.
+    const tenantId = requestTenantId(req);
+    if (tenantId == null) {
+      return res.status(401).json({ error: "Authentication required", code: "NO_SESSION" });
+    }
+    // SEC-4: explicit allowlist — unknown keys stripped and logged, never persisted.
+    const body = allowlistSaveAnalysisBody(req.body || {}).payload;
     const assetId = body.asset_id != null ? String(body.asset_id) : null;
     const component = body.component != null ? String(body.component) : null;
     const healthScore =
@@ -1413,7 +1634,9 @@ app.post("/api/save-analysis-result", async (req, res) => {
     const spectrumUrl =
       body.spectrum_image_url != null ? String(body.spectrum_image_url) : null;
     const analysisType = String(body.analysis_type || "vibration");
-    const startedAt = body.started_at ? new Date(body.started_at) : null;
+    const startedAt = body.started_at
+      ? new Date(body.started_at as string)
+      : null;
     const createAlerts =
       body.create_alerts_for_high !== false; // default true
 
@@ -1474,8 +1697,9 @@ app.post("/api/save-analysis-result", async (req, res) => {
              OR LOWER(TRIM(COALESCE(tag_number, ''))) = LOWER(TRIM($1))
              OR LOWER(TRIM(COALESCE(name, ''))) = LOWER(TRIM($1))
            )
+           AND company_id = $2
            LIMIT 1`,
-          [String(assetId)]
+          [String(assetId), tenantId]
         );
         const assetRow = assetSpecRes.rows[0];
         if (assetRow) {
@@ -1567,12 +1791,9 @@ app.post("/api/save-analysis-result", async (req, res) => {
       telemetryData.envelope_source = "synthesized-from-record";
     }
 
-    // AR-29 rule 9 — tenant_id comes only from the verified session.
-    // Fail closed: an absent tenant never writes analysis_results.
-    const tenantId = req.tenantId;
-    if (tenantId == null) {
-      return res.status(401).json({ error: "Authentication required", code: "NO_SESSION" });
-    }
+    // AR-29 rule 9 — tenant_id comes only from the verified session
+    // (derived above at handler entry). Fail closed: an absent tenant never
+    // writes analysis_results.
 
     // Never write analysis_results for a foreign asset: a caller-supplied
     // numeric asset_id must belong to the session tenant before we persist.
@@ -2489,10 +2710,15 @@ app.get("/api/diagnosis-sign-off", async (req, res) => {
   if (!diagnosisId) {
     return res.status(400).json({ error: "diagnosisId is required." });
   }
+  // SEC-2: sign-off read is scoped to the session tenant; anonymous is 401.
+  const tenantId = req.tenantId;
+  if (tenantId == null) {
+    return res.status(401).json({ error: "Authentication required", code: "NO_SESSION" });
+  }
   try {
     const result = await pool.query(
-      `SELECT * FROM diagnosis_sign_off WHERE diagnosis_id = $1`,
-      [diagnosisId]
+      `SELECT * FROM diagnosis_sign_off WHERE diagnosis_id = $1 AND tenant_id = $2`,
+      [diagnosisId, tenantId]
     );
     // No row is not an error: it means the diagnosis is still pending.
     return res.json({ success: true, signOff: result.rows[0] ?? null });
@@ -2552,15 +2778,16 @@ app.post("/api/diagnosis-sign-off", async (req, res) => {
 
     const result = await pool.query(
       `INSERT INTO diagnosis_sign_off
-         (diagnosis_id, status, engineer_name, override_note)
-       VALUES ($1, $2, $3, $4)
+         (diagnosis_id, tenant_id, status, engineer_name, override_note)
+       VALUES ($1, $2, $3, $4, $5)
        ON CONFLICT (diagnosis_id) DO UPDATE SET
          status = EXCLUDED.status,
+         tenant_id = EXCLUDED.tenant_id,
          engineer_name = EXCLUDED.engineer_name,
          override_note = EXCLUDED.override_note,
          updated_at = NOW()
        RETURNING *`,
-      [diagnosisId, status, engineerName || null, overrideNote || null]
+      [diagnosisId, tenantId, status, engineerName || null, overrideNote || null]
     );
     return res.json({ success: true, signOff: result.rows[0] });
   } catch (error: any) {
@@ -6833,8 +7060,19 @@ app.delete('/api/diagnosis-logs/:id', async (req, res) => {
     if (isNaN(logId)) {
       return res.status(400).json({ error: "Invalid log ID" });
     }
+    // SEC-2: session-derived tenant only; reject anonymous before any DB access.
+    const tenantId = requestTenantId(req);
+    if (tenantId == null) {
+      return res.status(401).json({ error: "Authentication required", code: "NO_SESSION" });
+    }
     if (pool) {
-      await pool.query("DELETE FROM diagnosis_history WHERE id = $1", [logId]);
+      const result = await pool.query(
+        "DELETE FROM diagnosis_history WHERE id = $1 AND tenant_id = $2",
+        [logId, tenantId]
+      );
+      if (result.rowCount === 0) {
+        return res.status(404).json({ error: "Diagnosis log not found" });
+      }
       res.json({ success: true });
     } else {
       res.json({ success: true, message: "In-memory delete simulation" });
@@ -11880,6 +12118,7 @@ app.post("/api/auth/login", async (req, res) => {
 // requires a valid invite token or an authenticated system-admin session).
 app.post("/api/auth/register", async (req, res) => {
   try {
+    console.log("REGISTER ENTERED pool=", !!pool, "NODE_ENV=", process.env.NODE_ENV);
     const { username, password, plantCompanyName, email, inviteToken, termsAccepted } = req.body;
     // E5 — server-side clickwrap gate. Enforced before any other work so the
     // check cannot be skipped by the invite/production branch below; records
@@ -12079,6 +12318,7 @@ app.post("/api/auth/register", async (req, res) => {
 
       const { token } = createMemorySession(userId, sessionTtlHours());
       res.setHeader("Set-Cookie", buildSessionCookie(token));
+      console.log("REGISTER memory-path return 201");
       return res.status(201).json(
         publicUserPayload({
           ...newUser,
@@ -19279,6 +19519,7 @@ async function setupServer() {
       .then((reports) => {
         console.log(`AI Team Status: ${formatAiBootHealth(reports)}`);
         console.log(`AI Team Status detail:\n${formatAiBootHealthDetails(reports)}`);
+        console.log(`AI Team Chain: ${describeActiveChain()}`);
       })
       .catch((err) => {
         console.error("[boot] AI provider health probe failed:", err);

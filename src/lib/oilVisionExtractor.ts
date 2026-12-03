@@ -50,6 +50,25 @@ export const OIL_VISION_MODELS = [
   "qwen/qwen-2.5-vl-72b-instruct"
 ] as const;
 
+function envStr(key: string): string | undefined {
+  if (typeof process === "undefined" || !process.env) return undefined;
+  const v = process.env[key];
+  return typeof v === "string" && v.trim() ? v.trim() : undefined;
+}
+
+/** Resolved chain order — overridable via VISION_CHAIN (comma-separated provider ids). */
+export const VISION_CHAIN: readonly string[] = (() => {
+  const raw = envStr("VISION_CHAIN");
+  if (!raw) return ["gemini", "groq", "openrouter"];
+  return raw.split(",").map((s) => s.trim()).filter(Boolean);
+})();
+
+/** Gemini vision model default — overridable via VISION_MODEL_GEMINI. */
+export const VISION_MODEL_GEMINI = envStr("VISION_MODEL_GEMINI") || "gemini-2.5-flash";
+
+/** Groq vision model default — overridable via VISION_MODEL_GROQ. */
+export const VISION_MODEL_GROQ = envStr("VISION_MODEL_GROQ") || "meta-llama/llama-4-scout-17b-16e-instruct";
+
 /* ------------------------------------------------------------------ */
 /* Vision provider chain (AR-23c) — probe-verified 2026-10-09.         */
 /* Every model id below answered HTTP 200 with the exact production    */
@@ -87,14 +106,28 @@ export interface VisionProviderSpec {
   models: readonly string[];
 }
 
-export const VISION_PROVIDER_CHAIN: readonly VisionProviderSpec[] = [
+/** Default chain: gemini -> groq -> openrouter (last resort, credits only). Reordered via VISION_CHAIN env. */
+function resolveVisionChain(): readonly VisionProviderSpec[] {
+  const byId = new Map(VISION_PROVIDER_CHAIN_DEFAULT.map((spec) => [spec.id, spec]));
+  const ordered: VisionProviderSpec[] = [];
+  for (const id of VISION_CHAIN) {
+    const spec = byId.get(id);
+    if (spec) ordered.push(spec);
+  }
+  for (const spec of VISION_PROVIDER_CHAIN_DEFAULT) {
+    if (!ordered.some((s) => s.id === spec.id)) ordered.push(spec);
+  }
+  return ordered;
+}
+
+export const VISION_PROVIDER_CHAIN_DEFAULT: readonly VisionProviderSpec[] = [
   {
     id: "gemini",
     label: "Gemini",
     envKey: "GEMINI_API_KEY",
     transport: "gemini",
     url: "https://generativelanguage.googleapis.com/v1beta/models",
-    models: ["gemini-3.5-flash"]
+    models: [VISION_MODEL_GEMINI]
   },
   {
     id: "groq",
@@ -102,23 +135,7 @@ export const VISION_PROVIDER_CHAIN: readonly VisionProviderSpec[] = [
     envKey: "GROQ_API_KEY",
     transport: "openai-compatible",
     url: "https://api.groq.com/openai/v1/chat/completions",
-    models: ["qwen/qwen3.8-27b"]
-  },
-  {
-    id: "mistral",
-    label: "Mistral",
-    envKey: "MISTRAL_API_KEY",
-    transport: "openai-compatible",
-    url: "https://api.mistral.ai/v1/chat/completions",
-    models: ["pixtral-12b-2409"]
-  },
-  {
-    id: "openai",
-    label: "OpenAI",
-    envKey: "OPENAI_API_KEY",
-    transport: "openai-compatible",
-    url: "https://api.openai.com/v1/chat/completions",
-    models: ["gpt-4o"]
+    models: [VISION_MODEL_GROQ]
   },
   {
     id: "openrouter",
@@ -128,7 +145,9 @@ export const VISION_PROVIDER_CHAIN: readonly VisionProviderSpec[] = [
     url: `${OPENROUTER_API_BASE}/chat/completions`,
     models: OIL_VISION_MODELS
   }
-];
+] as const;
+
+export const VISION_PROVIDER_CHAIN: readonly VisionProviderSpec[] = resolveVisionChain();
 
 interface VisionCandidate {
   spec: VisionProviderSpec;

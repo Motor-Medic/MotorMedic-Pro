@@ -78,62 +78,51 @@ export const CONSENSUS_CASCADE_TIMEOUT_MS = 55_000;
 const MIN_ATTEMPT_REMAINING_MS = 8_000;
 const PLAIN_RETRY_STATUSES: ReadonlySet<number> = new Set([400, 422, 500]);
 
-export const CONSENSUS_VISION_CHAIN: readonly ConsensusProviderSpec[] = [
-  {
-    id: "gemini",
-    label: "Gemini",
-    envKey: "GEMINI_API_KEY",
-    transport: "gemini",
-    url: "https://generativelanguage.googleapis.com/v1beta/models",
-    models: ["gemini-3.5-flash"]
-  },
-  {
-    id: "mistral",
-    label: "Mistral",
-    envKey: "MISTRAL_API_KEY",
-    transport: "openai-compatible",
-    url: "https://api.mistral.ai/v1/chat/completions",
-    models: ["pixtral-12b-2409"]
-  },
-  {
-    id: "openai",
-    label: "OpenAI",
-    envKey: "OPENAI_API_KEY",
-    transport: "openai-compatible",
-    url: "https://api.openai.com/v1/chat/completions",
-    models: ["gpt-4o-mini"]
-  },
-  {
-    id: "openrouter",
-    label: "OpenRouter",
-    envKey: "OPENROUTER_API_KEY",
-    transport: "openai-compatible",
-    url: `${OPENROUTER_API_BASE}/chat/completions`,
-    models: OPENROUTER_VISION_MODELS
-  }
-];
+function envStr(key: string): string | undefined {
+  if (typeof process === "undefined" || !process.env) return undefined;
+  const v = process.env[key];
+  return typeof v === "string" && v.trim() ? v.trim() : undefined;
+}
 
-export const CONSENSUS_TEXT_CHAIN: readonly ConsensusProviderSpec[] = [
-  CONSENSUS_VISION_CHAIN[0],
-  {
-    id: "groq",
-    label: "Groq",
-    envKey: "GROQ_API_KEY",
-    transport: "openai-compatible",
-    url: "https://api.groq.com/openai/v1/chat/completions",
-    models: ["openai/gpt-oss-120b"]
-  },
-  {
-    id: "mistral",
-    label: "Mistral",
-    envKey: "MISTRAL_API_KEY",
-    transport: "openai-compatible",
-    url: "https://api.mistral.ai/v1/chat/completions",
-    models: ["open-mistral-nemo"]
-  },
-  CONSENSUS_VISION_CHAIN[2],
-  CONSENSUS_VISION_CHAIN[3]
-];
+/** Consensus chain order — overridable via CONSENSUS_CHAIN env. Default: gemini -> groq -> openrouter. */
+export const CONSENSUS_CHAIN: readonly string[] = (() => {
+  const raw = envStr("CONSENSUS_CHAIN");
+  if (!raw) return ["gemini", "groq", "openrouter"];
+  return raw.split(",").map((s) => s.trim()).filter(Boolean);
+})();
+
+/** Gemini consensus model default — overridable via VISION_MODEL_GEMINI. */
+export const CONSENSUS_MODEL_GEMINI = envStr("VISION_MODEL_GEMINI") || "gemini-2.5-flash";
+
+/** Groq consensus model default — overridable via VISION_MODEL_GROQ. */
+export const CONSENSUS_MODEL_GROQ = envStr("VISION_MODEL_GROQ") || "meta-llama/llama-4-scout-17b-16e-instruct";
+
+function buildConsensusSpec(id: string, label: string, envKey: string, transport: ConsensusCascadeTransport, url: string, models: readonly string[]): ConsensusProviderSpec {
+  return { id, label, envKey, transport, url, models };
+}
+
+const CONSENSUS_VISION_CHAIN_DEFAULT: readonly ConsensusProviderSpec[] = [
+  buildConsensusSpec("gemini", "Gemini", "GEMINI_API_KEY", "gemini", "https://generativelanguage.googleapis.com/v1beta/models", [CONSENSUS_MODEL_GEMINI]),
+  buildConsensusSpec("groq", "Groq", "GROQ_API_KEY", "openai-compatible", "https://api.groq.com/openai/v1/chat/completions", [CONSENSUS_MODEL_GROQ]),
+  buildConsensusSpec("openrouter", "OpenRouter", "OPENROUTER_API_KEY", "openai-compatible", `${OPENROUTER_API_BASE}/chat/completions`, OPENROUTER_VISION_MODELS)
+] as const;
+
+function resolveConsensusChain(defaultChain: readonly ConsensusProviderSpec[]): readonly ConsensusProviderSpec[] {
+  const byId = new Map(defaultChain.map((spec) => [spec.id, spec]));
+  const ordered: ConsensusProviderSpec[] = [];
+  for (const id of CONSENSUS_CHAIN) {
+    const spec = byId.get(id);
+    if (spec) ordered.push(spec);
+  }
+  for (const spec of defaultChain) {
+    if (!ordered.some((s) => s.id === spec.id)) ordered.push(spec);
+  }
+  return ordered;
+}
+
+export const CONSENSUS_VISION_CHAIN: readonly ConsensusProviderSpec[] = resolveConsensusChain(CONSENSUS_VISION_CHAIN_DEFAULT);
+
+export const CONSENSUS_TEXT_CHAIN: readonly ConsensusProviderSpec[] = resolveConsensusChain(CONSENSUS_VISION_CHAIN_DEFAULT);
 
 export const CONSENSUS_WITHHELD_PROVIDERS: readonly ConsensusWithheldProvider[] = [
   {
