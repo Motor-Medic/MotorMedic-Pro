@@ -71,4 +71,34 @@ describe("VS-3 truthful AI boot health", () => {
     expect(anthropic?.status).toBe("UNUSED(not in chain)");
     expect(fetchImpl).not.toHaveBeenCalled();
   });
+
+  it("reports configured keys as 'configured - unverified' with ZERO network calls by default in test", async () => {
+    const fetchImpl = vi.fn(async () =>
+      jsonResponse(200, { data: [] })
+    ) as unknown as typeof fetch;
+
+    const reports = await probeAiBootHealth({
+      env: { NODE_ENV: "test", GEMINI_API_KEY: "present-key" },
+      fetchImpl
+    });
+    const gemini = reports.find((report) => report.id === "gemini");
+
+    expect(gemini?.status).toBe("configured - unverified");
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it("still runs live probes in test when AI_LIVE_PROBES=1", async () => {
+    const fetchImpl = vi.fn(async () =>
+      jsonResponse(200, { data: [] })
+    ) as unknown as typeof fetch;
+
+    const reports = await probeAiBootHealth({
+      env: { NODE_ENV: "test", AI_LIVE_PROBES: "1", GEMINI_API_KEY: "present-key" },
+      fetchImpl
+    });
+    const gemini = reports.find((report) => report.id === "gemini");
+
+    expect(gemini?.status).toBe("VALID");
+    expect(fetchImpl).toHaveBeenCalled();
+  });
 });

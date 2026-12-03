@@ -26,20 +26,28 @@
 - `TURNSTILE_SECRET` — Cloudflare Turnstile secret key (server-side verification).
 - `NEXT_PUBLIC_TURNSTILE_SITE_KEY` — Cloudflare Turnstile site key (client-side widget only).
 
+## Render proxy configuration (TRUSTED_PROXY_IPS)
+
+When the service sits behind Render's managed proxy, set `TRUSTED_PROXY_IPS=platform` in the production environment. This trusts the immediate platform hop (one hop) so the client IP for rate-limit buckets is derived from `X-Forwarded-For` only after validating the immediate peer against the trusted list. Untrusted peers fall back to the socket IP; `X-Forwarded-For` is ignored for them, so a client cannot rotate the header to mint a fresh rate-limit bucket.
+
+Render setup:
+1. In the Render dashboard, add an environment variable `TRUSTED_PROXY_IPS=platform` to the service.
+2. Do not combine `platform` with IP/CIDR entries (it must be used alone).
+3. The service logs a startup warning when `TRUSTED_PROXY_IPS` is unset in production; rate limiting degrades to socket-IP buckets until it is set.
+
+Never hand an IP allowlist to Express `trust proxy`; `resolveClientIp` enforces the allowlist explicitly.
+
 Never hard-code these values; provide them via `.env` / platform environment.
 
 ## `.env` handling rule (binding)
 `.env` values are **never read by agents or printed in reports**. Agents may reference variable names only (e.g. `TURNSTILE_SECRET`), never their values. Security reports, audit output, semgrep output, and ZAP reports must exclude `.env` contents and secrets. `.env` is excluded from version control.
 
 ## Documented exception (unavoidable)
-Dependency `xlsx` (SheetJS) remains at one **high** severity that `npm audit fix` cannot resolve (`fixAvailable: false`; no patched version within the `^0.18.5` semver range, and an `overrides` pin to `^0.20.2` conflicts with the direct dependency, so it cannot be applied without a breaking dependency change).
+Dependency `xlsx` (SheetJS) was removed in SEC-7 and replaced with `exceljs` (maintained, no known high advisories); no xlsx exception remains.
 
-- Advisory `GHSA-4r6h-8v6p-xvw6` — Prototype Pollution in sheetJS (high, range `<0.19.3`)
-- Advisory `GHSA-5pgg-2g8v-p4x9` — SheetJS Regular Expression Denial of Service (ReDoS) (high, range `<0.20.2`)
-- Reason: no automatable fix available; bumping `xlsx` to `0.20+` is a breaking dependency change requiring separate validation and is out of scope for this slice. All other critical/high advisories (incl. `proxy-addr` IP spoofing) are resolved to 0.
-- Gate status: `npm audit --audit-level=high` reports 0 critical and this 1 documented high exception; `tsc --noEmit` exit 0; full suite 1781 total (1 failure is a DB-dependent test needing `DATABASE_URL`, unrelated to this slice).
+- Gate status: `npm audit --audit-level=high` reports 0 critical and 0 high with no documented exceptions; `tsc --noEmit` exit 0; full suite green.
 
 ## Gates
-- `npm audit --audit-level=high`: 0 critical/high except the documented `xlsx` exception above.
+- `npm audit --audit-level=high`: 0 critical/high, no exceptions.
 - `tsc --noEmit`: exit 0.
-- Full suite (`vitest run`): 1781 tests.
+- Full suite (`vitest run`): green with reasoned skips only.

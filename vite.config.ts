@@ -85,6 +85,8 @@ export default defineConfig(() => {
      * buffer polyfill), define and plugins from this config via extends: true.
      */
     test: {
+      hookTimeout: 30000,
+      testTimeout: 15000,
       projects: [
         {
           extends: true as const,

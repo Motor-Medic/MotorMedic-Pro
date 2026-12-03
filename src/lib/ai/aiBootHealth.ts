@@ -25,7 +25,8 @@ export type AiBootHealthStatus =
   | "CAPACITY(429)"
   | "CREDITS(402)"
   | "MISSING"
-  | "UNREACHABLE";
+  | "UNREACHABLE"
+  | "configured - unverified";
 
 export interface AiBootHealthReport {
   id: string;
@@ -224,6 +225,16 @@ async function probeProvider(
       ...base,
       status: "UNUSED(not in chain)",
       detail: "key present; no chain references this provider"
+    };
+  }
+
+  // Gate live provider probes in test: report configured keys as
+  // "configured - unverified" with ZERO network calls unless AI_LIVE_PROBES=1.
+  if (env.NODE_ENV === "test" && env.AI_LIVE_PROBES !== "1") {
+    return {
+      ...base,
+      status: "configured - unverified",
+      detail: `${spec.envKey} present; live boot probe skipped in test (set AI_LIVE_PROBES=1 to enable)`
     };
   }
 
