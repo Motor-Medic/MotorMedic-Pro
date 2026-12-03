@@ -3170,16 +3170,16 @@ export default function TrendAnalyzer({
   ]);
 
   const thermoAnalyses = useMemo(
-    () => dbAnalyses.filter((r) => resolveAnalysisType(r) === "thermography"),
-    [dbAnalyses]
+    () => runRows.filter((r) => resolveAnalysisType(r) === "thermography"),
+    [runRows]
   );
   const ueAnalyses = useMemo(
-    () => dbAnalyses.filter((r) => resolveAnalysisType(r) === "ultrasound"),
-    [dbAnalyses]
+    () => runRows.filter((r) => resolveAnalysisType(r) === "ultrasound"),
+    [runRows]
   );
   const mcaAnalyses = useMemo(
-    () => dbAnalyses.filter((r) => resolveAnalysisType(r) === "mca"),
-    [dbAnalyses]
+    () => runRows.filter((r) => resolveAnalysisType(r) === "mca"),
+    [runRows]
   );
   /**
    * MCA winding / groundwall are point-in-time de-energized tests, not a
