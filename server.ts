@@ -9444,7 +9444,7 @@ function getNextId() {
  * @returns health score (0-100) or null if no data
  */
 function computeTechHealthScore(
-  tech: "vibration" | "oil" | "thermography" | "ultrasound",
+  tech: "vibration" | "oil" | "thermography" | "ultrasound" | "mca",
   data: any
 ): number | null {
   switch (tech) {
@@ -9522,6 +9522,17 @@ function computeTechHealthScore(
       if (delta > 8) return 70;
       if (delta > 4) return 80;
       return 100;
+
+    case "mca":
+      // MCA: use stored health_score (0-100) if available; else map severity.
+      if (data.health_score != null && Number.isFinite(Number(data.health_score))) {
+        return Math.max(0, Math.min(100, Math.round(Number(data.health_score))));
+      }
+      const mcaSev = String(data.severity || data.primary_fault || "").toUpperCase();
+      if (mcaSev === "CRITICAL" || mcaSev === "HIGH") return 30;
+      if (mcaSev === "ANOMALY" || mcaSev === "MEDIUM" || mcaSev === "WARNING") return 60;
+      if (mcaSev === "NORMAL" || mcaSev === "LOW") return 90;
+      return null;
 
     default:
       return null;
@@ -9635,6 +9646,29 @@ async function computeAssetHealthScore(
     }
   } catch (err) {
     console.error("[computeAssetHealthScore] ultrasound query failed:", err);
+  }
+
+  // MCA (from analysis_results where analysis_type='mca')
+  try {
+    const mcaRes = await pool.query(
+      `SELECT health_score, severity, primary_fault
+       FROM analysis_results
+       WHERE LOWER(TRIM(asset_id)) = LOWER(TRIM($1))
+         AND tenant_id = $2
+         AND analysis_type = 'mca'
+       ORDER BY timestamp DESC NULLS LAST, created_at DESC
+       LIMIT 1`,
+      [assetId, companyId]
+    );
+    if (mcaRes.rows.length > 0) {
+      const score = computeTechHealthScore("mca", mcaRes.rows[0]);
+      if (score != null) {
+        scores.push(score);
+        components.push(`mca ${score}`);
+      }
+    }
+  } catch (err) {
+    console.error("[computeAssetHealthScore] mca query failed:", err);
   }
 
   if (scores.length === 0) {
@@ -9864,10 +9898,13 @@ app.get("/api/dashboard", async (req, res) => {
       severity: "critical" | "warning";
       acknowledged: boolean;
       assetId: string | null;
+      firstSeen: string | null;
+      lastSeen: string | null;
     }>,
     healthZones: { A: 0, B: 0, C: 0, D: 0 },
     recentAnalyses: [] as Array<Record<string, unknown>>,
-    correlationData: [] as unknown[]
+    correlationData: [] as unknown[],
+    demoSeeded: false
   };
 
   try {
@@ -10019,13 +10056,24 @@ app.get("/api/dashboard", async (req, res) => {
       unacknowledgedAlerts = Number(unackedRes.rows[0]?.n) || 0;
 
       const alarmRes = await pool.query(
-        `SELECT id, asset_id, severity, title, description, acknowledged, created_at
-         FROM alerts
-         WHERE tenant_id = $1
-         ORDER BY created_at DESC
+        `SELECT a.id, a.asset_id, a.severity, a.title, a.description, a.acknowledged, a.created_at,
+                ar.analysis_type
+         FROM alerts a
+         LEFT JOIN analysis_results ar ON a.analysis_result_id = ar.id
+         WHERE a.tenant_id = $1
+         ORDER BY a.created_at DESC
          LIMIT 20`,
         [companyId]
       );
+      const alarmTechLabel = (t: string | null) => {
+        if (!t) return null;
+        const s = String(t).toLowerCase();
+        if (s.includes("mca") || s.includes("mcsa") || s.includes("current")) return "MCA";
+        if (s.includes("thermo") || s === "ir") return "Thermography";
+        if (s.includes("ultra")) return "Ultrasound";
+        if (s.includes("oil")) return "Oil / Lubrication";
+        return "Vibration";
+      };
       liveAlarms = alarmRes.rows.map((row) => {
         const sev = String(row.severity || "").toUpperCase();
         const isHigh = sev === "HIGH";
@@ -10042,6 +10090,7 @@ app.get("/api/dashboard", async (req, res) => {
           else if (hs >= 50) zone = "Zone C";
           else zone = "Zone D";
         }
+        const createdAt = row.created_at != null ? new Date(row.created_at).toISOString() : null;
         return {
           id: String(row.id),
           name: String(row.title || row.asset_id || "Alert"),
@@ -10049,7 +10098,10 @@ app.get("/api/dashboard", async (req, res) => {
           detail: String(row.description || ""),
           severity: isHigh ? ("critical" as const) : ("warning" as const),
           acknowledged: Boolean(row.acknowledged),
-          assetId: row.asset_id != null ? String(row.asset_id) : null
+          assetId: row.asset_id != null ? String(row.asset_id) : null,
+          tech: alarmTechLabel(row.analysis_type),
+          firstSeen: createdAt,
+          lastSeen: createdAt
         };
       });
     } catch (err) {
@@ -10126,15 +10178,16 @@ app.get("/api/dashboard", async (req, res) => {
 
     // 7) Multi-Tech Coverage from real diagnosis_logs / analysis_results (no hardcoded %)
     const techDefs = [
-      { key: "vibration", name: "Vibration Analysis", detail: "Route Coverage" },
-      { key: "oil", name: "Oil / Lubrication Analysis", detail: "Sample Coverage" },
+      { key: "vibration", name: "Vibration Analysis", detail: "Route Coverage", unit: "mm/s RMS" },
+      { key: "oil", name: "Oil / Lubrication Analysis", detail: "Sample Coverage", unit: "wear ppm" },
       {
         key: "thermography",
         name: "Infrared Thermography",
-        detail: "Inspection Coverage"
+        detail: "Inspection Coverage",
+        unit: "ΔT °C"
       },
-      { key: "mca", name: "Motor Current (MCSA)", detail: "Monitoring Coverage" },
-      { key: "ultrasound", name: "Ultrasound", detail: "Inspection Coverage" }
+      { key: "mca", name: "Motor Current (MCSA)", detail: "Monitoring Coverage", unit: "sideband dB" },
+      { key: "ultrasound", name: "Ultrasound", detail: "Inspection Coverage", unit: "dBµV" }
     ];
     const techAssetSets: Record<string, Set<string>> = {
       vibration: new Set(),
@@ -10177,11 +10230,15 @@ app.get("/api/dashboard", async (req, res) => {
     let hasAnyTechCoverage = false;
     for (const def of techDefs) {
       const set = techAssetSets[def.key] || new Set();
-      if (set.size > 0) hasAnyTechCoverage = true;
-      const pct = assetCount > 0 ? Math.round((set.size / denom) * 100) : set.size > 0 ? 100 : 0;
-      techCoverage.push({ name: def.name, pct, detail: def.detail });
+      const covered = set.size;
+      if (covered > 0) hasAnyTechCoverage = true;
+      // Honest coverage: never exceed 100%, always show raw counts.
+      const pct = assetCount > 0 ? Math.min(100, Math.round((covered / denom) * 100)) : covered > 0 ? 100 : 0;
+      techCoverage.push({ name: def.name, pct, detail: `${covered} / ${assetCount} assets · ${def.detail}` });
     }
 
+    // M1: per-tech lane data — assets monitored n/total, worst status with value + unit,
+    // worst asset tag, last-recorded timestamp, provenance badge. Honest empty lanes.
     // AR-24b: run-level provenance reader for analysis_results rows —
     // accepts the jsonb telemetry_data object, rejects anything else.
     const asTelemetryData = (
@@ -10197,11 +10254,77 @@ app.get("/api/dashboard", async (req, res) => {
         ? value
         : null;
     };
+    const isDemoSeeded = Boolean(req.auth?.user?.username === "demo");
+    const techLanes: Array<{
+      key: string;
+      name: string;
+      unit: string;
+      n: number;
+      total: number;
+      worstValue: number | null;
+      worstAssetTag: string | null;
+      lastRecorded: string | null;
+      provenance: string | null;
+    }> = [];
+    for (const def of techDefs) {
+      const set = techAssetSets[def.key] || new Set();
+      const n = set.size;
+      let worstValue: number | null = null;
+      let worstAssetTag: string | null = null;
+      let lastRecorded: string | null = null;
+      let provenance: string | null = null;
+      try {
+        // Worst reading for this tech (lowest health_score) — gives worst asset tag + value + time.
+        const worstRes = await pool.query(
+          `SELECT asset_id, health_score, timestamp, telemetry_data
+           FROM analysis_results
+           WHERE tenant_id = $1 AND analysis_type = $2 AND health_score IS NOT NULL
+           ORDER BY health_score ASC NULLS LAST, timestamp DESC
+           LIMIT 1`,
+          [companyId, def.key]
+        );
+        if (worstRes.rows.length > 0) {
+          const row = worstRes.rows[0];
+          worstAssetTag = row.asset_id != null ? String(row.asset_id) : null;
+          const hs = Number(row.health_score);
+          worstValue = Number.isFinite(hs) ? hs : null;
+          lastRecorded = row.timestamp != null ? new Date(row.timestamp).toISOString() : null;
+          provenance = readTelemetryProvenance(row.telemetry_data);
+        }
+        // Most recent timestamp for this tech (last-recorded across all assets).
+        const lastRes = await pool.query(
+          `SELECT MAX(timestamp) AS last_ts FROM analysis_results WHERE tenant_id = $1 AND analysis_type = $2`,
+          [companyId, def.key]
+        );
+        if (lastRes.rows.length > 0 && lastRes.rows[0].last_ts != null) {
+          const ts = new Date(lastRes.rows[0].last_ts);
+          if (Number.isFinite(ts.getTime())) lastRecorded = ts.toISOString();
+        }
+      } catch (err) {
+        console.error(`[dashboard] tech lane ${def.key} failed:`, err);
+      }
+      techLanes.push({ key: def.key, name: def.name, unit: def.unit, n, total: assetCount, worstValue, worstAssetTag, lastRecorded, provenance });
+    }
 
-    // Bad actors = lowest latest health scores
+    // Bad actors = assets with an active fault or degraded/missing status only.
+    // Never pad with healthy assets; never treat null health as zero.
+    const isActiveFault = (r: any) => {
+      const fault = String(r.primary_fault || r.summary || "").toLowerCase();
+      return fault !== "" && fault !== "no significant fault" && fault !== "none";
+    };
+    const isDegraded = (r: any) => {
+      const hs = Number(r.health_score);
+      return Number.isFinite(hs) && hs < 75;
+    };
     const badActors = [...latestAnalyses]
-      .filter((r) => Number.isFinite(Number(r.health_score)))
-      .sort((a, b) => Number(a.health_score) - Number(b.health_score))
+      .filter((r) => isActiveFault(r) || isDegraded(r))
+      .sort((a, b) => {
+        const ha = Number(a.health_score);
+        const hb = Number(b.health_score);
+        if (!Number.isFinite(ha)) return 1;
+        if (!Number.isFinite(hb)) return -1;
+        return ha - hb;
+      })
       .slice(0, 5)
       .map((r) => ({
         id: String(r.id),
@@ -10209,7 +10332,7 @@ app.get("/api/dashboard", async (req, res) => {
         detail:
           r.primary_fault ||
           r.summary ||
-          `Health score ${r.health_score}`,
+          `Health score ${r.health_score != null ? r.health_score : "not recorded"}`,
         healthScore: Number(r.health_score),
         severity: String(r.severity || ""),
         classTier: Number(r.health_score) < 50 ? ("A" as const) : ("BC" as const),
@@ -10290,6 +10413,7 @@ app.get("/api/dashboard", async (req, res) => {
       unassignedWorkOrders,
       financialRisk,
       techCoverage: hasAnyTechCoverage ? techCoverage : [],
+      techLanes,
       aiBriefing,
       badActors,
       liveAlarms,
@@ -10297,7 +10421,8 @@ app.get("/api/dashboard", async (req, res) => {
       recentAnalyses,
       correlationData: [],
       assetHealthScores,
-      fleetAggregates
+      fleetAggregates,
+      demoSeeded: isDemoSeeded
     });
   } catch (error: any) {
     console.error("❌ GET /api/dashboard failed:", error);

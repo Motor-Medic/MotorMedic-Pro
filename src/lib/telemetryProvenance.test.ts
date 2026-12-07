@@ -125,7 +125,7 @@ describe("badge at every saved-run severity/health display site", () => {
     ["../components/reports/McaResultsTab.tsx", ["TelemetryProvenanceBadge", "telemetryProvenanceOf(selectedAnalysis)"]],
     ["../components/reports/UltrasoundResultsTab.tsx", ["TelemetryProvenanceBadge", "telemetryProvenanceOf(selectedAnalysis)"]],
     ["../components/reports/ThermographyResultsTab.tsx", ["TelemetryProvenanceBadge", "telemetryProvenanceOf(selectedAnalysis)"]],
-    ["../components/Dashboard.tsx", ["TelemetryProvenanceBadge", "entry.telemetryProvenance", "actor.telemetryProvenance"]],
+    ["../components/dashboard/OverviewTab.tsx", ["TelemetryProvenanceBadge", "entry.telemetryProvenance", "actor.telemetryProvenance"]],
     ["../components/planning/WorkOrderVerificationSection.tsx", ["TelemetryProvenanceBadge", "telemetryProvenanceOf(row)", "provenanceByRunId"]],
     ["../lib/reportExport.ts", ["TELEMETRY_PROVENANCE_DEFAULT_NOTE", "TELEMETRY_PROVENANCE_PREFILLED_NOTE", "Telemetry Provenance"]]
   ];

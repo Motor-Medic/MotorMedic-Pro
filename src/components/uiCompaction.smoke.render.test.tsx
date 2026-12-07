@@ -64,7 +64,8 @@ function noReadingsPayload() {
       healthyCount: 0,
       avgHealthIndex: null,
       assetsWithScoresCount: 0
-    }
+    },
+    techLanes: []
   };
 }
 

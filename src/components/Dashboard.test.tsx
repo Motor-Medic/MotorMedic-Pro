@@ -28,7 +28,10 @@ const makePayload = (
       detail: "High vibration",
       severity: "warning",
       acknowledged: false,
-      assetId: "asset-1"
+      assetId: "asset-1",
+      tech: null,
+      firstSeen: "2026-01-01T00:00:00Z",
+      lastSeen: "2026-01-01T00:00:00Z"
     }
   ],
   healthZones: { A: 1, B: 0, C: 0, D: 0 },
@@ -61,6 +64,7 @@ const makePayload = (
     avgHealthIndex: 82,
     assetsWithScoresCount: 1
   },
+  techLanes: [],
   ...overrides
 });
 

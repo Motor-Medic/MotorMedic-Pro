@@ -1429,9 +1429,9 @@ const updated = [newReport, ...reports];
 
           <div className="pt-6 border-t border-slate-900 mt-4">
             <div className="bg-slate-900/40 border border-slate-850 rounded-xl p-4 text-xs space-y-2">
-              <span className="font-bold text-slate-300">Integrations active:</span>
+              <span className="font-bold text-slate-300">Data source:</span>
               <p className="text-[10px] text-slate-400 leading-normal">
-                Standard client-side local cache synchronized with Spectra structured diagnostic schemas.
+                Postgres connected · Sample dataset — demo seed, not live plant telemetry
               </p>
             </div>
           </div>
