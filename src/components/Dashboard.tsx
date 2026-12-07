@@ -113,6 +113,17 @@ const FILTER_OPTIONS: { value: AssetFilter; label: string }[] = [
   { value: "Class B/C", label: "Class B/C" }
 ];
 
+/** Per-tab honesty caption: states exactly what the class filter affects on that tab.
+   Tech lanes, coverage and fleet KPIs always stay fleet-wide (never filtered by class). */
+const FILTER_SCOPE: Record<DashboardTab, string> = {
+  overview: "Scope: filters bad actors & alarms by class. Tech lanes, coverage & distributions are fleet-wide.",
+  vibration: "Scope: filters worst-assets table, zone distribution & scored-component count by class (mm/s RMS). Tech lanes & fleet KPIs stay fleet-wide.",
+  thermography: "Scope: filters worst-assets table, zone distribution & scored-component count by class (ΔT °C). Tech lanes & fleet KPIs stay fleet-wide.",
+  ultrasound: "Scope: filters worst-assets table, zone distribution & scored-component count by class (dBµV). Tech lanes & fleet KPIs stay fleet-wide.",
+  mcsa: "Scope: filters worst-assets table, zone distribution & scored-component count by class (sideband dB). Tech lanes & fleet KPIs stay fleet-wide.",
+  oil: "Scope: filters worst-assets table, zone distribution & scored-component count by class (wear ppm). Tech lanes & fleet KPIs stay fleet-wide."
+};
+
 /* L3 — Trend Analyzer technology-card icon colors, applied in both tab states. */
 const ICON_COLORS: Record<DashboardTab, string> = {
   overview: "text-cyan-300",
@@ -228,35 +239,56 @@ export default function Dashboard({
     );
   }
 
+  const hasScoredAssets = data?.assetHealthScores?.some((a) => a.healthScore != null) ?? false;
+  // Class-filterable content exists on tech tabs only when there are scored assets
+  // (class is derived from the stored health score). Otherwise the pills would
+  // filter nothing — hide them instead of rendering dead controls (H1).
+  const showFilterRow = activeTab === "overview" || hasScoredAssets;
+
   return (
     <div className="w-full min-w-0 bg-slate-950 text-slate-100 space-y-0">
-      {/* Header: Row 1 = class filter pills, Row 2 = technology tab bar (stacked, never parallel columns) */}
+      {/* Header: Row 0 = plant name + sample dataset chip, Row 1 = class filter pills, Row 2 = technology tab bar (stacked, never parallel columns) */}
       <div className="flex flex-col gap-2">
-        {/* Row 1: class filter pills (L2: h-7 px-3 rounded-md text-[11px] font-semibold; yellow reserved for filters) */}
-        <div className="flex items-center gap-2">
-          {FILTER_OPTIONS.map((option, index, arr) => (
-            <React.Fragment key={option.value}>
-              <button
-                type="button"
-                onClick={() => setAssetFilter(option.value)}
-                className={`h-7 px-3 rounded-md text-[11px] font-semibold border transition-colors cursor-pointer ${
-                  assetFilter === option.value
-                    ? "bg-yellow-500/20 text-yellow-400 border-yellow-500 font-bold"
-                    : "bg-slate-800 border-slate-700 text-slate-400"
-                }`}
-              >
-                {option.label}
-              </button>
-              {index < arr.length - 1 && (
-                <span className="text-slate-600 text-[11px] hidden sm:inline">|</span>
-              )}
-            </React.Fragment>
-          ))}
-        </div>
-        {/* Scope caption below row 1 (L2: own full-width text-[11px] muted line) */}
-        <div className="w-full text-[11px] text-slate-500">
-          Scope: filters bad actors &amp; alarms by class. Tech lanes, coverage &amp; distributions are fleet-wide aggregates.
-        </div>
+        {/* Row 0: plant name + sample dataset chip (H6: visible on every tab without scrolling) */}
+        {data?.plantName && (
+          <div className="flex items-center gap-2">
+            <span className="text-[11px] font-semibold text-slate-300">{data.plantName}</span>
+            {data.demoSeeded && (
+              <span className="inline-flex items-center gap-1 rounded border border-yellow-500/50 bg-yellow-500/10 px-1.5 py-0.5 text-[10px] text-yellow-400 font-bold">
+                sample dataset
+              </span>
+            )}
+          </div>
+        )}
+        {/* Row 1: class filter pills (hidden on tech tabs when there is no class-filterable content) */}
+        {showFilterRow && (
+          <>
+            <div className="flex items-center gap-2">
+              {FILTER_OPTIONS.map((option, index, arr) => (
+                <React.Fragment key={option.value}>
+                  <button
+                    type="button"
+                    onClick={() => setAssetFilter(option.value)}
+                    className={`h-7 px-3 rounded-md text-[11px] font-semibold border transition-colors cursor-pointer focus-visible:ring-2 focus-visible:ring-yellow-500 ${
+                      assetFilter === option.value
+                        ? "bg-yellow-500/20 text-yellow-400 border-yellow-500 font-bold"
+                        : "bg-slate-800 border-slate-700 text-slate-400"
+                    }`}
+                  >
+                    {option.label}
+                  </button>
+                  {index < arr.length - 1 && (
+                    <span className="text-slate-600 text-[11px] hidden sm:inline">|</span>
+                  )}
+                </React.Fragment>
+              ))}
+            </div>
+            {/* Scope caption below row 1 (states exactly what the filter affects on this tab) */}
+            <div className="w-full text-[11px] text-slate-500">
+              {FILTER_SCOPE[activeTab]}
+            </div>
+          </>
+        )}
 
         {/* Row 2: technology tab pills (L3: borders white, letters white; tech-color icons in both states) */}
         <div className="inline-flex items-center gap-1.5" onKeyDown={handleKeyDown} role="tablist" aria-label="Dashboard tabs">

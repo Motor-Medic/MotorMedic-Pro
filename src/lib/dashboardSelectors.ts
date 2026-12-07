@@ -107,6 +107,59 @@ export function filteredAlarms(data: DashboardPayload | null, assetFilter: Asset
   return alarms;
 }
 
+/* ---- Class filter (tenant-scoped selectors) ----
+   Class is an asset attribute derived from the stored health score
+   (server rule: health_score < 50 => Class A, else Class B/C).
+   Every selector below operates on the tenant-scoped `data` prop only;
+   the server already binds each dashboard query to tenant_id from the session.
+*/
+
+/** Derive asset class tier from the stored health score. Null score -> null tier. */
+export function assetClassTier(healthScore: number | null): "A" | "BC" | null {
+  if (healthScore == null) return null;
+  return healthScore < 50 ? "A" : "BC";
+}
+
+/** ISO 20816 zone derived from the stored health score (server bands: >=85 A, >=70 B, >=50 C, <50 D). */
+export function healthScoreToZone(healthScore: number | null): "A" | "B" | "C" | "D" | null {
+  if (healthScore == null) return null;
+  if (healthScore >= 85) return "A";
+  if (healthScore >= 70) return "B";
+  if (healthScore >= 50) return "C";
+  return "D";
+}
+
+/** Asset health scores filtered by class tier (tenant-scoped via the data prop). */
+export function filteredAssetsByClass(data: DashboardPayload | null, assetFilter: AssetFilter) {
+  const assets = data?.assetHealthScores || [];
+  if (assetFilter === "All") return assets;
+  return assets.filter((a) => {
+    const tier = assetClassTier(a.healthScore);
+    return assetFilter === "Class A" ? tier === "A" : tier === "BC";
+  });
+}
+
+/** Zone distribution filtered by class tier, computed from scored assets. */
+export function zoneDistributionByClass(data: DashboardPayload | null, assetFilter: AssetFilter): ZoneCard[] {
+  const base = zoneDistribution(data);
+  const zones = { A: 0, B: 0, C: 0, D: 0 };
+  for (const a of data?.assetHealthScores ?? []) {
+    if (assetFilter !== "All") {
+      const tier = assetClassTier(a.healthScore);
+      const want = assetFilter === "Class A" ? "A" : "BC";
+      if (tier !== want) continue;
+    }
+    const z = healthScoreToZone(a.healthScore);
+    if (z) zones[z] += 1;
+  }
+  return base.map((z) => ({ ...z, count: zones[z.key] }));
+}
+
+/** Count of scored components (assets with a health score), optionally filtered by class. */
+export function scoredComponentCountByClass(data: DashboardPayload | null, assetFilter: AssetFilter): number {
+  return filteredAssetsByClass(data, assetFilter).filter((a) => a.healthScore != null).length;
+}
+
 /** Group repeated same-asset+same-fault alarms into one row (ISA-18.2). */
 export function groupedAlarms(data: DashboardPayload | null) {
   const alarms = data?.liveAlarms || [];

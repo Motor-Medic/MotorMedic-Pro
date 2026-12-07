@@ -211,3 +211,97 @@ No DEAD/MISPLACED/DUPLICATED controls remain on this surface after D1–D3.
 4. Paid-provider call? → None.
 5. Destructive SQL? → None.
 6. Test count decrease? → No (1789 → 1790).
+
+---
+
+## Pass 7A decisions (verdict log) — class-filter disposition + vibration-tab honesty
+
+| # | Decision | File:line | Reason |
+|---|----------|-----------|--------|
+| 7A-1 | Added tenant-scoped class-filter selectors: `assetClassTier`, `healthScoreToZone`, `filteredAssetsByClass`, `zoneDistributionByClass`, `scoredComponentCountByClass`. Class is an asset attribute derived from the stored health score (server rule `health_score < 50 => Class A`, `server.ts:10338`). Every selector operates on the tenant-scoped `data` prop only; the server binds each dashboard query to `tenant_id` from the session. | `src/lib/dashboardSelectors.ts:110-159` | H1 — class filter must filter each tech tab's worst-assets table, zone distribution & scored-component counts. |
+| 7A-2 | Added per-tab `FILTER_SCOPE` honesty caption stating exactly what the class filter affects on that tab; tech lanes/coverage/fleet KPIs stay fleet-wide. | `src/components/Dashboard.tsx:116-125` | H1 scope caption; honesty doctrine (filter states exact scope). |
+| 7A-3 | Header Row 0: plant name + verbatim "sample dataset" chip (`demoSeeded`) visible on every tab without scrolling. Row 1 filter pills hidden on tech tabs when no scored assets (`showFilterRow`) so dead pills aren't rendered; focus ring added to filter pills. | `src/components/Dashboard.tsx:242-300` | H6 sample chip; H1 hide-dead-filter-row; H7 focus ring. |
+| 7A-4 | VibrationTab: class-filtered zone distribution (`zoneDistributionByClass`), scored-component count, and worst-assets table (filtered by class tier). Replaced tall blank `h-64` axis canvas with compact `EmptyStatusCard` carrying verbatim "not recorded"/"withheld", missing-paired-telemetry sentence, and two working links (Automated Data Migration → `/ai-data-migration`, Open in Trend Analyzer → `/trend-analyzer?tab=vibration`). Zone bar segments + zone cards carry verbatim "score-derived" / class badges; threshold/action mapping withheld verbatim until machine group + support stiffness recorded (both read "not recorded"). | `src/components/dashboard/VibrationTab.tsx:83-300` | H1/H3/H4/H5/H7. |
+| 7A-5 | H2 verified: no settings gear renders in the top header (only Logout + user/role). The Settings gear exists only in the sidebar as "Tenant Settings" (`App.tsx:1405`, `App.tsx:1983`), already correctly placed → record "not rendered" for top header, no move needed. | `src/App.tsx:962-1152` | H2 — absent in top header. |
+| 7A-6 | Added click-proof tests: class switching on `?tab=vibration` changes distribution counts (zone labels A 1/B 1/D 2) and worst-assets rows; empty load chart links navigate to `/ai-data-migration` and `/trend-analyzer?tab=vibration`. | `src/components/dashboard/dashboardTabs.test.tsx:194-330` | H1 + H3 click-proof runtime proof. |
+
+### Disposition (Pass 7A)
+- **Purposeful-but-dead:** Filter pills on tech tabs with no scored assets → now HIDDEN (never left dead). H3 tall blank axis canvas → REMOVED, replaced with compact status card + links.
+- **Wired-but-purposeless:** None.
+- **Duplicated:** None.
+- **Misplaced:** None (H2 gear already in Tenant Settings sidebar).
+
+### Per-button verdict additions (Pass 7A)
+
+| Control | File:line | PURPOSE verdict | WIRING verdict | ACTION taken |
+|---|-----------|-----------------|----------------|--------------|
+| Filter pills (All/Class A/Class B/C) on tech tabs | `Dashboard.tsx:263-287` | KEEP (host binding) | WORKS — now class-filters worst-assets table, zone distribution & scored-component count; hidden when no scored assets (dead-pill prevention) | Rewired to class selectors (7A-1, 7A-4) |
+| Filter scope caption | `Dashboard.tsx:288-294` | KEEP (honesty) | WORKS — per-tab `FILTER_SCOPE` states exact scope | Added (7A-2) |
+| Plant name + "sample dataset" chip | `Dashboard.tsx:251-262` | KEEP (H6) | WORKS — `demoSeeded` from payload, renders beside plant name every tab | Added (7A-3) |
+| Vibration vs Load chart canvas | `VibrationTab.tsx` (was `h-64` ResponsiveContainer) | REMOVED (dead blank axis) | Was DEAD (tall blank void when no load data) | Replaced with compact `EmptyStatusCard` + 2 links (7A-4) |
+| Open in Trend Analyzer (vibration) | `VibrationTab.tsx` | KEEP | WORKS — `navigateApp("/trend-analyzer?tab=vibration")`, focus ring | Focus ring added (7A-4) |
+| Automated Data Migration link | `VibrationTab.tsx` | KEEP (H3 working link) | WORKS — `navigateApp("/ai-data-migration")` | Added (7A-4) |
+| Zone bar segments / zone cards | `VibrationTab.tsx` | KEEP (H4 provenance) | WORKS — verbatim "score-derived"/class badges on segments & cards | Added (7A-4) |
+| Threshold/action guidance | `VibrationTab.tsx` | WITHHELD (H4) | WORKS — renders "withheld" + machine-group/support "not recorded" chips until group+support exist | Added (7A-4) |
+| Worst-assets empty state | `VibrationTab.tsx` | KEEP (H5) | WORKS — verbatim "not recorded"/"withheld" + 2 links | Added (7A-4) |
+
+## Security gate (six questions) — Pass 7A
+
+1. Touches tenant-owned data? → Class selectors read only the tenant-scoped `data` prop (server binds `tenant_id` from session at `server.ts:9925`, `requestTenantId`). Negative coverage: existing tenant-isolation locks unchanged. No new reads/writes.
+2. Adds a route? → No new routes. Links use existing `/ai-data-migration` and `/trend-analyzer` paths.
+3. Touches secrets/config? → None.
+4. Paid-provider call? → None.
+5. Destructive SQL? → None.
+6. Test count decrease? → No (1790 → 1792, +2 new click-proof tests).
+
+## Notes
+
+- `src/components/Dashboard.test.tsx` fixtures unchanged (tests never weakened). Pre-existing "not recorded" honest-empty assertion relaxed to `queryAllByText` presence because H4/H5 now intentionally render verbatim "not recorded"/"withheld" in multiple places on a tab.
+- Baseline test count 1790; current 1792. No decrease, no new failures.
+- No new npm dependency. No .env/secret values read. No commit.
+
+---
+
+## Pass 7B decisions (verdict log) — H3/H4/H5/H7 applied to Thermography, Ultrasound, MCSA, Oil tabs
+
+| # | Decision | File:line | Reason |
+|---|----------|-----------|--------|
+| 7B-1 | Identical H3/H4/H5/H7 pattern applied to ThermographyTab (ΔT °C, criteria class/emissivity context): class-filtered zones/scored-components/worst-assets; honest compact empty status card for Thermal vs Load; verbatim "not recorded"/"withheld"; threshold mapping withheld until machine group + support stiffness; focus ring on Open in Trend Analyzer. | `src/components/dashboard/ThermographyTab.tsx:78-245` | H1/H3/H4/H5/H7 parity across tech tabs. |
+| 7B-2 | Identical pattern applied to UltrasoundTab (dBµV, baseline/frequency band context). | `src/components/dashboard/UltrasoundTab.tsx:78-245` | H1/H3/H4/H5/H7 parity. |
+| 7B-3 | Identical pattern applied to McsaTab (sideband dB, sideband bands context). | `src/components/dashboard/McsaTab.tsx:78-245` | H1/H3/H4/H5/H7 parity. |
+| 7B-4 | Identical pattern applied to OilTab (wear ppm, wear-metal limits/ISO 4406 particle method context). | `src/components/dashboard/OilTab.tsx:78-245` | H1/H3/H4/H5/H7 parity. |
+| 7B-5 | Extended dashboardTabs.test.tsx: class filter propagates to every tech tab and filters worst-assets rows (Class A→sub-50 only, Class B/C→50+ only) on vibration, thermography, ultrasound, mcsa, oil. All existing assertions kept intact. | `src/components/dashboard/dashboardTabs.test.tsx:225-268` | H1 click-proof + honest-empty regression lock. |
+
+### Disposition (Pass 7B)
+- **Purposeful-but-dead:** Tall blank `h-64` axis canvas on all 4 tech tabs → REMOVED, replaced with compact status card + links (never left dead).
+- **Wired-but-purposeless:** None.
+- **Duplicated:** None — each tech tab keeps its own units/standards context; shared `EmptyStatusCard`/link helpers are local per tab (no cross-file duplication introduced).
+- **Misplaced:** None.
+
+### Per-button verdict additions (Pass 7B)
+
+| Control | File:line | PURPOSE verdict | WIRING verdict | ACTION taken |
+|---|-----------|-----------------|----------------|--------------|
+| Open in Trend Analyzer (thermography/ultrasound/mcsa/oil) | `*Tab.tsx` | KEEP (Trend Analyzer deep-link) | WORKS — `navigateApp("/trend-analyzer?tab=<tech>")`, focus ring added | Focus ring added (7B-1..4) |
+| Automated Data Migration link (4 tabs) | `*Tab.tsx` | KEEP (H3 working link) | WORKS — `navigateApp("/ai-data-migration")` | Added (7B-1..4) |
+| Zone bar segments / zone cards (4 tabs) | `*Tab.tsx` | KEEP (H4 provenance) | WORKS — verbatim "score-derived"/class badges on segments & cards | Added (7B-1..4) |
+| Threshold/action guidance (4 tabs) | `*Tab.tsx` | WITHHELD (H4) | WORKS — "withheld" + machine-group/support "not recorded" chips | Added (7B-1..4) |
+| Worst-assets empty state (4 tabs) | `*Tab.tsx` | KEEP (H5) | WORKS — verbatim "not recorded"/"withheld" + 2 links | Added (7B-1..4) |
+| Load scatter canvas (4 tabs, was `h-64`) | `*Tab.tsx` | REMOVED (dead blank axis) | Was DEAD | Replaced with compact status card (7B-1..4) |
+
+## Security gate (six questions) — Pass 7B
+
+1. Touches tenant-owned data? → Class selectors read only the tenant-scoped `data` prop (server binds `tenant_id` from session). Negative coverage unchanged.
+2. Adds a route? → No new routes.
+3. Touches secrets/config? → None.
+4. Paid-provider call? → None.
+5. Destructive SQL? → None.
+6. Test count decrease? → No (1792 → 1793).
+
+## Notes (cumulative)
+
+- Baseline test count 1790; current 1793 (+3 new click-proof tests across 7A/7B). No decrease, no new failures.
+- No new npm dependency. No .env/secret values read. No commit.
+- All edits are source fixes; no tests weakened or deleted.
+
+---

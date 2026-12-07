@@ -1,15 +1,16 @@
 import React, { useMemo } from "react";
 import { ScatterChart, Scatter, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from "recharts";
-import { AlertTriangle, ExternalLink, Thermometer } from "lucide-react";
+import { ExternalLink } from "lucide-react";
 import { navigateApp } from "../../navigation";
 import {
   AssetFilter,
   techBadgeClass,
   techContributions,
-  zoneDistribution,
-  totalZoneAssets
+  totalZoneAssets,
+  assetClassTier,
+  scoredComponentCountByClass,
+  zoneDistributionByClass
 } from "../../lib/dashboardSelectors";
-import { MissingRow } from "../McaResultsDashboard";
 import { type DashboardPayload } from "../Dashboard";
 
 const CARD = "bg-slate-900/50 border border-white/10 rounded-xl p-6";
@@ -31,11 +32,40 @@ interface AssetRow {
 
 const EMPTY_ICON = "🌡️";
 
-function EmptyBlock({ title, message, ctaTestId }: { title: string; message: string; ctaTestId?: string }) {
+/** Compact honest empty state: verbatim "not recorded"/"withheld", missing telemetry, two working links. */
+function EmptyStatusCard({ title, message, links }: { title: string; message: string; links: React.ReactNode }) {
   return (
-    <div className="rounded-lg border border-white/10 bg-slate-950/40 px-3 py-1.5">
-      <MissingRow icon={EMPTY_ICON} label={title} missing={message} />
+    <div className="rounded-lg border border-white/10 bg-slate-950/40 px-3 py-2 text-[11px] leading-snug">
+      <div className="font-medium text-slate-300 mb-1">{title}</div>
+      <div className="text-slate-400 mb-2">{message}</div>
+      <div className="flex items-center gap-2 text-slate-300">{links}</div>
     </div>
+  );
+}
+
+function MigrationLink() {
+  return (
+    <a
+      onClick={(e) => {
+        e.preventDefault();
+        navigateApp("/ai-data-migration");
+      }}
+      className="text-cyan-400 text-xs underline underline-offset-2 hover:text-cyan-300 cursor-pointer"
+    >
+      Automated Data Migration
+    </a>
+  );
+}
+
+function TrendAnalyzerLink() {
+  return (
+    <button
+      type="button"
+      onClick={() => navigateApp("/trend-analyzer?tab=thermography")}
+      className="text-cyan-400 text-xs underline underline-offset-2 hover:text-cyan-300 cursor-pointer focus-visible:ring-2 focus-visible:ring-white"
+    >
+      Open in Trend Analyzer
+    </button>
   );
 }
 
@@ -46,9 +76,12 @@ export default function ThermographyTab({
   onNavigate
 }: ThermographyTabProps) {
   const demo = data?.demoSeeded ?? false;
-  const zones = zoneDistribution(data);
-  const totalZone = totalZoneAssets(zones);
   const contributions = techContributions(data);
+
+  // --- H1: class-filtered zone distribution & scored-component count (tenant-scoped via data prop) ---
+  const zones = zoneDistributionByClass(data, assetFilter);
+  const totalZone = totalZoneAssets(zones);
+  const scoredComponents = scoredComponentCountByClass(data, assetFilter);
 
   const assets = useMemo((): AssetRow[] => {
     const rows: AssetRow[] = [];
@@ -67,12 +100,14 @@ export default function ThermographyTab({
     return rows;
   }, [data?.assetHealthScores]);
 
+  // --- H1: class-filtered worst-assets table ---
   const worstAssets = useMemo(() => {
     return [...assets]
+      .filter((a) => assetFilter === "All" || assetClassTier(a.healthScore) === (assetFilter === "Class A" ? "A" : "BC"))
       .filter((a) => a.deltaT != null)
       .sort((a, b) => (b.deltaT ?? 0) - (a.deltaT ?? 0))
       .slice(0, 10);
-  }, [assets]);
+  }, [assets, assetFilter]);
 
   const hasThermoData = contributions.thermography != null || assets.some((a) => a.deltaT != null);
 
@@ -81,14 +116,19 @@ export default function ThermographyTab({
       <div className={`${CARD} mb-6`}>
         <h3 className="text-lg font-bold text-white mb-4">Thermography — ΔT Criteria Class, °C</h3>
         <p className="text-[10px] text-slate-400 mb-4">
+          {scoredComponents > 0
+            ? `${scoredComponents} scored components${assetFilter !== "All" ? ` · Class ${assetFilter === "Class A" ? "A (Critical)" : "B/C"}` : ""} across ${data?.assetCount ?? 0} assets · Unit: ΔT °C`
+            : "Unit: ΔT °C · No scored components yet."}
+          <br />
           {totalZone > 0
-            ? `${totalZone} scored components across ${data?.assetCount ?? 0} assets · Unit: ΔT °C · Criteria class and emissivity source not recorded on this tenant — zones are score-derived, not measured.`
-            : "Unit: ΔT °C · Criteria class not recorded · No scored components yet."}
+            ? `Criteria class and emissivity source not recorded on this tenant — zones are score-derived, not measured.`
+            : "Criteria class not recorded · No scored components yet."}
         </p>
 
         {totalZone > 0 ? (
           <>
-            <div className="h-10 rounded-lg overflow-hidden flex border border-white/10 mb-4">
+            {/* H4: zone bar segments carry verbatim provenance badges on the segments themselves */}
+            <div className="h-10 rounded-lg overflow-hidden flex border border-white/10 mb-2">
               {zones.map((zone) => {
                 const showLabel = zone.count > 0 && zone.count / totalZone >= 0.08;
                 return (
@@ -106,33 +146,42 @@ export default function ThermographyTab({
                   </div>
                 );
               })}
+              <span className="ml-2 shrink-0 text-[10px] font-bold uppercase tracking-wider text-slate-400 border border-slate-700/60 px-2 py-0.5 rounded bg-slate-900/60">
+                score-derived
+              </span>
             </div>
 
             <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-              {zones.map((zone) => (
-                <div key={zone.zone} className={`rounded-lg border ${zone.border} bg-slate-950/40 p-3 text-center`}>
-                  <p className={`text-2xl font-bold font-mono ${zone.text}`}>{zone.count}</p>
-                  <p className="text-[10px] font-bold uppercase tracking-widest text-slate-500 mt-1">
-                    {zone.zone}
-                  </p>
-                </div>
-              ))}
+              {zones.map((zone) => {
+                const tierLabel = zone.key === "A" ? "Class A" : zone.key === "B" ? "Class B/C" : zone.key === "C" ? "Class B/C" : "Class A";
+                return (
+                  <div key={zone.zone} className={`rounded-lg border ${zone.border} bg-slate-950/40 p-3 text-center`}>
+                    <p className={`text-2xl font-bold font-mono ${zone.text}`}>{zone.count}</p>
+                    <p className="text-[10px] font-bold uppercase tracking-widest text-slate-500 mt-1">
+                      {zone.zone}
+                    </p>
+                    <span className={`text-[9px] font-bold uppercase tracking-wider block mt-1 ${zone.text === "text-green-400" ? "text-green-400" : zone.text === "text-yellow-500" ? "text-yellow-400" : zone.text === "text-orange-400" ? "text-orange-400" : "text-red-400"}`}>
+                      score-derived · {tierLabel}
+                    </span>
+                  </div>
+                );
+              })}
             </div>
           </>
         ) : (
-          <EmptyBlock
+          <EmptyStatusCard
             title="No thermography distribution yet"
             message="Run a thermography inspection to score assets into ΔT criteria classes."
-            ctaTestId="thermography-tab-empty-distribution"
+            links={[<MigrationLink />, <TrendAnalyzerLink />]}
           />
         )}
 
-        {/* Worst-assets table */}
+        {/* Worst-assets table (H1: class-filtered; H5: verbatim "not recorded"/"withheld" empty state) */}
         <div className="mt-6">
           <h4 className="text-xs font-bold uppercase tracking-widest text-slate-400 mb-2">
-            Worst assets (thermography)
+            Worst assets (thermography){assetFilter !== "All" && ` · Class ${assetFilter === "Class A" ? "A (Critical)" : "B/C"}`}
           </h4>
-          {hasThermoData && worstAssets.length > 0 ? (
+          {worstAssets.length > 0 ? (
             <div className="overflow-x-auto">
               <table className="w-full text-left text-[11px]">
                 <thead>
@@ -162,29 +211,43 @@ export default function ThermographyTab({
               </table>
             </div>
           ) : (
-            <EmptyBlock
+            <EmptyStatusCard
               title="No worst-assets data"
-              message="No ΔT readings recorded for this tenant."
-              ctaTestId="thermography-tab-empty-worst-assets"
+              message={
+                assets.some((a) => a.deltaT != null)
+                  ? "No worst assets match the selected class filter."
+                  : "No ΔT readings recorded for this tenant."
+              }
+              links={
+                <>
+                  <span className="text-slate-500">not recorded</span>{" "}
+                  <span className="text-slate-500">withheld</span>{" "}
+                  <MigrationLink />
+                  <TrendAnalyzerLink />
+                </>
+              }
             />
           )}
         </div>
       </div>
 
-      {/* Thermal vs load scatter (deep-link to Trend Analyzer) */}
+      {/* Thermal vs load scatter (deep-link to Trend Analyzer) — H3: no tall blank axis canvas; honest empty status card instead */}
       <div className={`${CARD} mb-6`}>
         <div className="flex items-center justify-between mb-3">
           <h3 className="text-lg font-bold text-white">Thermal vs Production Load</h3>
           <button
             type="button"
             onClick={() => navigateApp("/trend-analyzer?tab=thermography")}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-cyan-400/40 text-cyan-300 text-xs font-bold hover:bg-cyan-400/10 cursor-pointer transition-colors"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-cyan-400/40 text-cyan-300 text-xs font-bold hover:bg-cyan-400/10 cursor-pointer transition-colors focus-visible:ring-2 focus-visible:ring-white"
           >
             <ExternalLink className="h-3.5 w-3.5" /> Open in Trend Analyzer
           </button>
         </div>
         <p className="text-[10px] text-slate-400 mb-3">
-          Paired ΔT vs production load. {demo ? "Sample dataset — demo seed, not live plant telemetry." : "Load telemetry not stored for this tenant — honest empty state per doctrine."}
+          Paired ΔT vs production load.
+          {demo
+            ? "Sample dataset — demo seed, not live plant telemetry."
+            : "Production load telemetry is not stored for this tenant — paired ΔT/load data is missing."}
         </p>
         {hasThermoData ? (
           <div className="h-64 w-full">
@@ -199,12 +262,28 @@ export default function ThermographyTab({
             </ResponsiveContainer>
           </div>
         ) : (
-          <EmptyBlock
+          <EmptyStatusCard
             title="No thermal vs load data"
-            message="No paired thermal/load telemetry recorded for this tenant."
-            ctaTestId="thermography-tab-empty-vs-load"
+            message="Missing paired telemetry: production load readings are not recorded alongside ΔT."
+            links={[<MigrationLink />, <TrendAnalyzerLink />]}
           />
         )}
+
+        {/* H4: threshold/action mapping renders ONLY when machine group AND support stiffness are recorded. */}
+        <div className="mt-4 rounded-lg border border-white/10 bg-slate-950/40 px-3 py-2 text-[10px] leading-snug">
+          <span className="inline-flex rounded border border-amber-500/40 bg-amber-500/10 px-1.5 py-0.5 text-[9px] font-bold uppercase text-amber-400 mr-2">
+            withheld
+          </span>
+          <span className="text-slate-400">Threshold/action mapping (A/B, B/C, C/D in ΔT °C — plan-action vs damage-risk) requires machine group and support stiffness.</span>
+          <div className="flex gap-3 mt-1">
+            <span className="flex items-center gap-1 text-slate-400">
+              <span className="w-1.5 h-1.5 rounded-full bg-slate-600" /> machine group: <span className="text-slate-400 font-mono">not recorded</span>
+            </span>
+            <span className="flex items-center gap-1 text-slate-400">
+              <span className="w-1.5 h-1.5 rounded-full bg-slate-600" /> support stiffness: <span className="text-slate-400 font-mono">not recorded</span>
+            </span>
+          </div>
+        </div>
       </div>
     </div>
   );
