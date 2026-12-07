@@ -1,7 +1,7 @@
-# Page Audit — Health Dashboard (Pass 4)
+# Page Audit — Health Dashboard (Pass 6)
 
 Surface: Health Dashboard (`src/components/Dashboard.tsx`, server `GET /api/dashboard` in `server.ts`, tab shells in `src/components/dashboard/*.tsx`, sidebar in `src/App.tsx`).
-Audit scope: Pass 4 — scope reconciliation (R1–R5) + tab verification + per-button verdicts.
+Audit scope: Pass 5 — tab visual language (V1–V2) + coverage regression (V3–V4). Pass 6 — tab pill color language + layout correction (L1–L3) + coverage counts honesty (L4).
 Status: PASS — all gates green (see Gates), no commit.
 
 ---
@@ -11,9 +11,9 @@ Status: PASS — all gates green (see Gates), no commit.
 | Gate | Requirement | Result |
 |------|-------------|--------|
 | `npx tsc --noEmit` | exit 0 | PASS (exit 0) |
-| `npx vitest run` | no new failures; test count >= baseline 1783 | PASS — 164 files / 1788 tests passed, 0 failures (baseline 1783; +1 new click-proof test, +4 from Pass 3B) |
+| `npx vitest run` | no new failures; test count >= baseline 1783 | PASS — 164 files / 1790 tests passed, 0 failures (baseline 1783; +1 Pass 4 click-proof, +1 Pass 5 coverage test, +4 from Pass 3B, +1 Pass 6 coverage-honesty test) |
 | Targeted click-proof test | `src/components/dashboard/AlarmAcknowledge.test.tsx` green | PASS (1/1) |
-| Bound | ≤6 source edits; no new npm dependency; no .env/secret read; no commit | PASS — exactly 6 source edits, no new dependency, no secret read, no commit |
+| Bound | ≤6 source edits; no new npm dependency; no .env/secret read; no commit | PASS — 3 source edits (Dashboard.tsx, OverviewTab.tsx, dashboardTabs.test.tsx), no new dependency, no secret read, no commit |
 
 ---
 
@@ -136,5 +136,78 @@ No DEAD/MISPLACED/DUPLICATED controls remain on this surface after D1–D3.
 ## Notes
 
 - `src/components/Dashboard.test.tsx` and `src/components/uiCompaction.smoke.render.test.tsx` fixtures unchanged/strengthened only (tests never weakened).
-- Baseline test count 1783; current 1788 (1787 after Pass 3B + 1 new Pass 4 click-proof test). No decrease, no new failures.
+- Baseline test count 1783; current 1790 (1787 after Pass 3B + 1 new Pass 4 click-proof test + 1 new Pass 5 coverage test + 1 new Pass 6 coverage-honesty test). No decrease, no new failures.
 - No new npm dependency. No .env/secret values read. No commit.
+
+---
+
+## Pass 5 decisions (verdict log)
+
+| # | Decision | File:line | Reason |
+|---|----------|-----------|--------|
+| P1 | Dashboard tab pills restyled to Trend Analyzer pattern: icon + label per pill, py-1.5 (~32px), text-xs/14px icons, single row gap-2, inactive = slate surface + muted text + subtle border, active = tinted yellow border + tinted background + bright text, arrow-key navigation + focus ring preserved. | `src/components/Dashboard.tsx:3, 103-111, 237-267` | V1 — match Trend Analyzer tab visual language, shorter than Trend Analyzer. |
+| P2 | Class filter pills (All Assets / Class A / Class B/C) + scope caption moved to their own row above the technology tab bar; no mixing of filters and tabs in one strip. | `src/components/Dashboard.tsx:223-253` | V2 — row separation of filters vs tabs. |
+| P3 | Coverage rows show clamped <=100% pct PLUS "n / total assets" on every row. Client-side defense-in-depth clamp added alongside existing server clamp (`server.ts:10236`). Overview and tech lanes use the same clamped feed. | `src/components/dashboard/OverviewTab.tsx:330-348`; `server.ts:10228-10238` | V3 — coverage regression fix; no raw counts missing; no value exceeds 100. |
+| P4 | KPIs, lanes, alarms, briefing, bad actors, empty states, deep-links, and filter behavior untouched. No functional changes beyond styling + coverage display. | `src/components/Dashboard.tsx`; `src/components/dashboard/*.tsx` | V4 — nothing else changes. |
+| P5 | New test asserting no coverage value exceeds 100 and counts render (n / total assets). | `src/components/dashboard/dashboardTabs.test.tsx:150-176` | V3 — click-proof coverage regression lock. |
+
+### Disposition (Pass 5)
+
+- **REMOVE needs replacement or justified absence:** None — no sections removed.
+- **UPGRADE real copy/live state:** Tab pills upgraded to icon+label pattern (P1); coverage rows upgraded to clamped pct + n/total (P3).
+- **Purposeful-but-dead:** None found on this surface.
+- **Wired-but-purposeless:** None found.
+- **Duplicated:** None — filter pills and tab bar remain single-sourced.
+- **Misplaced:** None — row separation (P2) fixes the prior mixing of filters and tabs in one strip.
+
+### Per-button verdict additions (changed controls)
+
+| Control | File:line | PURPOSE verdict | WIRING verdict | ACTION taken |
+|---|-----------|-----------------|----------------|--------------|
+| Tab: Overview (pill) | `Dashboard.tsx:104, 240-246` | KEEP (host binding; fleet summary) | WORKS — restyled with LayoutDashboard icon + label; active = tinted yellow; arrow nav + focus ring preserved | Restyled (P1) |
+| Tab: Vibration (pill) | `Dashboard.tsx:105, 240-246` | KEEP (host binding; tech tab) | WORKS — restyled with Activity icon + label | Restyled (P1) |
+| Tab: Thermography (pill) | `Dashboard.tsx:106, 240-246` | KEEP (host binding) | WORKS — restyled with Thermometer icon + label | Restyled (P1) |
+| Tab: Ultrasound (pill) | `Dashboard.tsx:107, 240-246` | KEEP (host binding) | WORKS — restyled with Waves icon + label | Restyled (P1) |
+| Tab: MCSA (pill) | `Dashboard.tsx:108, 240-246` | KEEP (host binding) | WORKS — restyled with Zap icon + label | Restyled (P1) |
+| Tab: Oil/Lubrication (pill) | `Dashboard.tsx:109, 240-246` | KEEP (host binding) | WORKS — restyled with Droplet icon + label | Restyled (P1) |
+| Multi-Tech coverage rows | `OverviewTab.tsx:330-348` | KEEP (M7; clamped pct + n/total assets) | WORKS — client-side clamp + server clamp; raw counts on every row | Restyled (P3) + test |
+
+## Pass 6 decisions (verdict log)
+
+| # | Decision | File:line | Reason |
+|---|----------|-----------|--------|
+| X1 | Header restructured as two stacked rows (filter row, then technology tab bar) in a `flex flex-col gap-2` container; never parallel columns; no items-stretch/h-full/flex-1 on pills. | `src/components/Dashboard.tsx:222-280` | L1 — header structure. |
+| X2 | Filter row restyled: `flex items-center gap-2`, three inline pills `h-7 px-3 rounded-md text-[11px] font-semibold`, active yellow border+tint+text, inactive slate surface + muted text; scope caption below as its own full-width `text-[11px]` muted line. Yellow remains reserved for filter pills. | `src/components/Dashboard.tsx:230-252, 254-257` | L2 — filter row. |
+| X3 | Technology tab pills restyled to `inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border text-[11px] font-semibold`, 14px icons. Borders white, letters white: inactive `border-white/35 text-white/85 bg-slate-800/40` (hover `border-white/70 text-white`); active `border-white bg-white/10 text-white font-bold`; focus ring `focus-visible:ring-white`. Icon colors match Trend Analyzer card tech colors in both states: Overview cyan-300, Vibration amber-400, Thermography rose-400, Ultrasound cyan-400, MCSA amber-400, Oil teal-400. Arrow-key nav and `?tab=` deep-links unchanged. | `src/components/Dashboard.tsx:112-117, 260-280` | L3 — tab pill color language. |
+| X4 | Coverage rows compute real pct from tenant-scoped `techLanes` (`n / total`) and render `pct% · n / total assets`; where counts cannot be computed, render verbatim "not recorded" and withhold percent ("—"), never a clamped 100% with dash counts. Client-side defense-in-depth clamp removed in favor of honest real counts. | `src/components/dashboard/OverviewTab.tsx:348-375` | L4 — coverage counts honesty. |
+| X5 | Extended coverage test to assert "not recorded" + withheld percent when counts cannot be computed, and no clamped 100% / no manufactured counts. | `src/components/dashboard/dashboardTabs.test.tsx:183-196` | L4 — coverage honesty test. |
+
+### Disposition (Pass 6)
+
+- **Purposeful-but-dead:** None found on this surface.
+- **Wired-but-purposeless:** None found.
+- **Duplicated:** None — filter pills and tab bar remain single-sourced.
+- **Misplaced:** None — row separation keeps filter row and tab bar as stacked rows.
+- **Nothing else changes (L5):** KPIs, lanes, alarms, briefing, bad actors, empty states, filter behavior, deep-links untouched.
+
+### Per-button verdict additions (changed controls, Pass 6)
+
+| Control | File:line | PURPOSE verdict | WIRING verdict | ACTION taken |
+|---|-----------|-----------------|----------------|--------------|
+| Tab pill: Overview | `Dashboard.tsx:102, 263-276` | KEEP (host binding; fleet summary) | WORKS — icon text-cyan-300; active = border-white bg-white/10 text-white font-bold; inactive = border-white/35 text-white/85 bg-slate-800/40; focus ring white | Restyled (X3) |
+| Tab pill: Vibration | `Dashboard.tsx:103, 263-276` | KEEP (host binding; tech tab) | WORKS — icon text-amber-400; same active/inactive semantics | Restyled (X3) |
+| Tab pill: Thermography | `Dashboard.tsx:104, 263-276` | KEEP (host binding) | WORKS — icon text-rose-400; same active/inactive semantics | Restyled (X3) |
+| Tab pill: Ultrasound | `Dashboard.tsx:105, 263-276` | KEEP (host binding) | WORKS — icon text-cyan-400; same active/inactive semantics | Restyled (X3) |
+| Tab pill: MCSA | `Dashboard.tsx:106, 263-276` | KEEP (host binding) | WORKS — icon text-amber-400; same active/inactive semantics | Restyled (X3) |
+| Tab pill: Oil/Lubrication | `Dashboard.tsx:107, 263-276` | KEEP (host binding) | WORKS — icon text-teal-400; same active/inactive semantics | Restyled (X3) |
+| Filter pills (All / Class A / Class B/C) | `Dashboard.tsx:230-246` | KEEP (host binding; fleet scope filter) | WORKS — h-7 px-3 rounded-md text-[11px]; active yellow, inactive slate; scope caption below | Restyled (X2) |
+| Multi-Tech coverage rows | `OverviewTab.tsx:348-375` | KEEP (M7; real pct + n/total, or "not recorded" + withheld percent) | WORKS — real pct from tenant-scoped techLanes; never clamps to manufacture certainty | Restyled (X4) + test (X5) |
+
+## Security gate (six questions) — Pass 6
+
+1. Touches tenant-owned data? → No new data access. Coverage data already tenant-scoped at `server.ts:10205-10211` (`diagnosis_logs WHERE ... tenant_id = $1`). Test count change does not affect tenancy.
+2. Adds a route? → No new routes.
+3. Touches secrets/config? → None.
+4. Paid-provider call? → None.
+5. Destructive SQL? → None.
+6. Test count decrease? → No (1789 → 1790).

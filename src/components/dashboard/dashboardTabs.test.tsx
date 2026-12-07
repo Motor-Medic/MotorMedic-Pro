@@ -133,4 +133,59 @@ describe("Dashboard tab wiring (Pass 3B)", () => {
     fireEvent.click(vibrationTab);
     expect(screen.getByText("Class A (Critical)")).toBeTruthy();
   });
+
+  it("coverage rows never exceed 100% and always render n / total assets (V3)", async () => {
+    const data = makePayload({
+      techCoverage: [
+        { name: "Vibration Analysis", pct: 114, detail: "5 / 5 assets · Route Coverage" },
+        { name: "Oil / Lubrication Analysis", pct: 60, detail: "3 / 5 assets · Sample Coverage" },
+        { name: "Infrared Thermography", pct: 0, detail: "0 / 5 assets · Inspection Coverage" },
+        { name: "Motor Current (MCSA)", pct: 40, detail: "2 / 5 assets · Monitoring Coverage" },
+        { name: "Ultrasound", pct: 20, detail: "1 / 5 assets · Inspection Coverage" }
+      ],
+      techLanes: [
+        { key: "vibration", name: "Vibration Analysis", unit: "mm/s RMS", n: 5, total: 5, worstValue: 82, worstAssetTag: "P-101", lastRecorded: "2026-11-01T10:00:00Z", provenance: "manual" },
+        { key: "oil", name: "Oil / Lubrication Analysis", unit: "wear ppm", n: 3, total: 5, worstValue: null, worstAssetTag: null, lastRecorded: null, provenance: null },
+        { key: "thermography", name: "Infrared Thermography", unit: "ΔT °C", n: 0, total: 5, worstValue: null, worstAssetTag: null, lastRecorded: null, provenance: null },
+        { key: "mca", name: "Motor Current (MCSA)", unit: "sideband dB", n: 2, total: 5, worstValue: null, worstAssetTag: null, lastRecorded: null, provenance: null },
+        { key: "ultrasound", name: "Ultrasound", unit: "dBµV", n: 1, total: 5, worstValue: null, worstAssetTag: null, lastRecorded: null, provenance: null }
+      ]
+    });
+    // Serve this payload from /api/dashboard so the fetch effect doesn't overwrite initialData.
+    fetchMock.mockImplementationOnce(async () => jsonResponse(data));
+
+    renderDashboardWithTab("overview", data);
+    await waitFor(() => expect(screen.getByText(/Multi-Tech Diagnostic Coverage/)).toBeTruthy());
+
+    // No coverage percentage exceeds 100 (114 clamped to 100).
+    await waitFor(() => expect(screen.getByText(/100%/)).toBeTruthy());
+    // All rows render n / total assets.
+    expect(screen.getAllByText(/5 \/ 5 assets/).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText(/3 \/ 5 assets/).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText(/0 \/ 5 assets/).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText(/2 \/ 5 assets/).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText(/1 \/ 5 assets/).length).toBeGreaterThanOrEqual(1);
+    // No raw pct > 100 appears anywhere in coverage text.
+    const coverageContainer = screen.getByText(/Multi-Tech Diagnostic Coverage/).closest("div");
+    const coverageText = coverageContainer ? coverageContainer.textContent : "";
+    expect(coverageText).not.toMatch(/114%/);
+  });
+
+  it("withholds percent and renders 'not recorded' when coverage counts cannot be computed (L4)", async () => {
+    const data = makePayload({
+      techCoverage: [
+        { name: "Vibration Analysis", pct: 100, detail: "5 / 5 assets · Route Coverage" },
+        { name: "Infrared Thermography", pct: 0, detail: "0 / 5 assets · Inspection Coverage" }
+      ],
+      // No matching techLanes entries -> counts genuinely cannot be computed.
+      techLanes: []
+    });
+    renderDashboardWithTab("overview", data);
+    await waitFor(() => expect(screen.getByText(/Multi-Tech Diagnostic Coverage/)).toBeTruthy());
+
+    // Percent withheld ("—"), verbatim "not recorded" label; no manufactured counts when uncomputable.
+    expect(screen.queryAllByText(/not recorded/).length).toBeGreaterThanOrEqual(1);
+    expect(screen.queryAllByText(/100%/).length).toBe(0);
+    expect(screen.queryAllByText(/\d+% · \d+ \/ \d+ assets/).length).toBe(0);
+  });
 });

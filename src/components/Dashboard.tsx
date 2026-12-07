@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { LayoutDashboard, Activity, Thermometer, Waves, Zap, Droplet } from "lucide-react";
 import { navigateApp } from "../navigation";
 import { useQueryParam } from "../lib/useQueryParam";
 import OverviewTab from "./dashboard/OverviewTab";
@@ -97,13 +98,13 @@ const CARD = "bg-slate-900/50 border border-white/10 rounded-xl p-6";
 
 type DashboardTab = "overview" | "vibration" | "thermography" | "ultrasound" | "mcsa" | "oil";
 
-const TABS: { key: DashboardTab; label: string }[] = [
-  { key: "overview", label: "Overview" },
-  { key: "vibration", label: "Vibration" },
-  { key: "thermography", label: "Thermography" },
-  { key: "ultrasound", label: "Ultrasound" },
-  { key: "mcsa", label: "MCSA" },
-  { key: "oil", label: "Oil/Lubrication" }
+const TABS: { key: DashboardTab; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
+  { key: "overview", label: "Overview", icon: LayoutDashboard },
+  { key: "vibration", label: "Vibration", icon: Activity },
+  { key: "thermography", label: "Thermography", icon: Thermometer },
+  { key: "ultrasound", label: "Ultrasound", icon: Waves },
+  { key: "mcsa", label: "MCSA", icon: Zap },
+  { key: "oil", label: "Oil/Lubrication", icon: Droplet }
 ];
 
 const FILTER_OPTIONS: { value: AssetFilter; label: string }[] = [
@@ -111,6 +112,16 @@ const FILTER_OPTIONS: { value: AssetFilter; label: string }[] = [
   { value: "Class A", label: "Class A (Critical)" },
   { value: "Class B/C", label: "Class B/C" }
 ];
+
+/* L3 — Trend Analyzer technology-card icon colors, applied in both tab states. */
+const ICON_COLORS: Record<DashboardTab, string> = {
+  overview: "text-cyan-300",
+  vibration: "text-amber-400",
+  thermography: "text-rose-400",
+  ultrasound: "text-cyan-400",
+  mcsa: "text-amber-400",
+  oil: "text-teal-400"
+};
 
 interface DashboardProps {
   companyId: number;
@@ -219,48 +230,56 @@ export default function Dashboard({
 
   return (
     <div className="w-full min-w-0 bg-slate-950 text-slate-100 space-y-0">
-      {/* Tab bar */}
-      <div className="flex flex-col lg:flex-row gap-2 mb-6">
-        <div className="flex flex-wrap items-center justify-center gap-2">
+      {/* Header: Row 1 = class filter pills, Row 2 = technology tab bar (stacked, never parallel columns) */}
+      <div className="flex flex-col gap-2">
+        {/* Row 1: class filter pills (L2: h-7 px-3 rounded-md text-[11px] font-semibold; yellow reserved for filters) */}
+        <div className="flex items-center gap-2">
           {FILTER_OPTIONS.map((option, index, arr) => (
             <React.Fragment key={option.value}>
               <button
                 type="button"
                 onClick={() => setAssetFilter(option.value)}
-                className={`px-3 py-1.5 rounded text-xs border transition-colors cursor-pointer ${
+                className={`h-7 px-3 rounded-md text-[11px] font-semibold border transition-colors cursor-pointer ${
                   assetFilter === option.value
-                    ? "bg-yellow-500/20 text-yellow-400 border-yellow-500/30 font-bold"
+                    ? "bg-yellow-500/20 text-yellow-400 border-yellow-500 font-bold"
                     : "bg-slate-800 border-slate-700 text-slate-400"
                 }`}
               >
                 {option.label}
               </button>
               {index < arr.length - 1 && (
-                <span className="text-slate-600 text-xs hidden sm:inline">|</span>
+                <span className="text-slate-600 text-[11px] hidden sm:inline">|</span>
               )}
             </React.Fragment>
           ))}
         </div>
-        <div className="w-full text-[10px] text-slate-500 mt-1 mb-2">
+        {/* Scope caption below row 1 (L2: own full-width text-[11px] muted line) */}
+        <div className="w-full text-[11px] text-slate-500">
           Scope: filters bad actors &amp; alarms by class. Tech lanes, coverage &amp; distributions are fleet-wide aggregates.
         </div>
-        <div className="flex gap-1" onKeyDown={handleKeyDown} role="tablist" aria-label="Dashboard tabs">
-          {TABS.map((t) => (
-            <button
-              key={t.key}
-              type="button"
-              role="tab"
-              aria-selected={activeTab === t.key}
-              onClick={() => setActiveTab(t.key)}
-              className={`px-3 py-1.5 rounded text-xs border transition-colors cursor-pointer focus-visible:ring-2 focus-visible:ring-yellow-500 ${
-                activeTab === t.key
-                  ? "bg-yellow-500/30 text-yellow-300 border-yellow-500/50 font-bold ring-1 ring-yellow-500"
-                  : "bg-slate-800 border-slate-700 text-slate-500"
-              }`}
-            >
-              {t.label}
-            </button>
-          ))}
+
+        {/* Row 2: technology tab pills (L3: borders white, letters white; tech-color icons in both states) */}
+        <div className="inline-flex items-center gap-1.5" onKeyDown={handleKeyDown} role="tablist" aria-label="Dashboard tabs">
+          {TABS.map((t) => {
+            const Icon = t.icon;
+            return (
+              <button
+                key={t.key}
+                type="button"
+                role="tab"
+                aria-selected={activeTab === t.key}
+                onClick={() => setActiveTab(t.key)}
+                className={`inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border text-[11px] font-semibold transition-colors cursor-pointer focus-visible:ring-2 focus-visible:ring-white ${
+                  activeTab === t.key
+                    ? "bg-white/10 border-white text-white font-bold"
+                    : "bg-slate-800/40 border-white/35 text-white/85 hover:border-white/70 hover:text-white"
+                }`}
+              >
+                <Icon className={`size-3.5 ${ICON_COLORS[t.key]}`} />
+                {t.label}
+              </button>
+            );
+          })}
         </div>
       </div>
 

@@ -347,28 +347,32 @@ export default function OverviewTab({
             <ul className="space-y-4">
               {data.techCoverage.map((tech) => {
                 const lane = (data?.techLanes ?? []).find((l) => l.name === tech.name);
+                // L4: real numerator/denominator from the tenant-scoped techLanes selector.
+                // Clamping must never manufacture certainty: withhold the percent ("—") and render
+                // the verbatim label "not recorded" where counts genuinely cannot be computed.
+                const covered = lane?.n ?? 0;
+                const total = lane?.total ?? 0;
+                const pct = total > 0 ? Math.round((covered / total) * 100) : null;
                 return (
                   <li key={tech.name}>
                     <div className="flex items-center justify-between gap-3 mb-1.5">
                       <span className="text-sm text-slate-300">{tech.name}</span>
                       <span className="text-xs font-mono font-bold text-cyan-400 shrink-0">
-                        {tech.pct}% {tech.detail}
+                        {pct != null ? `${pct}% · ${covered} / ${total} assets` : "— · not recorded"}
                       </span>
                     </div>
                     <div className="h-2 rounded-full bg-slate-950 border border-white/10 overflow-hidden">
                       <div
                         className="h-full rounded-full bg-cyan-400/80"
-                        style={{ width: `${Math.min(100, Math.max(0, tech.pct))}%` }}
+                        style={{ width: `${pct != null ? pct : 0}%` }}
                       />
                     </div>
-                    {lane && (
-                      <p className="text-[10px] text-slate-500 mt-1">
-                        {lane.n} / {lane.total} assets · Last:{" "}
-                        {lane.lastRecorded
-                          ? new Date(lane.lastRecorded).toLocaleString()
-                          : "not recorded"}
-                      </p>
-                    )}
+                    <p className="text-[10px] text-slate-500 mt-1">
+                      Last:{" "}
+                      {lane?.lastRecorded
+                        ? new Date(lane.lastRecorded).toLocaleString()
+                        : "not recorded"}
+                    </p>
                   </li>
                 );
               })}
