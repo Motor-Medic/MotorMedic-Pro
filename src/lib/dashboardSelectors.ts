@@ -108,19 +108,25 @@ export function filteredAlarms(data: DashboardPayload | null, assetFilter: Asset
 }
 
 /* ---- Class filter (tenant-scoped selectors) ----
-   Class is an asset attribute derived from the stored health score
-   (server rule: health_score < 50 => Class A, else Class B/C).
+   Class is an asset attribute derived from the STORED registry criticality
+   (Equipment DB `assets.criticality`), NEVER from the health score.
    Every selector below operates on the tenant-scoped `data` prop only;
    the server already binds each dashboard query to tenant_id from the session.
 */
 
-/** Derive asset class tier from the stored health score. Null score -> null tier. */
-export function assetClassTier(healthScore: number | null): "A" | "BC" | null {
-  if (healthScore == null) return null;
-  return healthScore < 50 ? "A" : "BC";
+/** Registry criticality -> dashboard class tier. The stored class is authoritative;
+    health score never influences class. Legacy Low/Medium/High/Critical values are
+    mapped to their class tier; anything absent/unrecorded -> null ("not recorded"). */
+export function assetClassTier(criticality: string | null): "A" | "BC" | null {
+  if (!criticality) return null;
+  const c = String(criticality).trim();
+  if (c === "A" || c === "Critical") return "A";
+  if (c === "B" || c === "C" || c === "High" || c === "Medium" || c === "Low") return "BC";
+  return null;
 }
 
-/** ISO 20816 zone derived from the stored health score (server bands: >=85 A, >=70 B, >=50 C, <50 D). */
+/** ISO 20816 zone derived from the stored health score (server bands: >=85 A, >=70 B, >=50 C, <50 D).
+    Score-derived only; stays labeled "default score"; never used for class. */
 export function healthScoreToZone(healthScore: number | null): "A" | "B" | "C" | "D" | null {
   if (healthScore == null) return null;
   if (healthScore >= 85) return "A";
@@ -129,12 +135,21 @@ export function healthScoreToZone(healthScore: number | null): "A" | "B" | "C" |
   return "D";
 }
 
-/** Asset health scores filtered by class tier (tenant-scoped via the data prop). */
+/** Count of scored assets whose class is not recorded. These are excluded from
+    Class A / Class B/C filtered views and surfaced as the reconciling note. */
+export function notClassifiableCount(data: DashboardPayload | null): number {
+  return (data?.assetHealthScores || []).filter(
+    (a) => a.healthScore != null && assetClassTier(a.criticality) == null
+  ).length;
+}
+
+/** Asset health scores filtered by class tier (tenant-scoped via the data prop).
+    Assets with unrecorded class are excluded from Class A / Class B/C views. */
 export function filteredAssetsByClass(data: DashboardPayload | null, assetFilter: AssetFilter) {
   const assets = data?.assetHealthScores || [];
   if (assetFilter === "All") return assets;
   return assets.filter((a) => {
-    const tier = assetClassTier(a.healthScore);
+    const tier = assetClassTier(a.criticality);
     return assetFilter === "Class A" ? tier === "A" : tier === "BC";
   });
 }
@@ -145,7 +160,7 @@ export function zoneDistributionByClass(data: DashboardPayload | null, assetFilt
   const zones = { A: 0, B: 0, C: 0, D: 0 };
   for (const a of data?.assetHealthScores ?? []) {
     if (assetFilter !== "All") {
-      const tier = assetClassTier(a.healthScore);
+      const tier = assetClassTier(a.criticality);
       const want = assetFilter === "Class A" ? "A" : "BC";
       if (tier !== want) continue;
     }
@@ -263,4 +278,152 @@ export function totalZoneAssets(zones: ZoneCard[]): number {
 /** Fleet composite health score (aggregates -> index). */
 export function fleetHealth(data: DashboardPayload | null): number | null {
   return data?.fleetAggregates?.avgHealthIndex ?? data?.fleetHealthScore ?? null;
+}
+
+/* ---------------------------------------------------------------- */
+/* Measured-vs-derived telemetry selectors (Pass 9A / S2)           */
+/*   Measured values are raw telemetry parsed from scoreComponents    */
+/*   (overall/deltaT/peakDbuV/sidebandDb/wearPpm) with provenance     */
+/*   "measured". Score-derived fallback uses the health score zone    */
+/*   with provenance "default score". Never labels a caller-supplied  */
+/*   value as "stored"; provenance follows the data, not the call.    */
+/* ---------------------------------------------------------------- */
+
+export interface TechReading {
+  value: number | null;
+  unit: string;
+  timestamp: string | null;
+  provenance: "measured" | "default score";
+  assetId: string | null;
+  assetName: string | null;
+}
+
+const TECH_MEASURED_PATTERNS: Record<DashboardTech, { regex: RegExp; unit: string }> = {
+  vibration: { regex: /overall\s+([\d.]+)/i, unit: "mm/s RMS" },
+  thermography: { regex: /deltaT\s+([\d.]+)/i, unit: "ΔT °C" },
+  ultrasound: { regex: /peakDbuV\s+([\d.]+)/i, unit: "dBµV" },
+  mca: { regex: /sidebandDb\s+([\d.]+)/i, unit: "sideband dB" },
+  oil: { regex: /wearPpm\s+([\d.]+)/i, unit: "wear ppm" }
+};
+
+/** Tech-specific zone thresholds for measured values (ISO 20816-style bands).
+    Used only to distribute measured readings into zones A-D; never used for class. */
+const MEASURED_ZONE_THRESHOLDS: Record<DashboardTech, Array<{ max: number; zone: "A" | "B" | "C" | "D" }>> = {
+  vibration: [
+    { max: 1.0, zone: "A" },
+    { max: 2.0, zone: "B" },
+    { max: 4.0, zone: "C" },
+    { max: Infinity, zone: "D" }
+  ],
+  thermography: [
+    { max: 5, zone: "A" },
+    { max: 10, zone: "B" },
+    { max: 20, zone: "C" },
+    { max: Infinity, zone: "D" }
+  ],
+  ultrasound: [
+    { max: 20, zone: "A" },
+    { max: 40, zone: "B" },
+    { max: 60, zone: "C" },
+    { max: Infinity, zone: "D" }
+  ],
+  mca: [
+    { max: 10, zone: "A" },
+    { max: 20, zone: "B" },
+    { max: 30, zone: "C" },
+    { max: Infinity, zone: "D" }
+  ],
+  oil: [
+    { max: 50, zone: "A" },
+    { max: 100, zone: "B" },
+    { max: 200, zone: "C" },
+    { max: Infinity, zone: "D" }
+  ]
+};
+
+function zoneForMeasuredValue(tech: DashboardTech, value: number): "A" | "B" | "C" | "D" {
+  const thresholds = MEASURED_ZONE_THRESHOLDS[tech];
+  for (const t of thresholds) {
+    if (value <= t.max) return t.zone;
+  }
+  return "D";
+}
+
+/** Extract measured per-asset readings for a tech from scoreComponents.
+    Returns null when no measured readings exist (never fabricates). */
+export function techMeasuredReadings(
+  data: DashboardPayload | null,
+  tech: DashboardTech
+): TechReading[] | null {
+  const pattern = TECH_MEASURED_PATTERNS[tech];
+  if (!pattern) return null;
+
+  const lane = data?.techLanes?.find((l) => l.key === tech);
+  const readings: TechReading[] = [];
+
+  for (const a of data?.assetHealthScores ?? []) {
+    const m = String(a.scoreComponents || "").match(pattern.regex);
+    if (m) {
+      readings.push({
+        value: Number(m[1]),
+        unit: pattern.unit,
+        timestamp: lane?.lastRecorded ?? null,
+        provenance: "measured",
+        assetId: a.assetId,
+        assetName: a.assetName
+      });
+    }
+  }
+
+  return readings.length > 0 ? readings : null;
+}
+
+/** True when measured telemetry exists for a tech on this tenant. */
+export function hasMeasuredTelemetry(data: DashboardPayload | null, tech: DashboardTech): boolean {
+  const readings = techMeasuredReadings(data, tech);
+  return readings != null && readings.length > 0;
+}
+
+/** Zone distribution computed from MEASURED values (labeled "measured").
+    Returns null when no measured readings exist; caller falls back to
+    score-derived zoneDistributionByClass (labeled "default score"). */
+export function zoneDistributionByMeasured(
+  data: DashboardPayload | null,
+  tech: DashboardTech,
+  assetFilter: AssetFilter
+): ZoneCard[] | null {
+  const readings = techMeasuredReadings(data, tech);
+  if (!readings) return null;
+
+  const zones = { A: 0, B: 0, C: 0, D: 0 };
+  for (const r of readings) {
+    if (assetFilter !== "All") {
+      const asset = data?.assetHealthScores?.find((a) => a.assetId === r.assetId);
+      const tier = asset ? assetClassTier(asset.criticality) : null;
+      const want = assetFilter === "Class A" ? "A" : "BC";
+      if (tier !== want) continue;
+    }
+    const z = zoneForMeasuredValue(tech, r.value!);
+    zones[z] += 1;
+  }
+  return ZONE_META.map((z) => ({ ...z, count: zones[z.key] }));
+}
+
+/** Provenance label for a tech's zone distribution: "measured" when measured
+    telemetry exists, otherwise "default score" (score-derived fallback). */
+export function zoneProvenanceLabel(data: DashboardPayload | null, tech: DashboardTech): "measured" | "default score" {
+  return hasMeasuredTelemetry(data, tech) ? "measured" : "default score";
+}
+
+/** Worst measured reading for a tech (highest value), with unit, timestamp,
+    provenance badge, and asset link data. Returns null when none measured. */
+export function worstMeasuredReading(
+  data: DashboardPayload | null,
+  tech: DashboardTech
+): TechReading | null {
+  const readings = techMeasuredReadings(data, tech);
+  if (!readings || readings.length === 0) return null;
+  return readings.reduce((worst, r) =>
+    (r.value ?? 0) > (worst.value ?? 0) ? r : worst
+  );
 }

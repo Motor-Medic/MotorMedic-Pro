@@ -36,7 +36,7 @@ const basePayload: DashboardPayload = {
   recentAnalyses: [],
   correlationData: [],
   assetHealthScores: [
-    { assetId: "asset-1", assetName: "P-101", healthScore: 82, scoreComponents: "vibration" }
+    { assetId: "asset-1", assetName: "P-101", healthScore: 82, scoreComponents: "vibration", criticality: null }
   ],
   fleetAggregates: {
     totalAssets: 1,

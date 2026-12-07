@@ -4,6 +4,13 @@ import { render, screen, fireEvent, cleanup, waitFor } from "@testing-library/re
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import Dashboard from "../Dashboard";
 import { type DashboardPayload } from "../Dashboard";
+import {
+  hasMeasuredTelemetry,
+  techMeasuredReadings,
+  zoneDistributionByMeasured,
+  zoneProvenanceLabel,
+  worstMeasuredReading
+} from "../../lib/dashboardSelectors";
 
 function makePayload(overrides: Partial<DashboardPayload> = {}): DashboardPayload {
   return {
@@ -24,8 +31,8 @@ function makePayload(overrides: Partial<DashboardPayload> = {}): DashboardPayloa
     recentAnalyses: [],
     correlationData: [],
     assetHealthScores: [
-      { assetId: "asset-1", assetName: "P-101", healthScore: 82, scoreComponents: "" },
-      { assetId: "asset-2", assetName: "P-102", healthScore: null, scoreComponents: "" }
+      { assetId: "asset-1", assetName: "P-101", healthScore: 82, scoreComponents: "", criticality: null },
+      { assetId: "asset-2", assetName: "P-102", healthScore: null, scoreComponents: "", criticality: null }
     ],
     fleetAggregates: {
       totalAssets: 2,
@@ -89,7 +96,7 @@ describe("Dashboard tab wiring (Pass 3B)", () => {
   it("renders each technology tab honestly with 'not recorded' when no data (never hidden, never fabricated)", async () => {
     const emptyData = makePayload({
       techLanes: [],
-      assetHealthScores: [{ assetId: "asset-1", assetName: "P-101", healthScore: null, scoreComponents: "" }],
+      assetHealthScores: [{ assetId: "asset-1", assetName: "P-101", healthScore: null, scoreComponents: "", criticality: null }],
       fleetAggregates: {
         totalAssets: 1,
         criticalCount: 0,
@@ -237,10 +244,10 @@ describe("Pass 7A — class filter disposition + honest empty links (H1/H3)", ()
   it("H1: switching class on ?tab=vibration changes distribution counts and worst-assets rows", async () => {
     const payload = makePayload({
       assetHealthScores: [
-        { assetId: "a-1", assetName: "Pump-1", healthScore: 30, scoreComponents: "overall 8.0" },
-        { assetId: "a-2", assetName: "Pump-2", healthScore: 40, scoreComponents: "overall 6.0" },
-        { assetId: "a-3", assetName: "Motor-3", healthScore: 75, scoreComponents: "overall 2.0" },
-        { assetId: "a-4", assetName: "Motor-4", healthScore: 90, scoreComponents: "overall 1.0" }
+        { assetId: "a-1", assetName: "Pump-1", healthScore: 30, scoreComponents: "overall 8.0", criticality: "A" },
+        { assetId: "a-2", assetName: "Pump-2", healthScore: 40, scoreComponents: "overall 6.0", criticality: "A" },
+        { assetId: "a-3", assetName: "Motor-3", healthScore: 75, scoreComponents: "overall 2.0", criticality: "C" },
+        { assetId: "a-4", assetName: "Motor-4", healthScore: 90, scoreComponents: "overall 1.0", criticality: "C" }
       ],
       healthZones: { A: 0, B: 0, C: 0, D: 0 }
     });
@@ -288,7 +295,7 @@ describe("Pass 7A — class filter disposition + honest empty links (H1/H3)", ()
   it("H3: empty load chart is a compact status card with two working links (no tall blank canvas)", async () => {
     const payload = makePayload({
       assetHealthScores: [
-        { assetId: "a-1", assetName: "Pump-1", healthScore: null, scoreComponents: "" }
+        { assetId: "a-1", assetName: "Pump-1", healthScore: null, scoreComponents: "", criticality: null }
       ],
       healthZones: { A: 0, B: 0, C: 0, D: 0 }
     });
@@ -322,8 +329,8 @@ describe("Pass 7A — class filter disposition + honest empty links (H1/H3)", ()
   it("H1: class filter propagates to every tech tab and filters worst-assets rows", async () => {
     const payload = makePayload({
       assetHealthScores: [
-        { assetId: "a-1", assetName: "Pump-1", healthScore: 30, scoreComponents: "overall 8.0 deltaT 5.0 peakDbuV 60.0 sidebandDb 25.0 wearPpm 10.0" },
-        { assetId: "a-2", assetName: "Motor-2", healthScore: 75, scoreComponents: "overall 2.0 deltaT 1.0 peakDbuV 20.0 sidebandDb 5.0 wearPpm 2.0" }
+        { assetId: "a-1", assetName: "Pump-1", healthScore: 30, scoreComponents: "overall 8.0 deltaT 5.0 peakDbuV 60.0 sidebandDb 25.0 wearPpm 10.0", criticality: "A" },
+        { assetId: "a-2", assetName: "Motor-2", healthScore: 75, scoreComponents: "overall 2.0 deltaT 1.0 peakDbuV 20.0 sidebandDb 5.0 wearPpm 2.0", criticality: "C" }
       ],
       healthZones: { A: 0, B: 0, C: 0, D: 0 }
     });
@@ -355,5 +362,411 @@ describe("Pass 7A — class filter disposition + honest empty links (H1/H3)", ()
       cleanup();
       history.pushState({}, "", "/");
     }
+  });
+});
+
+describe("Pass 9A — measured-vs-derived selectors + tenant guard (S2/S4/S5)", () => {
+  const fetchMock = vi.fn();
+
+  function jsonResponse(data: unknown): Response {
+    return new Response(JSON.stringify(data), {
+      status: 200,
+      headers: { "content-type": "application/json" }
+    });
+  }
+
+  function renderVibration(payload: DashboardPayload) {
+    fetchMock.mockImplementationOnce(async () => jsonResponse(payload));
+    history.pushState({}, "", "?tab=vibration");
+    return render(
+      <Dashboard
+        companyId={1}
+        onNavigate={() => {}}
+        onStartQuickAnalysis={() => {}}
+        onAddAsset={() => {}}
+        initialData={payload}
+        initialLoading={false}
+      />
+    );
+  }
+
+  beforeEach(() => {
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.startsWith("/api/dashboard")) {
+        return jsonResponse(makePayload());
+      }
+      return jsonResponse({});
+    });
+    vi.stubGlobal("fetch", fetchMock);
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+    history.pushState({}, "", "/");
+  });
+
+  it("S4: fresh non-demo tenant sees 'not recorded' and no seeded rows", async () => {
+    const emptyData = makePayload({
+      demoSeeded: false,
+      techLanes: [],
+      techCoverage: [],
+      assetHealthScores: [
+        { assetId: "a-1", assetName: "Pump-1", healthScore: null, scoreComponents: "", criticality: null }
+      ],
+      healthZones: { A: 0, B: 0, C: 0, D: 0 }
+    });
+    renderVibration(emptyData);
+    await waitFor(() => expect(screen.getByText(/ISO 20816, mm\/s RMS/)).toBeTruthy());
+
+    // Compact honest empty state: verbatim "not recorded" / "withheld".
+    expect(screen.getAllByText(/not recorded/i).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/withheld/i).length).toBeGreaterThan(0);
+
+    // No "sample dataset" chip — seed must not leak into non-demo tenants.
+    expect(screen.queryByText(/sample dataset/i)).toBeNull();
+  });
+
+  it("S2/S5: measured readings are distinguished from score-derived defaults", async () => {
+    const payload = makePayload({
+      demoSeeded: true,
+      assetHealthScores: [
+        {
+          assetId: "a-1",
+          assetName: "Pump-1",
+          healthScore: 82,
+          scoreComponents: "overall 8.0 deltaT 5.0 peakDbuV 60.0 sidebandDb 25.0 wearPpm 10.0",
+          criticality: "A"
+        },
+        {
+          assetId: "a-2",
+          assetName: "Motor-2",
+          healthScore: null,
+          scoreComponents: "",
+          criticality: "C"
+        }
+      ],
+      healthZones: { A: 0, B: 0, C: 0, D: 0 },
+      techLanes: [
+        { key: "vibration", name: "Vibration Analysis", unit: "mm/s RMS", n: 1, total: 2, worstValue: 82, worstAssetTag: "TAG-P101A", lastRecorded: "2026-09-01T10:00:00Z", provenance: "manual" }
+      ]
+    });
+    renderVibration(payload);
+    await waitFor(() => expect(screen.getByText(/ISO 20816, mm\/s RMS/)).toBeTruthy());
+
+    // Measured vibration reading should render with unit and value.
+    expect(screen.getByText(/8\.0/)).toBeTruthy();
+    expect(screen.getAllByText(/mm\/s RMS/).length).toBeGreaterThanOrEqual(1);
+
+    // Class chip reflects registry criticality (Class A), never health score.
+    expect(screen.getAllByText(/Class A/).length).toBeGreaterThanOrEqual(1);
+  });
+});
+
+describe("Pass 9A — dashboardSelectors measured-vs-derived unit tests", () => {
+  function measuredPayload(): DashboardPayload {
+    return {
+      plantName: "Test Plant",
+      assetCount: 2,
+      fleetHealthScore: null,
+      highAlerts: 0,
+      warningAlerts: 0,
+      unacknowledgedAlerts: 0,
+      scheduledWorkOrders: 0,
+      unassignedWorkOrders: 0,
+      financialRisk: null,
+      techCoverage: [],
+      aiBriefing: null,
+      badActors: [],
+      liveAlarms: [],
+      healthZones: { A: 0, B: 0, C: 0, D: 0 },
+      recentAnalyses: [],
+      correlationData: [],
+      assetHealthScores: [
+        {
+          assetId: "a-1",
+          assetName: "Pump-1",
+          healthScore: 82,
+          scoreComponents: "overall 8.0 deltaT 5.0 peakDbuV 60.0 sidebandDb 25.0 wearPpm 10.0",
+          criticality: "A"
+        },
+        {
+          assetId: "a-2",
+          assetName: "Motor-2",
+          healthScore: null,
+          scoreComponents: "",
+          criticality: null
+        }
+      ],
+      fleetAggregates: {
+        totalAssets: 2,
+        criticalCount: 0,
+        warningCount: 0,
+        healthyCount: 0,
+        avgHealthIndex: null,
+        assetsWithScoresCount: 1
+      },
+      techLanes: [
+        { key: "vibration", name: "Vibration Analysis", unit: "mm/s RMS", n: 1, total: 2, worstValue: 82, worstAssetTag: "TAG-P101A", lastRecorded: "2026-09-01T10:00:00Z", provenance: "manual" },
+        { key: "oil", name: "Oil / Lubrication Analysis", unit: "wear ppm", n: 0, total: 2, worstValue: null, worstAssetTag: null, lastRecorded: null, provenance: null }
+      ],
+      demoSeeded: true
+    };
+  }
+
+  it("hasMeasuredTelemetry is true when scoreComponents carries measured values", () => {
+    const data = measuredPayload();
+    expect(hasMeasuredTelemetry(data, "vibration")).toBe(true);
+    expect(hasMeasuredTelemetry(data, "oil")).toBe(true);
+  });
+
+  it("techMeasuredReadings returns measured readings with unit and provenance", () => {
+    const data = measuredPayload();
+    const readings = techMeasuredReadings(data, "vibration");
+    expect(readings).not.toBeNull();
+    expect(readings!.length).toBe(1);
+    expect(readings![0].value).toBe(8.0);
+    expect(readings![0].unit).toBe("mm/s RMS");
+    expect(readings![0].provenance).toBe("measured");
+    expect(readings![0].assetName).toBe("Pump-1");
+  });
+
+  it("techMeasuredReadings returns null when no measured values exist", () => {
+    const data: DashboardPayload = {
+      ...measuredPayload(),
+      assetHealthScores: [
+        {
+          assetId: "a-1",
+          assetName: "Pump-1",
+          healthScore: 82,
+          scoreComponents: "",
+          criticality: "A"
+        }
+      ]
+    };
+    expect(techMeasuredReadings(data, "vibration")).toBeNull();
+  });
+
+  it("zoneDistributionByMeasured returns measured zones when readings exist", () => {
+    const data = measuredPayload();
+    const zones = zoneDistributionByMeasured(data, "vibration", "All");
+    expect(zones).not.toBeNull();
+    const total = zones!.reduce((s, z) => s + z.count, 0);
+    expect(total).toBe(1);
+  });
+
+  it("zoneDistributionByMeasured returns null when no measured readings", () => {
+    const data: DashboardPayload = {
+      ...measuredPayload(),
+      assetHealthScores: [
+        {
+          assetId: "a-1",
+          assetName: "Pump-1",
+          healthScore: 82,
+          scoreComponents: "",
+          criticality: "A"
+        }
+      ]
+    };
+    expect(zoneDistributionByMeasured(data, "vibration", "All")).toBeNull();
+  });
+
+  it("zoneProvenanceLabel is 'measured' when telemetry exists, else 'default score'", () => {
+    const data = measuredPayload();
+    expect(zoneProvenanceLabel(data, "vibration")).toBe("measured");
+    expect(zoneProvenanceLabel(data, "oil")).toBe("measured");
+    const emptyData: DashboardPayload = {
+      ...measuredPayload(),
+      assetHealthScores: [
+        {
+          assetId: "a-1",
+          assetName: "Pump-1",
+          healthScore: 82,
+          scoreComponents: "",
+          criticality: "A"
+        }
+      ]
+    };
+    expect(zoneProvenanceLabel(emptyData, "vibration")).toBe("default score");
+  });
+
+  it("worstMeasuredReading returns the highest measured reading", () => {
+    const data = measuredPayload();
+    const worst = worstMeasuredReading(data, "vibration");
+    expect(worst).not.toBeNull();
+    expect(worst!.value).toBe(8.0);
+    expect(worst!.provenance).toBe("measured");
+  });
+
+  it("worstMeasuredReading returns null when no measured readings", () => {
+    const data: DashboardPayload = {
+      ...measuredPayload(),
+      assetHealthScores: [
+        {
+          assetId: "a-1",
+          assetName: "Pump-1",
+          healthScore: 82,
+          scoreComponents: "",
+          criticality: "A"
+        }
+      ]
+    };
+    expect(worstMeasuredReading(data, "vibration")).toBeNull();
+  });
+});
+
+describe("Pass 9B — click-proof + empty-state (S1/S3/S4)", () => {
+  const fetchMock = vi.fn();
+
+  function jsonResponse(data: unknown): Response {
+    return new Response(JSON.stringify(data), {
+      status: 200,
+      headers: { "content-type": "application/json" }
+    });
+  }
+
+  function renderTab(tab: string, payload: DashboardPayload) {
+    fetchMock.mockImplementationOnce(async () => jsonResponse(payload));
+    history.pushState({}, "", `?tab=${tab}`);
+    return render(
+      <Dashboard
+        companyId={1}
+        onNavigate={() => {}}
+        onStartQuickAnalysis={() => {}}
+        onAddAsset={() => {}}
+        initialData={payload}
+        initialLoading={false}
+      />
+    );
+  }
+
+  beforeEach(() => {
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.startsWith("/api/dashboard")) {
+        return jsonResponse(makePayload());
+      }
+      return jsonResponse({});
+    });
+    vi.stubGlobal("fetch", fetchMock);
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+    history.pushState({}, "", "/");
+  });
+
+  function measuredTabPayload(): DashboardPayload {
+    return makePayload({
+      demoSeeded: true,
+      assetHealthScores: [
+        {
+          assetId: "a-1",
+          assetName: "Pump-1",
+          healthScore: 82,
+          scoreComponents: "overall 8.0 deltaT 5.0 peakDbuV 60.0 sidebandDb 25.0 wearPpm 10.0",
+          criticality: "A"
+        }
+      ],
+      healthZones: { A: 0, B: 0, C: 0, D: 0 },
+      techLanes: [
+        { key: "vibration", name: "Vibration Analysis", unit: "mm/s RMS", n: 1, total: 1, worstValue: 82, worstAssetTag: "TAG-P101A", lastRecorded: "2026-09-01T10:00:00Z", provenance: "manual" }
+      ],
+      recentAnalyses: [
+        { assetId: "a-1", component: "Drive-End Bearing", healthScore: 82, primaryFault: "Outer-race bearing defect", severity: "HIGH", summary: "Bearing wear detected", timestamp: "2026-09-01T10:00:00Z", telemetryProvenance: "default" },
+        { assetId: "a-1", component: "Drive-End Bearing", healthScore: 78, primaryFault: "Early-stage bearing wear", severity: "MEDIUM", summary: "Elevated 1X amplitude", timestamp: "2026-08-15T10:00:00Z", telemetryProvenance: "default" }
+      ]
+    });
+  }
+
+  it("S1: chart does not render tall blank canvas when no measured telemetry (h-64 void gone)", async () => {
+    const payload = makePayload({
+      assetHealthScores: [
+        { assetId: "a-1", assetName: "Pump-1", healthScore: 82, scoreComponents: "", criticality: null }
+      ],
+      healthZones: { A: 0, B: 0, C: 0, D: 0 }
+    });
+    renderTab("vibration", payload);
+    await waitFor(() => expect(screen.getByText(/ISO 20816, mm\/s RMS/)).toBeTruthy());
+
+    // No h-64 ResponsiveContainer / tall blank axis canvas in the chart card.
+    expect(screen.getByText(/Vibration vs Production Load/)).toBeTruthy();
+    const chartSection = screen.getByText(/Vibration vs Production Load/).closest("div");
+    expect(chartSection?.querySelector('[class*="h-64"]')).toBeNull();
+
+    // Compact status card instead.
+    expect(screen.getByText(/Missing paired telemetry/)).toBeTruthy();
+    expect(screen.getAllByText(/not recorded/i).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/withheld/i).length).toBeGreaterThan(0);
+  });
+
+  it("S3: zone distribution labeled 'measured' when measured telemetry exists", async () => {
+    const payload = measuredTabPayload();
+    renderTab("vibration", payload);
+    await waitFor(() => expect(screen.getByText(/ISO 20816, mm\/s RMS/)).toBeTruthy());
+
+    expect(screen.getAllByText(/^measured$/).length).toBeGreaterThanOrEqual(1);
+    expect(screen.queryByText(/default score/)).toBeNull();
+    // Class chip reflects registry criticality (Class A) on zone cards.
+    expect(screen.getAllByText(/Class A/).length).toBeGreaterThanOrEqual(1);
+  });
+
+  it("S3: worst-assets table shows value, unit, timestamp, provenance badge, sparkline", async () => {
+    const payload = measuredTabPayload();
+    renderTab("vibration", payload);
+    await waitFor(() => expect(screen.getByText(/ISO 20816, mm\/s RMS/)).toBeTruthy());
+
+    // Value + unit.
+    expect(screen.getByText(/8\.00/)).toBeTruthy();
+    // Timestamp column.
+    expect(screen.getAllByText(/2026/).length).toBeGreaterThanOrEqual(1);
+    // Sparkline SVG.
+    expect(document.querySelectorAll("svg polyline").length).toBeGreaterThan(0);
+  });
+
+  it("S3: recent runs list deep-links to Trend Analyzer pre-filtered to asset+tech", async () => {
+    const payload = measuredTabPayload();
+    renderTab("vibration", payload);
+    await waitFor(() => expect(screen.getByText(/Recent Vibration Runs/)).toBeTruthy());
+
+    expect(screen.getByText(/Outer-race bearing defect/)).toBeTruthy();
+    expect(screen.getByText(/Early-stage bearing wear/)).toBeTruthy();
+
+    // Clicking a recent run deep-links to trend analyzer with asset+tech filter.
+    fireEvent.click(screen.getByText(/Outer-race bearing defect/));
+    await waitFor(() => expect(window.location.pathname).toBe("/trend-analyzer"));
+    expect(window.location.search).toContain("tab=vibration");
+    expect(window.location.search).toContain("asset=a-1");
+  });
+
+  it("S1/S3: Open in Trend Analyzer click navigates to /trend-analyzer?tab=<tech>", async () => {
+    const payload = measuredTabPayload();
+    renderTab("vibration", payload);
+    await waitFor(() => expect(screen.getByText(/ISO 20816, mm\/s RMS/)).toBeTruthy());
+
+    fireEvent.click(screen.getAllByText(/Open in Trend Analyzer/)[0]);
+    await waitFor(() => expect(window.location.pathname).toBe("/trend-analyzer"));
+    expect(window.location.search).toBe("?tab=vibration");
+  });
+
+  it("S4: fresh non-demo tenant sees 'not recorded' and no seeded rows", async () => {
+    const emptyData = makePayload({
+      demoSeeded: false,
+      techLanes: [],
+      techCoverage: [],
+      assetHealthScores: [
+        { assetId: "a-1", assetName: "Pump-1", healthScore: null, scoreComponents: "", criticality: null }
+      ],
+      healthZones: { A: 0, B: 0, C: 0, D: 0 }
+    });
+    renderTab("vibration", emptyData);
+    await waitFor(() => expect(screen.getByText(/ISO 20816, mm\/s RMS/)).toBeTruthy());
+
+    expect(screen.getAllByText(/not recorded/i).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/sample dataset/i)).toBeNull();
+    // No seeded measurement values appear.
+    expect(screen.queryByText(/8\.0/)).toBeNull();
   });
 });

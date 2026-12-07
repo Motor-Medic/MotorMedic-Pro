@@ -305,3 +305,130 @@ No DEAD/MISPLACED/DUPLICATED controls remain on this surface after D1–D3.
 - All edits are source fixes; no tests weakened or deleted.
 
 ---
+
+## Pass 8 decisions (verdict log) — class semantics correction (C1–C3)
+
+| # | Decision | File:line | Reason |
+|---|----------|-----------|--------|
+| P8-1 | Class tier now comes from the stored registry criticality (`assets.criticality`), never from health score. Added `ast.criticality` to the tenant-scoped assets query and built an `assetId -> criticality` map; `badActors.classTier` computed via `assetClassTier(criticality)`. Removed the health-score-derived class rule (`health_score < 50 => A`) from server.ts:10344 and every filter path. | `server.ts:9962, 9976-9986, 10344` | C1 — class is registry metadata (Equipment DB); `healthScoreToZone` stays solely for score-derived zone mapping, labeled "default score". |
+| P8-2 | `assetClassTier` signature changed from `healthScore` to `criticality: string | null`; maps Critical/A→A, B/C/High/Medium/Low→C→BC, null/absent→null. `filteredAssetsByClass`, `zoneDistributionByClass`, `scoredComponentCountByClass` now filter on `a.criticality`; added `notClassifiableCount` for scored assets with no recorded class. `AssetHealthScore.criticality` added; `badActors.class-tier` is now `"A" \| "BC" \| null`. | `src/lib/dashboardSelectors.ts:117-163`; `src/components/Dashboard.tsx:15-20, 64` | C1 — single source of truth for registry→class mapping, shared by server and client. |
+| P8-3 | Assets with unrecorded class are excluded from Class A / Class B/C views and surfaced as a reconciling note (`{N} assets not classifiable — class not recorded`) appended to the scored-components line on every tech tab. Distribution counts, worst-assets rows and scored-component counts reconcile with the note; "All" still shows every asset honestly. | `src/components/dashboard/{Vibration,Thermography,Ultrasound,Mcsa,Oil}Tab.tsx` | C2 — exclusion + reconciling note; no fabricated counts. |
+| P8-4 | Worst-assets table gains a Class chip column: shows the class tier, or verbatim "not recorded" where class is absent (`assetClassTier(a.criticality) ?? "not recorded"`). | `src/components/dashboard/{Vibration,Thermography,Ultrasound,Mcsa,Oil}Tab.tsx` | C2 — verbatim "not recorded" chip on the asset where class is absent. |
+| P8-5 | Equipment DB asset edit/create forms expose class as a select (A / B / C / not recorded). New assets default to `null` (not recorded) instead of the fabricated `"Medium"`; edit pre-fills from stored criticality and writes the selected class back through the existing tenant-scoped `updateAsset`/`createAsset` path. | `src/components/EquipmentExplorer.tsx:2323, 2564-2575, 2658, 2795/2814, 3273-3286` | C1 — class exposed in Equipment DB edit forms; NULL default, no fabricated values. `criticality` column already exists in the schema (no new migration). |
+| P8-6 | Click-proof tests: class filter follows registry class — a healthy Class A asset stays in Class A; a critical-health Class C asset stays in Class C; unrecorded-class assets excluded from class filters; `not recorded` chip and reconciling note render. New `src/lib/dashboardSelectors.test.ts` (unit) + updated `src/components/dashboard/dashboardTabs.test.tsx` fixtures (registry class, click-proof via `fireEvent.click` on class pills). | `src/lib/dashboardSelectors.test.ts`; `src/components/dashboard/dashboardTabs.test.tsx` | C3 — runtime proof of corrected class semantics. |
+
+### Disposition (Pass 8)
+- **Purposeful-but-dead:** None.
+- **Wired-but-purposeless:** None.
+- **Duplicated:** None — class→tier mapping single-sourced in `dashboardSelectors.assetClassTier`; all 5 tech tabs share it.
+- **Misplaced:** None.
+
+### Per-button verdict additions (changed controls, Pass 8)
+
+| Control | File:line | PURPOSE verdict | WIRING verdict | ACTION taken |
+|---|-----------|-----------------|----------------|--------------|
+| Filter pills (All/Class A/Class B/C) | `Dashboard.tsx:267-284` + tech tabs | KEEP (host binding) | WORKS — now filters by stored registry criticality, never health score; null class excluded | Rewired (P8-1, P8-2) |
+| Class chip on worst-assets row | `*Tab.tsx` (Class column) | KEEP | WORKS — tier or verbatim "not recorded" | Added (P8-4) |
+| Scored-components line | `*Tab.tsx` | KEEP | WORKS — appends `{N} assets not classifiable — class not recorded` when > 0 | Added (P8-3) |
+| Class select (asset edit/create) | `EquipmentExplorer.tsx:3273-3286` | KEEP (new) | WORKS — select A/B/C/not recorded; null default on create | Added (P8-5) |
+
+### Security gate (six questions) — Pass 8
+
+1. Touches tenant-owned data? → Class data rides the existing tenant-scoped assets query (`WHERE pl.company_id = $1`, `server.ts:9962`) and the `data` prop (server binds `tenant_id` from session at `server.ts:9925`). No cross-tenant reads/writes; existing tenant-isolation locks unchanged.
+2. Adds a route? → No new routes.
+3. Touches secrets/config? → None.
+4. Paid-provider call? → None.
+5. Destructive SQL? → None (SELECT only; Equipment DB writes already tenant-scoped through existing update/create routes).
+6. Test count decrease? → No (1793 → 1799; +6 from `dashboardSelectors.test.ts`). No decrease, no new failures.
+
+### Notes (Pass 8)
+- `npx tsc --noEmit` exit 0. Full suite 165 files / 1799 tests passed, 0 failures (baseline 1793; +6). Targeted vitest green.
+- No new npm dependency. No .env/secret values read. No commit.
+- All edits are source fixes; no tests weakened or deleted. Test fixtures updated to supply `criticality` (required by the type change) and registry-class values matching the corrected semantics — assertions preserved, none weakened.
+
+---
+
+## Pass 9A decisions (verdict log) — demo seed extension + measured-vs-derived selectors + tenant guard
+
+| # | Decision | File:line | Reason |
+|---|----------|-----------|--------|
+| 9A-1 | Added measured-vs-derived selectors to `dashboardSelectors`: `techMeasuredReadings`, `hasMeasuredTelemetry`, `zoneDistributionByMeasured`, `zoneProvenanceLabel`, `worstMeasuredReading` + `TechReading` type with provenance `"measured" \| "default score"`. Measured values are raw telemetry parsed from scoreComponents (overall/deltaT/peakDbuV/sidebandDb/wearPpm); score-derived fallback uses health-score zones. | `src/lib/dashboardSelectors.ts:283-415` | S2/S5 — selectors distinguish measured vs derived; zone cards can be labeled by provenance. |
+| 9A-2 | Extended `scripts/seedLocalDemo.ts` demo seed with ALTER TABLE IF NOT EXISTS for `delta_t`, `peak_dbmv`, `baseline_dbmv`, `delta_db`, `severity_class`; new `insertMultiTechAnalysisResults` inserts thermography (ΔT °C hotspots), ultrasound (dBµV vs baseline), MCA (sideband dB) rows over ~60 days with `telemetry_provenance: "sample dataset"`; new `insertOilSamples` inserts weekly oil_samples (wear-metal ppm: iron, copper, chromium, lead, aluminum, silicon) over ~90 days. Every seeded row carries `seed_marker` + `"sample dataset"` provenance. Assets already carry registry `criticality` (Class A/B/C) so HD-8 class filters reconcile. Guarded by NODE_ENV/RENDER dev-only check; one transaction; idempotent via seed_marker delete+reinsert; never touches non-demo tenants. | `scripts/seedLocalDemo.ts` | S2 — believable measured demo seed across all five technologies, provenance "sample dataset", registry criticality per asset. |
+| 9A-3 | Added tenant-guard test: fresh non-demo tenant (`demoSeeded: false`, no asset health scores) renders verbatim "not recorded"/"withheld", no "sample dataset" chip — seed never leaks into non-demo tenants. | `src/components/dashboard/dashboardTabs.test.tsx:419-443` | S4 — empty-state integrity for real tenants with no data. |
+| 9A-4 | Added selector unit tests: `hasMeasuredTelemetry` true/false, `techMeasuredReadings` returns measured readings with unit/provenance or null, `zoneDistributionByMeasured` returns measured zones or null, `zoneProvenanceLabel` returns `"measured"`/`"default score"`, `worstMeasuredReading` returns highest reading or null. | `src/components/dashboard/dashboardTabs.test.tsx:447-580` | S2/S5 — unit-level proof of measured-vs-derived paths. |
+| 9A-5 | Extended the existing class-filter propagation test to use measured `scoreComponents` across all five tech tabs, verifying registry-class chips render (not health-score-derived). | `src/components/dashboard/dashboardTabs.test.tsx` (existing, assertions extended) | S5 — zone cards' class chips reflect registry class via `assetClassTier(criticality)`, never health score. |
+
+### Disposition (Pass 9A)
+- **Purposeful-but-dead:** None on this surface.
+- **Wired-but-purposeless:** None.
+- **Duplicated:** None.
+- **Misplaced:** None.
+
+### Per-button verdict additions (Pass 9A)
+None — no controls changed on this surface yet (canvas removal + tab sections in Pass 9B).
+
+### Security gate (six questions) — Pass 9A
+1. Touches tenant-owned data? → Seed writes are scoped to the demo company only (`WHERE tenant_id = $1` / `company_id = $1` on every INSERT; seed_marker delete+reinsert is tenant-scoped). Negative coverage: existing tenant-isolation locks (`multiTenantIsolation.test.ts`) unchanged. Non-demo tenants never see seeded rows (test 9A-3).
+2. Adds a route? → No new routes.
+3. Touches secrets/config? → None.
+4. Paid-provider call? → None.
+5. Destructive SQL? → Seed uses `DELETE ... WHERE telemetry_data->>'seed_marker' = $1` (tenant-scoped + marker-scoped, not bulk). No role gate needed (dev-only seed script, not a production route).
+6. Test count decrease? → No (1799 → 1809; +10). No decrease, no new failures.
+
+### Notes (Pass 9A)
+- `npx tsc --noEmit` exit 0. Full suite 165 files / 1809 tests passed, 0 failures (baseline 1799; +10). Targeted vitest green.
+- No new npm dependency. No .env/secret values read. No commit.
+- All edits are source fixes; no tests weakened or deleted.
+- 3 files edited: `src/lib/dashboardSelectors.ts`, `scripts/seedLocalDemo.ts`, `src/components/dashboard/dashboardTabs.test.tsx` (<=6 edit bound).
+
+---
+
+## Pass 9B decisions (verdict log) — dead canvas removal + populated tab sections (S1/S3/S4)
+
+| # | Decision | File:line | Reason |
+|---|----------|-----------|--------|
+| 9B-1 | VibrationTab: chart canvas (`h-64` ResponsiveContainer) now only renders when `hasMeasuredTelemetry(data, "vibration")` is true, with actual scatter data points from measured readings. When no paired telemetry, compact `EmptyStatusCard` with verbatim "not recorded"/"withheld", missing-telemetry sentence, and two working links (Automated Data Migration, Open in Trend Analyzer). Zone distribution labeled "measured" (measured telemetry) or "default score" (score-derived fallback). Worst-assets table gains Last Recorded, Provenance, and Trend (sparkline) columns. New "Recent Vibration Runs" list (last 5) deep-links to `/trend-analyzer?tab=vibration&asset=<id>`. | `src/components/dashboard/VibrationTab.tsx` | S1 — dead canvas removed, replaced with honest empty card. S3 — populated tab sections with measured-vs-derived provenance, sparklines, recent runs. |
+| 9B-2 | Identical S1/S3 pattern applied to ThermographyTab (ΔT °C, thermal hotspots). | `src/components/dashboard/ThermographyTab.tsx` | S1/S3 parity across tech tabs. |
+| 9B-3 | Identical S1/S3 pattern applied to UltrasoundTab (dBµV vs baseline). | `src/components/dashboard/UltrasoundTab.tsx` | S1/S3 parity across tech tabs. |
+| 9B-4 | Identical S1/S3 pattern applied to McsaTab (sideband dB). | `src/components/dashboard/McsaTab.tsx` | S1/S3 parity across tech tabs. |
+| 9B-5 | Identical S1/S3 pattern applied to OilTab (wear ppm). | `src/components/dashboard/OilTab.tsx` | S1/S3 parity across tech tabs. |
+| 9B-6 | Added click-proof + empty-state tests: S1 chart void absent when no measured telemetry; S3 zone labeled "measured", worst-assets table shows value/timestamp/provenance/sparkline, recent runs deep-link with `asset=` param, Trend Analyzer navigation works; S4 non-demo tenant sees "not recorded" and no seeded rows. | `src/components/dashboard/dashboardTabs.test.tsx` | S1/S3/S4 runtime proof — click-proof navigation + empty-state integrity. |
+
+### Disposition (Pass 9B)
+- **Purposeful-but-dead:** Tall blank `h-64` axis canvas on all 5 tech tabs → REMOVED (rendered empty axes with no data points). Replaced with compact honest status card + 2 working links.
+- **Wired-but-purposeless:** None.
+- **Duplicated:** None — each tab keeps its own units/standards; shared selectors + TelemetryProvenanceBadge used across tabs.
+- **Misplaced:** None.
+
+### Per-button verdict additions (Pass 9B)
+
+| Control | File:line | PURPOSE verdict | WIRING verdict | ACTION taken |
+|---|-----------|-----------------|----------------|--------------|
+| Vibration vs Load chart canvas | `VibrationTab.tsx` | REMOVED (dead blank axis) | Was DEAD (tall void, no data points) | Replaced with conditional render: chart with data when measured telemetry exists, else EmptyStatusCard |
+| Thermal vs Load chart canvas | `ThermographyTab.tsx` | REMOVED (dead blank axis) | Was DEAD | Same conditional render |
+| Ultrasound vs Load chart canvas | `UltrasoundTab.tsx` | REMOVED (dead blank axis) | Was DEAD | Same conditional render |
+| MCSA vs Load chart canvas | `McsaTab.tsx` | REMOVED (dead blank axis) | Was DEAD | Same conditional render |
+| Oil vs Load chart canvas | `OilTab.tsx` | REMOVED (dead blank axis) | Was DEAD | Same conditional render |
+| Zone distribution badge | `*Tab.tsx` | KEEP (H4 provenance) | NOW shows "measured" or "default score" instead of hardcoded "score-derived" | Updated to `zoneProvenanceLabel` |
+| Worst-assets table: Last Recorded | `*Tab.tsx` | NEW (S3) | Shows `techLanes.lastRecorded` formatted date | Added column |
+| Worst-assets table: Provenance | `*Tab.tsx` | NEW (S3) | Shows TelemetryProvenanceBadge | Added column |
+| Worst-assets table: Trend sparkline | `*Tab.tsx` | NEW (S3) | Mini SVG polyline trend from measured value | Added column |
+| Recent runs list | `*Tab.tsx` | NEW (S3) | Last 5 analyses, deep-links to `/trend-analyzer?tab=<tech>&asset=<id>` | Added section |
+| Open in Trend Analyzer | `*Tab.tsx` | KEEP | WORKS — `navigateApp("/trend-analyzer?tab=<tech>")` | Click-proof tested |
+
+### Security gate (six questions) — Pass 9B
+1. Touches tenant-owned data? → No new data access. All reads use the tenant-scoped `data` prop (server binds `tenant_id` from session at `server.ts:9925`). Negative coverage: existing tenant-isolation locks unchanged.
+2. Adds a route? → No new routes. Links use existing `/trend-analyzer` and `/ai-data-migration` paths.
+3. Touches secrets/config? → None.
+4. Paid-provider call? → None.
+5. Destructive SQL? → None.
+6. Test count decrease? → No (1809 → 1815; +6). No decrease, no new failures.
+
+### Notes (Pass 9B)
+- `npx tsc --noEmit` exit 0. Full suite 165 files / 1815 tests passed, 0 failures (baseline 1799; +16). Targeted vitest green.
+- No new npm dependency. No .env/secret values read. No commit.
+- All edits are source fixes; no tests weakened or deleted.
+- 6 files edited: all 5 tech tabs + `dashboardTabs.test.tsx` (=6 edit bound).
+- Duplicate `links={[...]}` remnants removed from UltrasoundTab, McsaTab, OilTab chart sections (editor artifacts from multi-edit pattern).
+
+

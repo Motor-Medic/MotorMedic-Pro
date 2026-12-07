@@ -8,6 +8,7 @@ import { SquareClient, SquareEnvironment } from "square";
 import OpenAI from "openai";
 import Anthropic from "@anthropic-ai/sdk";
 import { generateMcMasterQuery } from "./src/lib/mcmaster";
+import { assetClassTier } from "./src/lib/dashboardSelectors";
 import { analyzeVibration } from "./src/lib/diagnosisEngine";
 import {
   LEGACY_VISION_CHAIN,
@@ -9959,7 +9960,7 @@ app.get("/api/dashboard", async (req, res) => {
     let allAssets: any[] = [];
     try {
       let assetsQuery = `
-        SELECT ast.id, ast.name, ast.tag_number, ast.type, ast.route_id
+        SELECT ast.id, ast.name, ast.tag_number, ast.type, ast.route_id, ast.criticality
         FROM assets ast
         LEFT JOIN routes rt ON ast.route_id = rt.id
         LEFT JOIN plants pl ON rt.plant_id = pl.id
@@ -9973,14 +9974,20 @@ app.get("/api/dashboard", async (req, res) => {
     }
 
     // Compute per-asset health scores
-    const assetHealthScores: Array<{ assetId: string; assetName: string; healthScore: number | null; scoreComponents: string }> = [];
+    const assetHealthScores: Array<{ assetId: string; assetName: string; healthScore: number | null; scoreComponents: string; criticality: string | null }> = [];
+    // Registry class source: asset id -> stored criticality (class is registry metadata, never health score).
+    const assetCriticality = new Map<string, string | null>();
+    for (const asset of allAssets) {
+      assetCriticality.set(String(asset.id), asset.criticality != null ? String(asset.criticality) : null);
+    }
     for (const asset of allAssets) {
       const { score, components } = await computeAssetHealthScore(asset.id, pool, companyId);
       assetHealthScores.push({
         assetId: asset.id,
         assetName: asset.name || asset.tag || asset.id,
         healthScore: score,
-        scoreComponents: components
+        scoreComponents: components,
+        criticality: assetCriticality.get(String(asset.id)) ?? null
       });
     }
 
@@ -10335,7 +10342,8 @@ app.get("/api/dashboard", async (req, res) => {
           `Health score ${r.health_score != null ? r.health_score : "not recorded"}`,
         healthScore: Number(r.health_score),
         severity: String(r.severity || ""),
-        classTier: Number(r.health_score) < 50 ? ("A" as const) : ("BC" as const),
+        // Class tier comes from the stored registry criticality, never the health score.
+        classTier: assetClassTier(assetCriticality.get(String(r.asset_id)) ?? null),
         telemetryProvenance: readTelemetryProvenance(r.telemetry_data)
       }));
 

@@ -2320,6 +2320,7 @@ export default function EquipmentExplorer({
   const [assetName, setAssetName] = useState("");
   const [assetTag, setAssetTag] = useState("");
   const [machineType, setMachineType] = useState("Pump");
+  const [assetCriticality, setAssetCriticality] = useState("");
   const [assetRpm, setAssetRpm] = useState("");
   const [formPhotoUrl, setFormPhotoUrl] = useState("");
   const [photoBusy, setPhotoBusy] = useState(false);
@@ -2493,7 +2494,7 @@ export default function EquipmentExplorer({
             assetTag.trim() ||
             displayName.slice(0, 12).toUpperCase().replace(/\s+/g, "-"),
           type: machineType || undefined,
-          criticality: "Medium",
+          criticality: assetCriticality || null,
           status: "Active"
         });
         newId = explorerNodeId("asset", String(created.id));
@@ -2561,6 +2562,15 @@ export default function EquipmentExplorer({
       setAssetName(entity.asset.name);
       setAssetTag(entity.asset.tag || "");
       setMachineType(entity.asset.machineType || "");
+      setAssetCriticality(
+        entity.asset.criticality == null
+          ? ""
+          : entity.asset.criticality === "Critical"
+            ? "A"
+            : entity.asset.criticality === "High"
+              ? "B"
+              : "C"
+      );
       setAssetRpm(
         entity.asset.speedRpm != null ? String(entity.asset.speedRpm) : ""
       );
@@ -2645,7 +2655,7 @@ export default function EquipmentExplorer({
           name: assetName.trim(),
           tagNumber: assetTag.trim().toUpperCase(),
           type: machineType || undefined,
-          criticality: asset.criticality,
+          criticality: assetCriticality || undefined,
           status: "Active"
         });
       } else if (createKind === "component") {
@@ -2792,7 +2802,7 @@ export default function EquipmentExplorer({
           name: assetName.trim(),
           tagNumber: assetTag.trim().toUpperCase(),
           type: machineType || undefined,
-          criticality: "Medium",
+          criticality: assetCriticality || null,
           status: "Active"
         });
         await refreshFromServer();
@@ -3259,6 +3269,18 @@ export default function EquipmentExplorer({
                 placeholder="1780"
                 inputMode="numeric"
               />
+            </Field>
+            <Field label="Class (registry criticality)">
+              <select
+                className={INPUT}
+                value={assetCriticality}
+                onChange={(e) => setAssetCriticality(e.target.value)}
+              >
+                <option value="">not recorded</option>
+                <option value="A">Class A</option>
+                <option value="B">Class B</option>
+                <option value="C">Class C</option>
+              </select>
             </Field>
           </div>
           <EquipmentPhotoUploader

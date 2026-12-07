@@ -53,7 +53,8 @@ const makePayload = (
       assetId: "asset-1",
       assetName: "P-101",
       healthScore: 82,
-      scoreComponents: "vibration"
+      scoreComponents: "vibration",
+      criticality: null
     }
   ],
   fleetAggregates: {
@@ -85,13 +86,15 @@ const noReadingsPayload = (
         assetId: "asset-1",
         assetName: "P-101",
         healthScore: null,
-        scoreComponents: ""
+        scoreComponents: "",
+        criticality: null
       },
       {
         assetId: "asset-2",
         assetName: "P-102",
         healthScore: null,
-        scoreComponents: ""
+        scoreComponents: "",
+        criticality: null
       }
     ],
     fleetAggregates: {

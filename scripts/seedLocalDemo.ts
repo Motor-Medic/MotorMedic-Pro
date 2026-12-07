@@ -1028,6 +1028,307 @@ async function insertAnalysisResults(
   return rows.length;
 }
 
+async function insertMultiTechAnalysisResults(
+  client: pg.PoolClient,
+  companyId: number,
+  ids: SeedIds
+): Promise<number> {
+  const allAssets: Array<{ spec: AssetSpec; index: number; id: number }> = [];
+  let index = 0;
+  for (const plant of PLANTS) {
+    for (const route of plant.routes) {
+      for (const asset of route.assets) {
+        const assetId = ids.assetIdByTag.get(asset.tag);
+        if (assetId == null) continue;
+        allAssets.push({ spec: asset, index: index++, id: assetId });
+      }
+    }
+  }
+
+  type TechRow = {
+    assetId: number;
+    analysisType: string;
+    daysAgo: number;
+    healthScore: number;
+    severity: string;
+    primaryFault: string;
+    deltaT: number | null;
+    peakDbmv: number | null;
+    baselineDbmv: number | null;
+    deltaDb: number | null;
+    severityClass: string | null;
+    telemetry: string;
+    tenantId: number;
+  };
+
+  const rows: TechRow[] = [];
+  for (const { spec, index: assetIndex, id: assetId } of allAssets) {
+    for (let day = 0; day < DAYS; day += 1) {
+      const t = day / (DAYS - 1);
+      const velocity = velocityFor(spec, day, assetIndex);
+      const health = healthFor(spec, day, assetIndex);
+      const fault = faultFor(spec, t);
+      const timestampIso = new Date(
+        Date.now() - daysAgoForDay(day) * 24 * 60 * 60 * 1000
+      ).toISOString();
+
+      // Thermography — ΔT °C hotspot
+      const deltaT = round(1 + 24 * t + deterministicNoise(day + assetIndex * 7) * 3);
+      rows.push({
+        assetId,
+        analysisType: "thermography",
+        daysAgo: daysAgoForDay(day),
+        healthScore: health,
+        severity: severityForHealth(health),
+        primaryFault: fault,
+        deltaT,
+        peakDbmv: null,
+        baselineDbmv: null,
+        deltaDb: null,
+        severityClass: null,
+        telemetry: JSON.stringify({
+          seed_marker: SEED_MARKER,
+          telemetry_provenance: "sample dataset",
+          deltaT,
+          unit: "ΔT °C",
+          rpm: spec.rpm,
+          component: spec.component,
+          analysisType: "thermography",
+          processedAt: timestampIso
+        }),
+        tenantId: companyId
+      });
+
+      // Ultrasound — dBµV vs baseline
+      const peakDbmv = round(40 + 25 * t + deterministicNoise(day + assetIndex * 11) * 5);
+      const baselineDbmv = round(35);
+      rows.push({
+        assetId,
+        analysisType: "ultrasound",
+        daysAgo: daysAgoForDay(day),
+        healthScore: health,
+        severity: severityForHealth(health),
+        primaryFault: fault,
+        deltaT: null,
+        peakDbmv,
+        baselineDbmv,
+        deltaDb: round(peakDbmv - baselineDbmv),
+        severityClass: null,
+        telemetry: JSON.stringify({
+          seed_marker: SEED_MARKER,
+          telemetry_provenance: "sample dataset",
+          peakDbmv,
+          baselineDbmv,
+          deltaDb: round(peakDbmv - baselineDbmv),
+          unit: "dBµV",
+          rpm: spec.rpm,
+          component: spec.component,
+          analysisType: "ultrasound",
+          processedAt: timestampIso
+        }),
+        tenantId: companyId
+      });
+
+      // MCA — sideband dB
+      const sidebandDb = round(5 + 20 * t + deterministicNoise(day + assetIndex * 17) * 4);
+      rows.push({
+        assetId,
+        analysisType: "mca",
+        daysAgo: daysAgoForDay(day),
+        healthScore: health,
+        severity: severityForHealth(health),
+        primaryFault: fault,
+        deltaT: null,
+        peakDbmv: null,
+        baselineDbmv: null,
+        deltaDb: null,
+        severityClass: null,
+        telemetry: JSON.stringify({
+          seed_marker: SEED_MARKER,
+          telemetry_provenance: "sample dataset",
+          sidebandDb,
+          unit: "sideband dB",
+          rpm: spec.rpm,
+          component: spec.component,
+          analysisType: "mca",
+          processedAt: timestampIso
+        }),
+        tenantId: companyId
+      });
+    }
+  }
+
+  const columns = [
+    "asset_id",
+    "component",
+    "timestamp",
+    "health_score",
+    "primary_fault",
+    "severity",
+    "severity_class",
+    "delta_t",
+    "peak_dbmv",
+    "baseline_dbmv",
+    "delta_db",
+    "is_baseline",
+    "analysis_type",
+    "telemetry_data",
+    "tenant_id"
+  ];
+  const chunkSize = 180;
+  let inserted = 0;
+  for (let start = 0; start < rows.length; start += chunkSize) {
+    const chunk = rows.slice(start, start + chunkSize);
+    const placeholders: string[] = [];
+    const values: unknown[] = [];
+    chunk.forEach((row, i) => {
+      const b = i * 15;
+      const component = allAssets.find((a) => a.id === row.assetId)?.spec.component ?? "Unknown Component";
+      placeholders.push(
+        `($${b + 1},$${b + 2},NOW() - ($${b + 3}::int * INTERVAL '1 day'),` +
+          `$${b + 4},$${b + 5},$${b + 6},$${b + 7},$${b + 8},$${b + 9},$${b + 10},` +
+          `$${b + 11},FALSE,$${b + 12},$${b + 13}::jsonb,$${b + 14})`
+      );
+      values.push(
+        String(row.assetId),
+        component,
+        row.daysAgo,
+        row.healthScore,
+        row.primaryFault,
+        row.severity,
+        row.severityClass,
+        row.deltaT,
+        row.peakDbmv,
+        row.baselineDbmv,
+        row.deltaDb,
+        row.analysisType,
+        row.telemetry,
+        companyId
+      );
+    });
+    await client.query(
+      `INSERT INTO analysis_results (${columns.join(", ")})
+       VALUES ${placeholders.join(", ")}`,
+      values
+    );
+    inserted += chunk.length;
+  }
+  return inserted;
+}
+
+async function insertOilSamples(
+  client: pg.PoolClient,
+  companyId: number,
+  ids: SeedIds
+): Promise<number> {
+  const allAssets: Array<{ spec: AssetSpec; index: number; id: number }> = [];
+  let index = 0;
+  for (const plant of PLANTS) {
+    for (const route of plant.routes) {
+      for (const asset of route.assets) {
+        const assetId = ids.assetIdByTag.get(asset.tag);
+        if (assetId == null) continue;
+        allAssets.push({ spec: asset, index: index++, id: assetId });
+      }
+    }
+  }
+
+  // Create oil_analysis records + oil_samples for each asset over ~90 days.
+  let inserted = 0;
+  for (const { spec, index: assetIndex, id: assetId } of allAssets) {
+    const analysisRes = await client.query(
+      `INSERT INTO oil_analysis (asset_id, technology_type)
+       VALUES ($1, 'oil_analysis')
+       RETURNING id`,
+      [String(assetId)]
+    );
+    const oilAnalysisId = analysisRes.rows[0].id;
+
+    const sampleRows: Array<{
+      sampleDate: string;
+      operatingHours: number;
+      iron: number;
+      copper: number;
+      chromium: number;
+      lead: number;
+      aluminum: number;
+      silicon: number;
+    }> = [];
+    for (let day = 0; day < DAYS; day += 7) {
+      // Weekly samples, ~90 days spread
+      const t = day / (DAYS - 1);
+      const baseIron = 40 + 60 * t + deterministicNoise(assetIndex * 23 + day) * 10;
+      sampleRows.push({
+        sampleDate: new Date(
+          Date.now() - daysAgoForDay(day) * 24 * 60 * 60 * 1000
+        ).toISOString().slice(0, 10),
+        operatingHours: Math.round(100 + 500 * t),
+        iron: Math.max(0, round(baseIron, 2)),
+        copper: Math.max(0, round(20 + 30 * t + deterministicNoise(assetIndex * 29 + day) * 5, 2)),
+        chromium: Math.max(0, round(5 + 10 * t + deterministicNoise(assetIndex * 31 + day) * 2, 2)),
+        lead: Math.max(0, round(10 + 15 * t + deterministicNoise(assetIndex * 37 + day) * 4, 2)),
+        aluminum: Math.max(0, round(8 + 20 * t + deterministicNoise(assetIndex * 41 + day) * 6, 2)),
+        silicon: Math.max(0, round(12 + 25 * t + deterministicNoise(assetIndex * 43 + day) * 8, 2))
+      });
+    }
+
+    const columns = [
+      "oil_analysis_id",
+      "sample_date",
+      "operating_hours",
+      "iron",
+      "copper",
+      "chromium",
+      "lead",
+      "aluminum",
+      "silicon",
+      "iron_alarm_limit",
+      "copper_alarm_limit",
+      "chromium_alarm_limit",
+      "lead_alarm_limit",
+      "aluminum_alarm_limit",
+      "silicon_alarm_limit"
+    ];
+    const chunkSize = 100;
+    for (let start = 0; start < sampleRows.length; start += chunkSize) {
+      const chunk = sampleRows.slice(start, start + chunkSize);
+      const placeholders: string[] = [];
+      const values: unknown[] = [];
+      chunk.forEach((row, i) => {
+        const b = i * 15;
+        placeholders.push(
+          `($${b + 1},$${b + 2},$${b + 3},$${b + 4},$${b + 5},$${b + 6},$${b + 7},` +
+            `$${b + 8},$${b + 9},$${b + 10},$${b + 11},$${b + 12},$${b + 13},$${b + 14},$${b + 15})`
+        );
+        values.push(
+          oilAnalysisId,
+          row.sampleDate,
+          row.operatingHours,
+          row.iron,
+          row.copper,
+          row.chromium,
+          row.lead,
+          row.aluminum,
+          row.silicon,
+          100,
+          50,
+          25,
+          30,
+          40,
+          30
+        );
+      });
+      await client.query(
+        `INSERT INTO oil_samples (${columns.join(", ")})
+         VALUES ${placeholders.join(", ")}`,
+        values
+      );
+      inserted += chunk.length;
+    }
+  }
+  return inserted;
+}
+
 async function insertSurfaces(
   client: pg.PoolClient,
   ids: SeedIds,
@@ -1263,12 +1564,40 @@ async function main(): Promise<void> {
     const ids = await insertHierarchy(client, tenant.companyId, importId);
     ids.userId = tenant.userId;
 
+    // Ensure polymorphic analysis_result columns exist for non-vibration techs
+    // (nullable, safe to re-run). computeAssetHealthScore reads these directly.
+    await client.query(
+      `ALTER TABLE analysis_results ADD COLUMN IF NOT EXISTS delta_t DOUBLE PRECISION NULL`
+    );
+    await client.query(
+      `ALTER TABLE analysis_results ADD COLUMN IF NOT EXISTS peak_dbmv DOUBLE PRECISION NULL`
+    );
+    await client.query(
+      `ALTER TABLE analysis_results ADD COLUMN IF NOT EXISTS baseline_dbmv DOUBLE PRECISION NULL`
+    );
+    await client.query(
+      `ALTER TABLE analysis_results ADD COLUMN IF NOT EXISTS delta_db DOUBLE PRECISION NULL`
+    );
+    await client.query(
+      `ALTER TABLE analysis_results ADD COLUMN IF NOT EXISTS severity_class VARCHAR(16) NULL`
+    );
+
     const historyRows = await insertAnalysisHistory(
       client,
       tenant.companyId,
       importId
     );
     const resultRows = await insertAnalysisResults(client, tenant.companyId, ids);
+    const multiTechRows = await insertMultiTechAnalysisResults(
+      client,
+      tenant.companyId,
+      ids
+    );
+    const oilRows = await insertOilSamples(
+      client,
+      tenant.companyId,
+      ids
+    );
     const surfaces = await insertSurfaces(
       client,
       ids,
@@ -1289,6 +1618,8 @@ async function main(): Promise<void> {
     console.log(`  Import:    ${SEED_KIND} (id=${importId})`);
     console.log(`  History:   ${historyRows} analysis_history readings`);
     console.log(`  Results:   ${resultRows} analysis_results trend rows`);
+    console.log(`  MultiTech: ${multiTechRows} thermography/ultrasound/mca rows`);
+    console.log(`  Oil:       ${oilRows} oil_samples rows`);
     console.log(
       `  Surfaces:  ${surfaces.goodCatches} good catch, ${surfaces.assessments} assessment, ${surfaces.notifications} notification`
     );

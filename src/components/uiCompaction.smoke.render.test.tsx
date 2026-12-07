@@ -54,8 +54,8 @@ function noReadingsPayload() {
     recentAnalyses: [],
     correlationData: [],
     assetHealthScores: [
-      { assetId: "asset-1", assetName: "P-101", healthScore: null, scoreComponents: "" },
-      { assetId: "asset-2", assetName: "P-102", healthScore: null, scoreComponents: "" }
+      { assetId: "asset-1", assetName: "P-101", healthScore: null, scoreComponents: "", criticality: null },
+      { assetId: "asset-2", assetName: "P-102", healthScore: null, scoreComponents: "", criticality: null }
     ],
     fleetAggregates: {
       totalAssets: 2,

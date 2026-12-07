@@ -17,6 +17,7 @@ interface AssetHealthScore {
   assetName: string;
   healthScore: number | null;
   scoreComponents: string;
+  criticality: string | null;
 }
 
 interface FleetAggregates {
@@ -61,7 +62,7 @@ export type DashboardPayload = {
     detail: string;
     healthScore: number | null;
     severity: string;
-    classTier: "A" | "BC";
+    classTier: "A" | "BC" | null;
     telemetryProvenance: TelemetryProvenance | null;
   }>;
   liveAlarms: Array<{

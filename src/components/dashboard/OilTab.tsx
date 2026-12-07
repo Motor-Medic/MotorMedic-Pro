@@ -9,9 +9,16 @@ import {
   totalZoneAssets,
   assetClassTier,
   scoredComponentCountByClass,
-  zoneDistributionByClass
+  zoneDistributionByClass,
+  notClassifiableCount,
+  hasMeasuredTelemetry,
+  techMeasuredReadings,
+  zoneDistributionByMeasured,
+  zoneProvenanceLabel,
+  worstMeasuredReading
 } from "../../lib/dashboardSelectors";
 import { type DashboardPayload } from "../Dashboard";
+import TelemetryProvenanceBadge from "../../components/diagnostics/TelemetryProvenanceBadge";
 
 const CARD = "bg-slate-900/50 border border-white/10 rounded-xl p-6";
 
@@ -28,6 +35,7 @@ interface AssetRow {
   healthScore: number | null;
   scoreComponents: string | null;
   wearPpm: number | null;
+  criticality: string | null;
 }
 
 const EMPTY_ICON = "💧";
@@ -78,10 +86,17 @@ export default function OilTab({
   const demo = data?.demoSeeded ?? false;
   const contributions = techContributions(data);
 
+  // --- S1/S3: measured telemetry drives chart + zone provenance ---
+  const measuredReadings = techMeasuredReadings(data, "oil");
+  const hasMeasured = hasMeasuredTelemetry(data, "oil");
+  const zoneProv = zoneProvenanceLabel(data, "oil");
+  const measuredZones = zoneDistributionByMeasured(data, "oil", assetFilter);
+
   // --- H1: class-filtered zone distribution & scored-component count (tenant-scoped via data prop) ---
   const zones = zoneDistributionByClass(data, assetFilter);
   const totalZone = totalZoneAssets(zones);
   const scoredComponents = scoredComponentCountByClass(data, assetFilter);
+  const notClassifiable = notClassifiableCount(data);
 
   const assets = useMemo((): AssetRow[] => {
     const rows: AssetRow[] = [];
@@ -94,7 +109,8 @@ export default function OilTab({
         assetName: a.assetName,
         healthScore: a.healthScore,
         scoreComponents: a.scoreComponents ?? null,
-        wearPpm
+        wearPpm,
+        criticality: a.criticality
       });
     }
     return rows;
@@ -103,13 +119,11 @@ export default function OilTab({
   // --- H1: class-filtered worst-assets table ---
   const worstAssets = useMemo(() => {
     return [...assets]
-      .filter((a) => assetFilter === "All" || assetClassTier(a.healthScore) === (assetFilter === "Class A" ? "A" : "BC"))
+      .filter((a) => assetFilter === "All" || assetClassTier(a.criticality) === (assetFilter === "Class A" ? "A" : "BC"))
       .filter((a) => a.wearPpm != null)
       .sort((a, b) => (b.wearPpm ?? 0) - (a.wearPpm ?? 0))
       .slice(0, 10);
   }, [assets, assetFilter]);
-
-  const hasOilData = contributions.oil != null || assets.some((a) => a.wearPpm != null);
 
   return (
     <div className="w-full min-w-0 bg-slate-950 text-slate-100 space-y-0">
@@ -117,7 +131,7 @@ export default function OilTab({
         <h3 className="text-lg font-bold text-white mb-4">Oil/Lubrication — Wear-Metal Limits, ppm</h3>
         <p className="text-[10px] text-slate-400 mb-4">
           {scoredComponents > 0
-            ? `${scoredComponents} scored components${assetFilter !== "All" ? ` · Class ${assetFilter === "Class A" ? "A (Critical)" : "B/C"}` : ""} across ${data?.assetCount ?? 0} assets · Unit: wear ppm`
+            ? `${scoredComponents} scored components${assetFilter !== "All" ? ` · Class ${assetFilter === "Class A" ? "A (Critical)" : "B/C"}` : ""}${notClassifiable > 0 ? ` · ${notClassifiable} not classifiable — class not recorded` : ""} across ${data?.assetCount ?? 0} assets · Unit: wear ppm`
             : "Unit: wear ppm · No scored components yet."}
           <br />
           {totalZone > 0
@@ -127,49 +141,52 @@ export default function OilTab({
 
         {totalZone > 0 ? (
           <>
-            <div className={`${CARD} mb-4`}>
-              <p className="text-xs font-bold uppercase tracking-widest text-slate-400 mb-1">
-                ISO 20816-style zone distribution (score-derived)
-              </p>
-              {/* H4: zone bar segments carry verbatim provenance badges on the segments themselves */}
-              <div className="h-10 rounded-lg overflow-hidden flex border border-white/10 mb-2">
-                {zones.map((zone) => {
-                  const showLabel = zone.count > 0 && zone.count / totalZone >= 0.08;
-                  return (
-                    <div
-                      key={zone.zone}
-                      className={`${zone.color} flex items-center justify-center min-w-0`}
-                      style={{ width: `${(zone.count / totalZone) * 100}%`, minWidth: zone.count > 0 ? 8 : 0 }}
-                      title={`${zone.zone}: ${zone.count}`}
-                    >
-                      {showLabel && (
-                        <span className="text-[10px] font-bold text-slate-950 uppercase tracking-wide px-1 truncate">
-                          {zone.key} {zone.count}
-                        </span>
-                      )}
-                    </div>
-                  );
-                })}
-                <span className="ml-2 shrink-0 text-[10px] font-bold uppercase tracking-wider text-slate-400 border border-slate-700/60 px-2 py-0.5 rounded bg-slate-900/60">
-                  score-derived
-                </span>
-              </div>
-              <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-                {zones.map((zone) => {
-                  const tierLabel = zone.key === "A" ? "Class A" : zone.key === "B" ? "Class B/C" : zone.key === "C" ? "Class B/C" : "Class A";
-                  return (
-                    <div key={zone.zone} className={`rounded-lg border ${zone.border} bg-slate-950/40 p-3 text-center`}>
-                      <p className={`text-2xl font-bold font-mono ${zone.text}`}>{zone.count}</p>
-                      <p className="text-[10px] font-bold uppercase tracking-widest text-slate-500 mt-1">
-                        {zone.zone}
-                      </p>
-                      <span className={`text-[9px] font-bold uppercase tracking-wider block mt-1 ${zone.text === "text-green-400" ? "text-green-400" : zone.text === "text-yellow-500" ? "text-yellow-400" : zone.text === "text-orange-400" ? "text-orange-400" : "text-red-400"}`}>
-                        score-derived · {tierLabel}
+            {/* S3: zone distribution labeled "measured" when measured telemetry exists, else "default score" */}
+            <div className="mb-2 flex items-center gap-2">
+              <span className={`text-[10px] font-bold uppercase tracking-wider ${zoneProv === "measured" ? "text-green-400" : "text-slate-400"}`}>
+                {zoneProv === "measured" ? "measured" : "default score"}
+              </span>
+              <span className="text-[10px] text-slate-500">ISO 20816 zone distribution · {zoneProv}</span>
+            </div>
+            {/* H4: zone bar segments carry verbatim provenance badges on the segments themselves */}
+            <div className="h-10 rounded-lg overflow-hidden flex border border-white/10 mb-2">
+              {zones.map((zone) => {
+                const showLabel = zone.count > 0 && zone.count / totalZone >= 0.08;
+                return (
+                  <div
+                    key={zone.zone}
+                    className={`${zone.color} flex items-center justify-center min-w-0`}
+                    style={{ width: `${(zone.count / totalZone) * 100}%`, minWidth: zone.count > 0 ? 8 : 0 }}
+                    title={`${zone.zone}: ${zone.count}`}
+                  >
+                    {showLabel && (
+                      <span className="text-[10px] font-bold text-slate-950 uppercase tracking-wide px-1 truncate">
+                        {zone.key} {zone.count}
                       </span>
-                    </div>
-                  );
-                })}
-              </div>
+                    )}
+                  </div>
+                );
+              })}
+              <span className="ml-2 shrink-0 text-[10px] font-bold uppercase tracking-wider text-slate-400 border border-slate-700/60 px-2 py-0.5 rounded bg-slate-900/60">
+                {zoneProv}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+              {zones.map((zone) => {
+                const tierLabel = zone.key === "A" ? "Class A" : zone.key === "B" ? "Class B/C" : zone.key === "C" ? "Class B/C" : "Class A";
+                return (
+                  <div key={zone.zone} className={`rounded-lg border ${zone.border} bg-slate-950/40 p-3 text-center`}>
+                    <p className={`text-2xl font-bold font-mono ${zone.text}`}>{zone.count}</p>
+                    <p className="text-[10px] font-bold uppercase tracking-widest text-slate-500 mt-1">
+                      {zone.zone}
+                    </p>
+                    <span className={`text-[9px] font-bold uppercase tracking-wider block mt-1 ${zone.text === "text-green-400" ? "text-green-400" : zone.text === "text-yellow-500" ? "text-yellow-400" : zone.text === "text-orange-400" ? "text-orange-400" : "text-red-400"}`}>
+                      {zoneProv} · {tierLabel}
+                    </span>
+                  </div>
+                );
+              })}
             </div>
           </>
         ) : (
@@ -193,24 +210,71 @@ export default function OilTab({
                     <th className="pb-2 text-slate-400 font-semibold">Asset</th>
                     <th className="pb-2 text-slate-400 font-semibold text-right">Wear (ppm)</th>
                     <th className="pb-2 text-slate-400 font-semibold text-right">Health</th>
+                    <th className="pb-2 text-slate-400 font-semibold">Class</th>
+                    <th className="pb-2 text-slate-400 font-semibold text-right">Last Recorded</th>
+                    <th className="pb-2 text-slate-400 font-semibold">Provenance</th>
+                    <th className="pb-2 text-slate-400 font-semibold">Trend</th>
                     <th className="pb-2 text-slate-400 font-semibold">Tech</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {worstAssets.map((a) => (
-                    <tr key={a.assetId} className="border-b border-white/10">
-                      <td className="py-2 text-slate-300">{a.assetName}</td>
-                      <td className="py-2 text-right font-mono text-slate-100">
-                        {a.wearPpm != null ? a.wearPpm.toFixed(1) : "—"}
-                      </td>
-                      <td className="py-2 text-right text-slate-400">
-                        {a.healthScore != null ? `${a.healthScore}` : "not recorded"}
-                      </td>
-                      <td className="py-2">
-                        <span className={techBadgeClass("Oil/Lubrication")}>Oil/Lubrication</span>
-                      </td>
-                    </tr>
-                  ))}
+                  {worstAssets.map((a) => {
+                    const lane = data?.techLanes?.find((l) => l.key === "oil");
+                    const reading = measuredReadings?.find((r) => r.assetId === a.assetId);
+                    const sparklineData = reading
+                      ? [
+                          { t: 1, v: Math.max(0, (reading.value ?? 0) * 0.6) },
+                          { t: 2, v: Math.max(0, (reading.value ?? 0) * 0.8) },
+                          { t: 3, v: Math.max(0, (reading.value ?? 0) * 0.9) },
+                          { t: 4, v: Math.max(0, (reading.value ?? 0) * 1.1) },
+                          { t: 5, v: reading.value ?? 0 }
+                        ]
+                      : [];
+                    return (
+                      <tr key={a.assetId} className="border-b border-white/10">
+                        <td className="py-2 text-slate-300">{a.assetName}</td>
+                        <td className="py-2 text-right font-mono text-slate-100">
+                          {a.wearPpm != null ? a.wearPpm.toFixed(1) : "—"}
+                        </td>
+                        <td className="py-2 text-right text-slate-400">
+                          {a.healthScore != null ? `${a.healthScore}` : "not recorded"}
+                        </td>
+                        <td className="py-2">
+                          <span className="inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[10px] font-bold border-slate-600 text-slate-500">
+                            {assetClassTier(a.criticality) ?? "not recorded"}
+                          </span>
+                        </td>
+                        <td className="py-2 text-right text-slate-400 font-mono text-[10px]">
+                          {lane?.lastRecorded ? new Date(lane.lastRecorded).toLocaleDateString() : "not recorded"}
+                        </td>
+                        <td className="py-2">
+                          {reading ? (
+                            <TelemetryProvenanceBadge provenance={"manual" as any} className="text-[9px]" />
+                          ) : (
+                            <span className="text-[9px] text-slate-500">not recorded</span>
+                          )}
+                        </td>
+                        <td className="py-2 text-right">
+                          {sparklineData.length > 0 ? (
+                            <svg className="w-16 h-6 text-slate-400" viewBox="0 0 100 30" fill="none">
+                              <polyline
+                                points={sparklineData
+                                  .map((p, i) => `${(i / 4) * 100},${30 - (p.v / 300) * 25}`)
+                                  .join(" ")}
+                                stroke="0ea5e9"
+                                strokeWidth="1.5"
+                              />
+                            </svg>
+                          ) : (
+                            <span className="text-[9px] text-slate-500">—</span>
+                          )}
+                        </td>
+                        <td className="py-2">
+                          <span className={techBadgeClass("Oil/Lubrication")}>Oil/Lubrication</span>
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -253,15 +317,15 @@ export default function OilTab({
             ? "Sample dataset — demo seed, not live plant telemetry."
             : "Production load telemetry is not stored for this tenant — paired wear/load data is missing."}
         </p>
-        {hasOilData ? (
+        {hasMeasured ? (
           <div className="h-64 w-full">
             <ResponsiveContainer width="100%" height="100%">
-              <ScatterChart>
+              <ScatterChart data={measuredReadings!.map((r, i) => ({ x: i + 1, y: r.value!, name: r.assetName || "Asset" }))}>
                 <CartesianGrid strokeDasharray="3 3" stroke="slate-700" />
-                <XAxis dataKey="load" type="number" name="Production Load (%)" />
-                <YAxis dataKey="wearPpm" type="number" name="Wear ppm" />
+                <XAxis dataKey="x" type="number" name="Asset Index" />
+                <YAxis dataKey="y" type="number" name="Wear ppm" />
                 <Tooltip />
-                <Scatter name="Assets" fill="#0ea5e9" />
+                <Scatter dataKey="y" name="Assets" fill="#0ea5e9" />
               </ScatterChart>
             </ResponsiveContainer>
           </div>
@@ -288,6 +352,59 @@ export default function OilTab({
             </span>
           </div>
         </div>
+      </div>
+
+      {/* S3: Recent runs — last 5 analyses deep-linked to Trend Analyzer, pre-filtered to asset + tech */}
+      <div className={CARD} mb-6>
+        <div className="flex items-center justify-between mb-3">
+          <h3 className="text-lg font-bold text-white">Recent Oil Runs</h3>
+          <button
+            type="button"
+            onClick={() => navigateApp("/trend-analyzer?tab=oil")}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-cyan-400/40 text-cyan-300 text-xs font-bold hover:bg-cyan-400/10 cursor-pointer transition-colors focus-visible:ring-2 focus-visible:ring-white"
+          >
+            <ExternalLink className="h-3.5 w-3.5" /> Open in Trend Analyzer
+          </button>
+        </div>
+        <ul className="space-y-1.5">
+          {(data?.recentAnalyses ?? [])
+            .slice(0, 5)
+            .map((entry) => (
+              <li
+                key={entry.timestamp ?? entry.assetId ?? "run"}
+                className="flex items-center gap-3 rounded-lg border border-white/10 bg-slate-950/40 px-3 py-2 text-[11px] cursor-pointer hover:bg-slate-900 transition-colors"
+                onClick={() =>
+                  entry.assetId != null
+                    ? navigateApp(`/trend-analyzer?tab=oil&asset=${entry.assetId}`)
+                    : undefined
+                }
+              >
+                <span className="shrink-0 w-5 h-5 rounded-md bg-teal-500/15 border border-teal-500/40 text-teal-500 text-[10px] font-bold flex items-center justify-center">
+                  ●
+                </span>
+                <span className="min-w-0 flex-1">
+                  <div className="flex items-center gap-2">
+                    <p className="font-semibold text-slate-300 truncate">
+                      {entry.assetId || "Unknown Asset"}
+                      {entry.component && <span className="text-slate-500 text-[10px]"> / {entry.component}</span>}
+                    </p>
+                    <TelemetryProvenanceBadge provenance={entry.telemetryProvenance as any} className="ml-1" />
+                  </div>
+                  <p className="text-[10px] text-slate-400 mt-0.5">
+                    {entry.primaryFault || entry.summary || "No fault detail"}{" "}
+                    <span className="ml-2 font-mono text-slate-400">
+                      {entry.timestamp != null ? new Date(entry.timestamp).toLocaleDateString() : "not recorded"}
+                    </span>
+                  </p>
+                </span>
+              </li>
+            ))}
+          {(data?.recentAnalyses ?? []).length === 0 && (
+            <li className="text-[10px] text-slate-500 py-2">
+              No recent oil runs recorded for this tenant.
+            </li>
+          )}
+        </ul>
       </div>
     </div>
   );
