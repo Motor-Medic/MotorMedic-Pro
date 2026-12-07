@@ -108,7 +108,7 @@ describe("SEC-3 Turnstile", () => {
 describe("SEC-3 key custody scan", () => {
   // SITE_KEY suffix is public-by-design (Cloudflare Turnstile site key); only
   // KEY/SECRET/PASSWORD/TOKEN in other positions are forbidden.
-  const allowed = new Set(["NEXT_PUBLIC_TURNSTILE_SITE_KEY"]);
+  const allowed = new Set(["VITE_TURNSTILE_SITE_KEY"]);
 
   it("no NEXT_PUBLIC_* variable name contains KEY/SECRET/PASSWORD/TOKEN", () => {
     const files = scanDir("src").concat(["server.ts", ".env.example"]);

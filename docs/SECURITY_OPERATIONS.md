@@ -23,8 +23,8 @@
 
 ## Quota / rate-limit environment variables
 - `AI_DAILY_TOKEN_CAP` — daily token budget for AI/LLM calls; enforced server-side to cap cost and abuse.
-- `TURNSTILE_SECRET` — Cloudflare Turnstile secret key (server-side verification).
-- `NEXT_PUBLIC_TURNSTILE_SITE_KEY` — Cloudflare Turnstile site key (client-side widget only).
+- `VITE_TURNSTILE_SITE_KEY` — Cloudflare Turnstile site key (client-side widget only, public by design).
+- `TURNSTILE_SECRET` — Cloudflare Turnstile secret key (server-side verification, private).
 
 ## Free-tier vision chain limits and paid-launch env switch
 

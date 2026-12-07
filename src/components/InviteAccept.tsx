@@ -18,7 +18,7 @@ export default function InviteAccept({ token, onAccepted }: InviteAcceptProps) {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [turnstileToken, setTurnstileToken] = useState<string | null>(null);
-  const turnstileSiteKey = import.meta.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY ?? null;
+  const turnstileSiteKey = import.meta.env.VITE_TURNSTILE_SITE_KEY ?? null;
 
   // SEC-3: expose the Turnstile callback globally so the widget container can
   // invoke it and store the token in form state.
