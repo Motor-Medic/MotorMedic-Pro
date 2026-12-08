@@ -273,7 +273,7 @@ describe("SLICE-IR1B reference basis (stored-only)", () => {
 describe("SLICE-IR1B multi-tech presence pill (read-only)", () => {
   it("absent side renders the honest no-concurrent-runs disclosure verbatim", () => {
     expect(THERMO_MULTI_TECH_NO_CONCURRENT).toBe(
-      "No concurrent Vibration / MCSA runs in this window"
+      "No concurrent Vibration / MCA runs in this window"
     );
     expect(thermoCrossTechPillLabel({ vibration: 0, mca: 0 })).toBe(
       THERMO_MULTI_TECH_NO_CONCURRENT
@@ -282,10 +282,10 @@ describe("SLICE-IR1B multi-tech presence pill (read-only)", () => {
 
   it("presence side reports stored counts only — no score, no correlation", () => {
     expect(thermoCrossTechPillLabel({ vibration: 3, mca: 0 })).toBe(
-      "Concurrent runs in this window — Vibration: 3 · MCSA: 0"
+      "Concurrent runs in this window — Vibration: 3 · MCA: 0"
     );
     expect(thermoCrossTechPillLabel({ vibration: 0, mca: 1 })).toBe(
-      "Concurrent runs in this window — Vibration: 0 · MCSA: 1"
+      "Concurrent runs in this window — Vibration: 0 · MCA: 1"
     );
   });
 

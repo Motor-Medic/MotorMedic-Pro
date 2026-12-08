@@ -216,7 +216,7 @@ describe("SLICE-IR1B multi-tech presence pill", () => {
     await openTech("thermography");
 
     const pill = expectTestIdContent("thermo-multi-tech-presence-pill", [
-      "No concurrent Vibration / MCSA runs in this window",
+      "No concurrent Vibration / MCA runs in this window",
       "Open Multi-Tech Fusion",
       "Read-only presence check for this asset and window",
       "no cross-technology scoring, correlation, or fusion arithmetic"
@@ -230,7 +230,7 @@ describe("SLICE-IR1B multi-tech presence pill", () => {
     await openTech("thermography");
 
     const pill = expectTestIdContent("thermo-multi-tech-presence-pill", [
-      "Concurrent runs in this window — Vibration: 1 · MCSA: 1",
+      "Concurrent runs in this window — Vibration: 1 · MCA: 1",
       "Open Multi-Tech Fusion"
     ]);
     expect(pill.textContent).not.toMatch(/fusion score|correlation score|combined score/i);

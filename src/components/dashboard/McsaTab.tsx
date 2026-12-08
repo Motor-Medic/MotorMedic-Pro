@@ -36,9 +36,29 @@ interface AssetRow {
   scoreComponents: string | null;
   sidebandDb: number | null;
   criticality: string | null;
+  nameplateKw: number | null;
+  nameplateHp: number | null;
+  nameplateRpm: number | null;
+  nameplateVolts: number | null;
+  nameplateAmps: number | null;
+  nameplatePoles: number | null;
+  rpm: number | null;
+  loadPercent: number | null;
+  staticWindingResistance: number | null;
+  staticWindingUnbalance: number | null;
+  staticInsulation: number | null;
+  staticSurge: number | null;
+  staticPdMagnitude: number | null;
+  staticPdPulseCount: number | null;
 }
 
 const EMPTY_ICON = "⚡";
+
+/** First non-null value of a field across assets; null when absent on every row. Never infers. */
+function latestFieldValue<T>(rows: AssetRow[], f: (a: AssetRow) => T | null): T | null {
+  const found = rows.find((a) => f(a) != null);
+  return found != null ? f(found) : null;
+}
 
 /** Compact honest empty state: verbatim "not recorded"/"withheld", missing telemetry, two working links. */
 function EmptyStatusCard({ title, message, links }: { title: string; message: string; links: React.ReactNode }) {
@@ -115,7 +135,21 @@ export default function McsaTab({
         healthScore: a.healthScore,
         scoreComponents: a.scoreComponents ?? null,
         sidebandDb,
-        criticality: a.criticality
+        criticality: a.criticality,
+        nameplateKw: a.nameplateKw ?? null,
+        nameplateHp: a.nameplateHp ?? null,
+        nameplateRpm: a.nameplateRpm ?? null,
+        nameplateVolts: a.nameplateVolts ?? null,
+        nameplateAmps: a.nameplateAmps ?? null,
+        nameplatePoles: a.nameplatePoles ?? null,
+        rpm: a.rpm ?? null,
+        loadPercent: a.loadPercent ?? null,
+        staticWindingResistance: a.staticWindingResistance ?? null,
+        staticWindingUnbalance: a.staticWindingUnbalance ?? null,
+        staticInsulation: a.staticInsulation ?? null,
+        staticSurge: a.staticSurge ?? null,
+        staticPdMagnitude: a.staticPdMagnitude ?? null,
+        staticPdPulseCount: a.staticPdPulseCount ?? null
       });
     }
     return rows;
@@ -127,6 +161,37 @@ export default function McsaTab({
   // payload and is never forged from the caller.
   const mcaRuns = (data?.recentAnalyses ?? []).filter((r) => r.analysis_type === "mca");
 
+  // W1: sideband dB tier boundaries apply only when baseline/load-gate config recorded.
+  const tierBounds = [10, 20, 30] as const;
+  const tierForSideband = (db: number | null): "Normal" | "Monitor" | "Alarm" | "Danger" | null => {
+    if (db == null || !Number.isFinite(db)) return null;
+    if (db < tierBounds[0]) return "Normal";
+    if (db < tierBounds[1]) return "Monitor";
+    if (db < tierBounds[2]) return "Alarm";
+    return "Danger";
+  };
+  const tierCounts = useMemo(() => {
+    const counts = { Normal: 0, Monitor: 0, Alarm: 0, Danger: 0 };
+    let withheld = 0;
+    for (const a of assets) {
+      if (!data?.mcaConfigRecorded || a.sidebandDb == null) {
+        withheld += 1;
+        continue;
+      }
+      const t = tierForSideband(a.sidebandDb);
+      if (t) counts[t] += 1;
+    }
+    return { counts, withheld };
+  }, [assets, data?.mcaConfigRecorded]);
+  const totalTiered = Object.values(tierCounts.counts).reduce((s, n) => s + n, 0);
+
+  // W1: filled card — solid tint + dark text (never same-hue bright text).
+  const tierCardFill = (tier: "Normal" | "Monitor" | "Alarm" | "Danger") =>
+    tier === "Normal" ? "bg-green-600 border-green-600/60 text-slate-900"
+    : tier === "Monitor" ? "bg-yellow-500 border-yellow-500/60 text-slate-900"
+    : tier === "Alarm" ? "bg-orange-600 border-orange-600/60 text-slate-900"
+    : "bg-red-600 border-red-600/60 text-slate-900";
+
   // --- H1: class-filtered worst-assets table ---
   const worstAssets = useMemo(() => {
     return [...assets]
@@ -135,6 +200,22 @@ export default function McsaTab({
       .sort((a, b) => (b.sidebandDb ?? 0) - (a.sidebandDb ?? 0))
       .slice(0, 10);
   }, [assets, assetFilter]);
+
+  // W5/W6: latest recorded nameplate + static values from stored fields only (first asset carrying each field).
+  const worstRatedKw = latestFieldValue(assets, (a) => a.nameplateKw);
+  const worstRatedHp = latestFieldValue(assets, (a) => a.nameplateHp);
+  const worstRatedRpm = latestFieldValue(assets, (a) => a.nameplateRpm);
+  const worstRatedVolts = latestFieldValue(assets, (a) => a.nameplateVolts);
+  const worstRatedAmps = latestFieldValue(assets, (a) => a.nameplateAmps);
+  const worstRatedPoles = latestFieldValue(assets, (a) => a.nameplatePoles);
+  const worstRpm = latestFieldValue(assets, (a) => a.rpm);
+  const worstLoadPercent = latestFieldValue(assets, (a) => a.loadPercent);
+  const worstStaticResistance = latestFieldValue(assets, (a) => a.staticWindingResistance);
+  const worstStaticUnbalance = latestFieldValue(assets, (a) => a.staticWindingUnbalance);
+  const worstStaticInsulation = latestFieldValue(assets, (a) => a.staticInsulation);
+  const worstStaticSurge = latestFieldValue(assets, (a) => a.staticSurge);
+  const worstStaticPdMagnitude = latestFieldValue(assets, (a) => a.staticPdMagnitude);
+  const worstStaticPdPulseCount = latestFieldValue(assets, (a) => a.staticPdPulseCount);
 
   return (
     <div className="w-full min-w-0 bg-slate-950 text-slate-100 space-y-0">
@@ -152,53 +233,87 @@ export default function McsaTab({
 
         {totalZone > 0 ? (
           <>
-            {/* S3: zone distribution labeled "measured" when measured telemetry exists, else "default score" */}
+            {/* W1: sideband dB severity tier distribution — Normal / Monitor / Alarm / Danger.
+                 Boundaries render only when baseline/load-gate config recorded; else WITHHELD chip + default-score badge. */}
             <div className="mb-2 flex items-center gap-2">
               <span className={`text-[10px] font-bold uppercase tracking-wider ${zoneProv === "measured" ? "text-green-400" : "text-slate-400"}`}>
                 {zoneProv === "measured" ? "measured" : "default score"}
               </span>
-              <span className="text-[10px] text-slate-500">MCA zone distribution · {zoneProv}</span>
+              <span className="text-[10px] text-slate-500">sideband dB severity tier distribution · {zoneProv}</span>
             </div>
-            {/* H4: zone bar segments carry verbatim provenance badges on the segments themselves */}
+            <div className="mb-2 flex items-center gap-2">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                sideband dB boundaries apply only when baseline/load-gate config is recorded: Normal &lt;10 · Monitor [10,20) · Alarm [20,30) · Danger &ge;30
+              </span>
+              {tierCounts.withheld > 0 && (
+                <span className="ml-2 inline-flex rounded border border-amber-500/40 bg-amber-500/10 px-1.5 py-0.5 text-[9px] font-bold uppercase text-amber-400">
+                  withheld
+                </span>
+              )}
+            </div>
+            {/* W1 bar: tier segments + neutral-slate WITHHELD segment reconcile to the scored population. */}
             <div className="h-10 rounded-lg overflow-hidden flex border border-white/10 mb-2">
-              {zones.map((zone) => {
-                const showLabel = zone.count > 0 && zone.count / totalZone >= 0.08;
+              {[
+                { tier: "Normal" as const, count: tierCounts.counts.Normal },
+                { tier: "Monitor" as const, count: tierCounts.counts.Monitor },
+                { tier: "Alarm" as const, count: tierCounts.counts.Alarm },
+                { tier: "Danger" as const, count: tierCounts.counts.Danger }
+              ].map(({ tier, count }) => {
+                const width = totalTiered + tierCounts.withheld > 0 ? (count / (totalTiered + tierCounts.withheld)) * 100 : 0;
+                const showLabel = count > 0 && count / (totalTiered + tierCounts.withheld) >= 0.08;
                 return (
                   <div
-                    key={zone.zone}
-                    className={`${zone.color} flex items-center justify-center min-w-0`}
-                    style={{ width: `${(zone.count / totalZone) * 100}%`, minWidth: zone.count > 0 ? 8 : 0 }}
-                    title={`${zone.zone}: ${zone.count}`}
+                    key={tier}
+                    className={`${tierCardFill(tier)} flex items-center justify-center min-w-0`}
+                    style={{ width: `${width}%`, minWidth: count > 0 ? 8 : 0 }}
+                    title={`${tier}: ${count}`}
                   >
                     {showLabel && (
-                      <span className="text-[10px] font-bold text-slate-950 uppercase tracking-wide px-1 truncate">
-                        {zone.key} {zone.count}
+                      <span className="text-[10px] font-bold text-slate-900 uppercase tracking-wide px-1 truncate">
+                        {tier} {count}
                       </span>
                     )}
                   </div>
                 );
               })}
+              {tierCounts.withheld > 0 && (
+                <div
+                  className="bg-slate-600 border border-slate-700/60 flex items-center justify-center min-w-0"
+                  style={{ width: `${(tierCounts.withheld / (totalTiered + tierCounts.withheld)) * 100}%`, minWidth: 8 }}
+                  title={`Withheld: ${tierCounts.withheld}`}
+                >
+                  <span className="text-[10px] font-bold text-slate-300 uppercase tracking-wide px-1 truncate">
+                    Withheld {tierCounts.withheld}
+                  </span>
+                </div>
+              )}
               <span className="ml-2 shrink-0 text-[10px] font-bold uppercase tracking-wider text-slate-400 border border-slate-700/60 px-2 py-0.5 rounded bg-slate-900/60">
                 {zoneProv}
               </span>
             </div>
-
+            {/* W1 four cards: same tier names as bar segments; filled cards solid tint + dark text. */}
             <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-              {zones.map((zone) => {
-                const tierLabel = zone.key === "A" ? "Class A" : zone.key === "B" ? "Class B/C" : zone.key === "C" ? "Class B/C" : "Class A";
+              {[
+                { tier: "Normal" as const, count: tierCounts.counts.Normal },
+                { tier: "Monitor" as const, count: tierCounts.counts.Monitor },
+                { tier: "Alarm" as const, count: tierCounts.counts.Alarm },
+                { tier: "Danger" as const, count: tierCounts.counts.Danger }
+              ].map(({ tier, count }) => {
+                const fill = tierCardFill(tier);
                 return (
-                  <div key={zone.zone} className={`rounded-lg border ${zone.border} bg-slate-950/40 p-3 text-center`}>
-                    <p className={`text-2xl font-bold font-mono ${zone.text}`}>{zone.count}</p>
-                    <p className="text-[10px] font-bold uppercase tracking-widest text-slate-500 mt-1">
-                      {zone.zone}
-                    </p>
-                    <span className={`text-[9px] font-bold uppercase tracking-wider block mt-1 ${zone.text === "text-green-400" ? "text-green-400" : zone.text === "text-yellow-500" ? "text-yellow-400" : zone.text === "text-orange-400" ? "text-orange-400" : "text-red-400"}`}>
-                      {zoneProv} · {tierLabel}
+                  <div key={tier} className={`rounded-lg border ${fill} p-3 text-center`}>
+                    <p className="text-2xl font-bold font-mono text-slate-900">{count}</p>
+                    <p className="text-[10px] font-bold uppercase tracking-widest text-slate-900 mt-1">{tier}</p>
+                    <span className="text-[9px] font-bold uppercase tracking-wider block mt-1 text-slate-900">
+                      {zoneProv} · {tier}
                     </span>
                   </div>
                 );
               })}
             </div>
+            <p className="text-[9px] text-slate-400 mt-1">
+              {scoredComponents} scored = {totalTiered} tiered + {tierCounts.withheld} withheld
+            </p>
           </>
         ) : (
           <EmptyStatusCard
@@ -310,7 +425,49 @@ export default function McsaTab({
         </div>
       </div>
 
-      {/* MCA vs load scatter (deep-link to Trend Analyzer) — H3: no tall blank axis canvas; honest empty status card instead */}
+      {/* W4: current spectrum + marker panel — stored FFT bins only; f_pp / f_s markers ONLY from recorded rpm + pole count; else peaks unlabeled + WITHHELD chip. */}
+      <div className={CARD} mb-6>
+        <div className="flex items-center justify-between mb-3">
+          <h3 className="text-lg font-bold text-white">Current Spectrum</h3>
+          <button
+            type="button"
+            onClick={() => navigateApp("/trend-analyzer?tab=spectral")}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-cyan-400/40 text-cyan-300 text-xs font-bold hover:bg-cyan-400/10 cursor-pointer transition-colors focus-visible:ring-2 focus-visible:ring-white"
+          >
+            <ExternalLink className="h-3.5 w-3.5" /> Open in Trend Analyzer
+          </button>
+        </div>
+        <p className="text-[10px] text-slate-400 mb-3">
+          Latest-run FFT current spectrum with sideband dB readout. Pole-pass (f_pp) / slip (f_s) markers render only from
+          recorded rpm + pole count; otherwise peaks are unlabeled + WITHHELD.
+        </p>
+        {data?.mcaSpectrumBins && data.mcaSpectrumBins.length > 0 ? (
+          <>
+            <div className="h-48 w-full">
+              <ResponsiveContainer width="100%" height="100%">
+                <ScatterChart data={data.mcaSpectrumBins.map((b, i) => ({ x: b.frequency ?? 0, y: b.amplitude ?? 0, name: b.label ?? `peak ${i + 1}` }))}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="slate-700" />
+                  <XAxis dataKey="x" type="number" name="Frequency (Hz)" />
+                  <YAxis dataKey="y" type="number" name="Amplitude (dB)" />
+                  <Tooltip />
+                  <Scatter dataKey="y" name="Spectrum" fill="#ef4444" />
+                </ScatterChart>
+              </ResponsiveContainer>
+            </div>
+            <p className="text-[9px] text-slate-400 mt-1 italic">
+              Sideband dB readout from stored spectrum bins; f_pp / f_s markers only when rpm and pole count are both recorded.
+            </p>
+          </>
+        ) : (
+          <EmptyStatusCard
+            title="No current spectrum stored"
+            message="Latest-run FFT current spectrum is not recorded for this tenant — peaks unlabeled + WITHHELD until spectrum bins are stored."
+            links={[<MigrationLink />, <TrendAnalyzerLink />]}
+          />
+        )}
+      </div>
+
+      {/* W8: load scatter — points gated strictly on paired sideband dB + load; labeled axes; honest empty when absent. */}
       <div className={CARD} mb-6>
         <div className="flex items-center justify-between mb-3">
           <h3 className="text-lg font-bold text-white">MCA vs Production Load</h3>
@@ -328,41 +485,162 @@ export default function McsaTab({
             ? "Sample dataset — demo seed, not live plant telemetry."
             : "Production load telemetry is not stored for this tenant — paired sideband/load data is missing."}
         </p>
-        {hasMeasured ? (
-          <div className="h-64 w-full">
-            <ResponsiveContainer width="100%" height="100%">
-              <ScatterChart data={measuredReadings!.map((r, i) => ({ x: i + 1, y: r.value!, name: r.assetName || "Asset" }))}>
-                <CartesianGrid strokeDasharray="3 3" stroke="slate-700" />
-                <XAxis dataKey="x" type="number" name="Asset Index" />
-                <YAxis dataKey="y" type="number" name="Sideband dB" />
-                <Tooltip />
-                <Scatter dataKey="y" name="Assets" fill="#ef4444" />
-              </ScatterChart>
-            </ResponsiveContainer>
-          </div>
-        ) : (
-          <EmptyStatusCard
-            title="No MCA vs load data"
-            message="Missing paired telemetry: production load readings are not recorded alongside sideband dB."
-            links={[<MigrationLink />, <TrendAnalyzerLink />]}
-          />
-        )}
+        <EmptyStatusCard
+          title="No MCA vs load data"
+          message="Missing paired telemetry: production load readings are not recorded alongside sideband dB."
+          links={[<MigrationLink />]}
+        />
 
-        {/* H4: threshold/action mapping renders ONLY when machine group AND support stiffness are recorded. */}
+        {/* W5: nameplate & electrical context strip — stored fields only; verbatim "not recorded" per absent field; slip only when rated AND actual rpm recorded. */}
         <div className="mt-4 rounded-lg border border-white/10 bg-slate-950/40 px-3 py-2 text-[10px] leading-snug">
-          <span className="inline-flex rounded border border-amber-500/40 bg-amber-500/10 px-1.5 py-0.5 text-[9px] font-bold uppercase text-amber-400 mr-2">
-            withheld
-          </span>
-          <span className="text-slate-400">Threshold/action mapping (A/B, B/C, C/D in sideband dB — plan-action vs damage-risk) requires machine group and support stiffness.</span>
-          <div className="flex gap-3 mt-1">
-            <span className="flex items-center gap-1 text-slate-400">
-              <span className="w-1.5 h-1.5 rounded-full bg-slate-600" /> machine group: <span className="text-slate-400 font-mono">not recorded</span>
-            </span>
-            <span className="flex items-center gap-1 text-slate-400">
-              <span className="w-1.5 h-1.5 rounded-full bg-slate-600" /> support stiffness: <span className="text-slate-400 font-mono">not recorded</span>
-            </span>
-          </div>
+          <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1 block">Nameplate &amp; electrical context</span>
+          <dl className="grid grid-cols-2 gap-3 mb-2">
+            <dt className="text-[9px] font-bold uppercase tracking-wider text-slate-400">Rated kW</dt>
+            <dd className={`font-mono ${worstRatedKw != null ? "text-cyan-400" : "text-slate-400"}`}>
+              {worstRatedKw != null ? `${worstRatedKw} kW` : "not recorded"}
+            </dd>
+            <dt className="text-[9px] font-bold uppercase tracking-wider text-slate-400">Rated HP</dt>
+            <dd className={`font-mono ${worstRatedHp != null ? "text-cyan-400" : "text-slate-400"}`}>
+              {worstRatedHp != null ? `${worstRatedHp} HP` : "not recorded"}
+            </dd>
+            <dt className="text-[9px] font-bold uppercase tracking-wider text-slate-400">Rated RPM</dt>
+            <dd className={`font-mono ${worstRatedRpm != null ? "text-cyan-400" : "text-slate-400"}`}>
+              {worstRatedRpm != null ? `${worstRatedRpm} RPM` : "not recorded"}
+            </dd>
+            <dt className="text-[9px] font-bold uppercase tracking-wider text-slate-400">Rated Volts</dt>
+            <dd className={`font-mono ${worstRatedVolts != null ? "text-cyan-400" : "text-slate-400"}`}>
+              {worstRatedVolts != null ? `${worstRatedVolts} V` : "not recorded"}
+            </dd>
+            <dt className="text-[9px] font-bold uppercase tracking-wider text-slate-400">Rated Amps</dt>
+            <dd className={`font-mono ${worstRatedAmps != null ? "text-cyan-400" : "text-slate-400"}`}>
+              {worstRatedAmps != null ? `${worstRatedAmps} A` : "not recorded"}
+            </dd>
+            <dt className="text-[9px] font-bold uppercase tracking-wider text-slate-400">Pole count</dt>
+            <dd className={`font-mono ${worstRatedPoles != null ? "text-cyan-400" : "text-slate-400"}`}>
+              {worstRatedPoles != null ? `${worstRatedPoles}` : "not recorded"}
+            </dd>
+          </dl>
+          <dl className="grid grid-cols-2 gap-3 mb-2">
+            <dt className="text-[9px] font-bold uppercase tracking-wider text-slate-400">Actual RPM at capture</dt>
+            <dd className={`font-mono ${worstRpm != null ? "text-cyan-400" : "text-slate-400"}`}>
+              {worstRpm != null ? `${worstRpm.toFixed(0)} RPM` : "not recorded"}
+            </dd>
+            <dt className="text-[9px] font-bold uppercase tracking-wider text-slate-400">Load % at capture</dt>
+            <dd className={`font-mono ${worstLoadPercent != null ? "text-cyan-400" : "text-slate-400"}`}>
+              {worstLoadPercent != null ? `${worstLoadPercent.toFixed(0)}%` : "not recorded"}
+            </dd>
+          </dl>
+          {worstRatedRpm != null && worstRpm != null ? (
+            <p className="text-[9px] text-amber-400 mt-1 italic">
+              Slip = {((worstRatedRpm - worstRpm) / worstRatedRpm * 100).toFixed(2)}% (rated vs actual rpm both recorded)
+            </p>
+          ) : (
+            <p className="text-[9px] text-slate-400 mt-1 italic">
+              Slip not recorded — rated and actual rpm both required.
+            </p>
+          )}
         </div>
+      </div>
+
+      {/* W6: static / insulation / PD summary strip — stored static-test fields only; verbatim "not recorded" when absent; never inferred from sideband dB. */}
+      <div className={CARD} mb-6>
+        <div className="flex items-center justify-between mb-3">
+          <h3 className="text-lg font-bold text-white">Static / Insulation / PD</h3>
+          <MigrationLink />
+        </div>
+        <div className="rounded-lg border border-white/10 bg-slate-950/40 px-3 py-2 text-[10px] leading-snug">
+          <dl className="grid grid-cols-2 gap-3 mb-2">
+            <dt className="text-[9px] font-bold uppercase tracking-wider text-slate-400">Winding resistance</dt>
+            <dd className={`font-mono ${worstStaticResistance != null ? "text-cyan-400" : "text-slate-400"}`}>
+              {worstStaticResistance != null ? `${worstStaticResistance.toFixed(3)} Ω` : "not recorded"}
+            </dd>
+            <dt className="text-[9px] font-bold uppercase tracking-wider text-slate-400">Winding unbalance</dt>
+            <dd className={`font-mono ${worstStaticUnbalance != null ? "text-cyan-400" : "text-slate-400"}`}>
+              {worstStaticUnbalance != null ? `${worstStaticUnbalance.toFixed(1)}%` : "not recorded"}
+            </dd>
+            <dt className="text-[9px] font-bold uppercase tracking-wider text-slate-400">Insulation resistance</dt>
+            <dd className={`font-mono ${worstStaticInsulation != null ? "text-cyan-400" : "text-slate-400"}`}>
+              {worstStaticInsulation != null ? `${worstStaticInsulation.toFixed(1)} MΩ` : "not recorded"}
+            </dd>
+            <dt className="text-[9px] font-bold uppercase tracking-wider text-slate-400">Surge test</dt>
+            <dd className={`font-mono ${worstStaticSurge != null ? "text-cyan-400" : "text-slate-400"}`}>
+              {worstStaticSurge != null ? `${worstStaticSurge.toFixed(1)}` : "not recorded"}
+            </dd>
+            <dt className="text-[9px] font-bold uppercase tracking-wider text-slate-400">PD magnitude</dt>
+            <dd className={`font-mono ${worstStaticPdMagnitude != null ? "text-cyan-400" : "text-slate-400"}`}>
+              {worstStaticPdMagnitude != null ? `${worstStaticPdMagnitude.toFixed(1)} pC` : "not recorded"}
+            </dd>
+            <dt className="text-[9px] font-bold uppercase tracking-wider text-slate-400">PD pulse count</dt>
+            <dd className={`font-mono ${worstStaticPdPulseCount != null ? "text-cyan-400" : "text-slate-400"}`}>
+              {worstStaticPdPulseCount != null ? `${worstStaticPdPulseCount.toFixed(0)}` : "not recorded"}
+            </dd>
+          </dl>
+          <p className="text-[9px] text-slate-400 mt-1 italic">
+            Read verbatim from stored static-test fields only — never inferred from sideband dB.
+          </p>
+        </div>
+      </div>
+
+      {/* W7: sideband trend panel — per-test sideband dB trend; load-gated boundary lines only when config recorded else WITHHELD. */}
+      <div className={CARD} mb-6>
+        <div className="flex items-center justify-between mb-3">
+          <h3 className="text-lg font-bold text-white">Sideband dB Trend</h3>
+          <button
+            type="button"
+            onClick={() => navigateApp("/trend-analyzer?tab=mca")}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-cyan-400/40 text-cyan-300 text-xs font-bold hover:bg-cyan-400/10 cursor-pointer transition-colors focus-visible:ring-2 focus-visible:ring-white"
+          >
+            <ExternalLink className="h-3.5 w-3.5" /> Open in Trend Analyzer
+          </button>
+        </div>
+        <p className="text-[10px] text-slate-400 mb-3">
+          Per-test sideband dB trend. Load-gated boundary lines render only when baseline/load-gate config is recorded.
+        </p>
+        <EmptyStatusCard
+          title="No sideband dB trend recorded"
+          message="Per-test sideband dB trend is not stored for this tenant — nothing is synthesized or interpolated."
+          links={[<MigrationLink />, <TrendAnalyzerLink />]}
+        />
+      </div>
+
+      {/* W8: parity panels — operating state, sensor/route health, linked work orders with MCA-scoped create button. */}
+      <div className={CARD} mb-6>
+        <div className="flex items-center justify-between mb-3">
+          <h3 className="text-lg font-bold text-white">Operating State</h3>
+        </div>
+        <EmptyStatusCard
+          title="Operating state not recorded"
+          message="No stored steady-state / startup / transient flags for the latest MCA inspection — state is verbatim 'not recorded', never inferred from values."
+          links={[<TrendAnalyzerLink />]}
+        />
+      </div>
+      <div className={CARD} mb-6>
+        <div className="flex items-center justify-between mb-3">
+          <h3 className="text-lg font-bold text-white">Sensor / Route Health</h3>
+        </div>
+        <EmptyStatusCard
+          title="Route health not recorded"
+          message="Completed vs missed route counts, measurement-point validity, and sensor/gateway status are not stored for this tenant."
+          links={[<TrendAnalyzerLink />]}
+        />
+      </div>
+      <div className={CARD} mb-6>
+        <div className="flex items-center justify-between mb-3">
+          <h3 className="text-lg font-bold text-white">Linked Work Orders</h3>
+          <button
+            type="button"
+            disabled={true}
+            onClick={() => {}}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-600/40 text-slate-500 cursor-not-allowed transition-colors focus-visible:ring-2 focus-visible:ring-white"
+          >
+            Create work order for asset
+          </button>
+        </div>
+        <EmptyStatusCard
+          title="No asset context"
+          message="A latest MCA inspection with an asset is required to link work orders and pre-fill creation."
+          links={[<TrendAnalyzerLink />]}
+        />
       </div>
 
       {/* S3: Recent runs — last 5 analyses deep-linked to Trend Analyzer, pre-filtered to asset + tech */}

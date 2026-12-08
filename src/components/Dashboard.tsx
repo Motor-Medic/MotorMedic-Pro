@@ -36,6 +36,30 @@ interface AssetHealthScore {
   rpm?: number | null;
   /** Raw stored MCA load percent at capture. */
   loadPercent?: number | null;
+  /** Nameplate: rated kW (null when not recorded). */
+  nameplateKw?: number | null;
+  /** Nameplate: rated HP (null when not recorded). */
+  nameplateHp?: number | null;
+  /** Nameplate: rated RPM (null when not recorded). */
+  nameplateRpm?: number | null;
+  /** Nameplate: rated volts (null when not recorded). */
+  nameplateVolts?: number | null;
+  /** Nameplate: rated amps (null when not recorded). */
+  nameplateAmps?: number | null;
+  /** Nameplate: pole count (null when not recorded). */
+  nameplatePoles?: number | null;
+  /** Static: winding resistance (null when not recorded). */
+  staticWindingResistance?: number | null;
+  /** Static: winding unbalance % (null when not recorded). */
+  staticWindingUnbalance?: number | null;
+  /** Static: insulation resistance (null when not recorded). */
+  staticInsulation?: number | null;
+  /** Static: surge test (null when not recorded). */
+  staticSurge?: number | null;
+  /** Static: PD magnitude (null when not recorded). */
+  staticPdMagnitude?: number | null;
+  /** Static: PD pulse count (null when not recorded). */
+  staticPdPulseCount?: number | null;
 }
 
 interface FleetAggregates {
@@ -192,6 +216,41 @@ export type DashboardPayload = {
     dueDate: string | null;
     recommended: boolean;
   }>;
+
+  /** W4: latest stored MCA current spectrum (FFT bins) for the spectrum + marker
+   *  panel. Stored only — never synthesized from sideband dB.
+   *  Absent → honest empty card; peaks unlabeled + WITHHELD when kinematic/electrical
+   *  specs are not recorded. */
+  mcaSpectrumBins?: Array<{ frequency: number; amplitude: number | null; label: string | null }>;
+  /** W7: per-test sideband dB trend points. Stored only — never synthesized. */
+  mcaTrendSeries?: Array<{ runId: string; timestamp: string | null; sidebandDb: number | null; loadPercent: number | null }>;
+  /** W8 operating-state strip source (stored flags only). */
+  mcaOperatingState?: {
+    operatingState: string | null;
+    loadFactorPercent: number | null;
+    rpm: number | null;
+    rpmSource: string | null;
+    loadGateContext: string | null;
+  };
+  /** W8 sensor/route health strip source. Absent → verbatim "not recorded". */
+  mcaRouteHealth?: {
+    completedRoutes: number | null;
+    missedRoutes: number | null;
+    measurementPointValidity: string | null;
+    sensorStatus: string | null;
+    gatewayStatus: string | null;
+  };
+  /** W8 linked work orders joined by asset. Absent → honest empty. */
+  mcaWorkOrders?: Array<{
+    workOrderId: string;
+    assetId: string;
+    status: string;
+    dueDate: string | null;
+    recommended: boolean;
+  }>;
+  /** W1: sideband dB baseline/load-gate config recorded? Gates tier boundaries;
+   *  when false, tier boundaries are WITHHELD + default-score badge. */
+  mcaConfigRecorded?: boolean;
 
   /** H8/H4: latest stored thermography inspection record. Stored only — never
    *  inferred. Absent → honest empty card / verbatim "not recorded". */

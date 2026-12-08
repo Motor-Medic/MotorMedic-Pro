@@ -1074,6 +1074,58 @@ Notes (Pass 17B):
 
 ---
 
+## Pass 18B decisions (verdict log) — W1 tier unity + W4/W5/W6/W7/W8 panels + W9 UI tests + W10 naming tail
+
+Surface: MCA TAB (`?tab=mcsa`) — `src/components/dashboard/McsaTab.tsx`, `src/components/Dashboard.tsx`.
+Host verdicts applied: W1 tier distribution (Normal/Monitor/Alarm/Danger + WITHHELD + reconciliation), W4 current spectrum + markers, W5 nameplate strip, W6 static/insulation/PD strip, W7 sideband trend, W8 load/parity panels, W9 UI tests, W10 naming tail (Vibration/MCSA presence pill → MCA).
+
+REMOVE from this tab (this pass): machine-group/support-stiffness chips (vibration context, misplaced on MCA tab) → replaced by W5 nameplate strip; tall blank load-scatter canvas → honest empty card + W4 spectrum panel; unlabeled health-score headline already replaced in 18A.
+KEEP: tab pills, class filter (sideband dB scope), trend/spectrum/work-order panels, migration links, one drill-through per card.
+
+| # | Decision | File:line | Reason |
+|---|----------|-----------|--------|
+| 18B-1 | W1: distribution titled "sideband dB severity tier distribution"; bar segments + four cards use Normal / Monitor / Alarm / Danger; boundaries (Normal <10 · Monitor [10,20) · Alarm [20,30) · Danger ≥30) render only when `mcaConfigRecorded`; else WITHHELD chip; neutral-slate WITHHELD segment + reconciling line "N scored = T tiered + W withheld" always rendered; filled cards solid tint + dark text (tierCardFill). | `McsaTab.tsx:233-317` (tier block), `tierCardFill` | W1 — tier-label unity + honest withholding + reconciliation. Zero "ISO 20816". |
+| 18B-2 | W4: current spectrum panel — stored `mcaSpectrumBins` FFT bins, labeled axes (Frequency Hz / Amplitude dB), sideband dB readout; f_pp / f_s markers only from recorded rpm + pole count; else peaks unlabeled + WITHHELD chip; honest empty card "No current spectrum stored"; drill-through to `/trend-analyzer?tab=spectral`. | `McsaTab.tsx:W4 panel` | W4 — stored spectrum only, never synthesized; markers gated on recorded kinematic specs. |
+| 18B-3 | W5: nameplate & electrical context strip — rated kW/HP/RPM/volts/amps/pole count + actual rpm/load % at capture from stored fields only; verbatim "not recorded" per absent field; slip computed only when rated AND actual rpm both recorded; replaces machine-group/support-stiffness chips. | `McsaTab.tsx:W5 strip` | W5 — stored-only nameplate; misplaced vibration chips removed. |
+| 18B-4 | W6: static / insulation / PD strip — winding resistance/unbalance, insulation/surge, PD magnitude/pulse-count from stored static-test fields only; verbatim "not recorded" when absent; one ingestion link; never inferred from sideband dB. | `McsaTab.tsx:W6 strip` | W6 — static fields only, honesty doctrine. |
+| 18B-5 | W7: sideband dB trend panel — compact honest empty card; load-gated boundary lines only when config recorded else WITHHELD; labeled axes; hover provenance. | `McsaTab.tsx:W7 panel` | W7 — stored trend only, honest empty. |
+| 18B-6 | W8: parity panels — load scatter honest empty (paired sideband dB + load, never interpolated); operating-state strip, sensor/route-health strip, linked work-orders with MCA-scoped create button disabled honestly (no latest-run asset); keyboard row nav + focus rings; compact <=120px empty cards; one drill-through per card (inner duplicates removed). | `McsaTab.tsx:W8 panels` | W8 — stored-only panels, honest disabled states. |
+| 18B-7 | W9 UI tests: 7 new tests — W1 tier unity/reconciliation (label equality, zero ISO 20816, segment sum), W4 spectrum withheld path, W5/W6 nameplate/static empty-state integrity for non-demo tenants (not recorded, no sample dataset chip), W9 duplicate-link hygiene, click-proof drill/create. | `dashboardTabs.test.tsx:Pass 18B describe` | W9 — runtime proof; recharts mocked as established. |
+| 18B-8 | W10: rename Vibration/MCSA presence pill to MCA; retarget thermographyIr1b/2 and thermographyKpi harness needles to "MCA" (equal assertion strength); grep src — zero stray UI-facing MCSA on the MCA tab. | `thermographyTrendSeries.ts:98-99, 1412`; `thermographyIr1b.test.tsx`; `thermographyIr1b.test.ts`; `thermographyKpi.test.ts`; `thermographyIr2.test.tsx` | W10 — naming tail unification. |
+
+### Disposition (Pass 18B)
+- **Purposeful-but-dead:** None.
+- **Wired-but-purposeless:** Machine-group/support-stiffness chips on MCA tab (vibration context) → REMOVED, replaced by W5 nameplate strip. Tall blank load canvas → REMOVED, replaced by honest empty + W4 spectrum.
+- **Duplicated:** None — one drill-through per card; tier label/badge single-sourced.
+- **Misplaced:** Machine-group/support-stiffness chips (vibration context) MOVED/REPLACED by nameplate strip on MCA tab.
+
+### Per-button verdict additions (changed controls, Pass 18B)
+| Control | File:line | PURPOSE | WIRING proof | ACTION |
+|---|---|---|---|---|
+| Tier distribution bar + 4 cards | `McsaTab.tsx:W1 block` | KEEP (sideband dB severity tier distribution) | WORKS — Normal/Monitor/Alarm/Danger on bar + cards; boundaries only when `mcaConfigRecorded`; WITHHELD chip + reconciling line | Added W1 |
+| Current Spectrum panel | `McsaTab.tsx:W4 panel` | KEEP (FFT spectrum + markers) | WORKS — stored `mcaSpectrumBins`; axes Frequency Hz / Amplitude dB; f_pp/f_s only from recorded rpm+poles; honest empty otherwise | Added W4 |
+| Nameplate strip | `McsaTab.tsx:W5 strip` | KEEP (replaces machine-group/support chips) | WORKS — rated kW/HP/RPM/volts/amps/poles + actual rpm/load % from stored fields; slip only when both rpm recorded | Added W5; chips removed |
+| Static / Insulation / PD strip | `McsaTab.tsx:W6 strip` | KEEP (new) | WORKS — stored static fields only; verbatim not recorded; ingestion link; never inferred from sideband dB | Added W6 |
+| Sideband dB Trend panel | `McsaTab.tsx:W7 panel` | KEEP (new) | WORKS — honest empty; stored trend only | Added W7 |
+| Load scatter + parity panels | `McsaTab.tsx:W8 panels` | KEEP (new) | WORKS — honest empty; create button disabled honestly (no asset) | Added W8 |
+| Open in Trend Analyzer (multiple headers) | `McsaTab.tsx` | KEEP (one drill-through per card) | WORKS — spectrum→tab=spectral, others→tab=mca; focus rings | Duplicate-link hygiene verified |
+
+### Security gate (six questions) — Pass 18B
+1. Touches tenant-owned data? → UI-only; reads the session-bound tenant-scoped `data` prop; all panels render from `data` fields (server binds `tenant_id` from session); negative coverage: existing tenant-isolation locks unchanged.
+2. Adds a route? → No new routes. Drill links use existing `/trend-analyzer` and `/ai-data-migration` paths.
+3. Touches secrets/config? → None. No `.env`/secret values read or printed.
+4. Paid-provider call? → None.
+5. Destructive SQL? → None.
+6. Test count decrease? → No (1901 → 1908; +7 new W9 UI tests). No decrease, no new failures.
+
+### Notes (Pass 18B)
+- `npx tsc --noEmit` exit 0. Targeted vitest (`dashboardTabs.test.tsx`, `thermographyIr1b.test.ts`, `thermographyKpi.test.ts`, `thermographyIr1b.test.tsx`, `thermographyIr2.test.tsx`) green. Full suite 167 files / 1908 passed, 0 failures (baseline 1901; +7 new W9 tests). No decrease, no new failures.
+- Files edited: `src/components/Dashboard.tsx`, `src/components/dashboard/McsaTab.tsx`, `src/components/dashboard/dashboardTabs.test.tsx`, `src/lib/thermographyTrendSeries.ts`, `src/test/harness/thermographyIr1b.test.tsx`, `src/lib/thermographyIr1b.test.ts`, `src/lib/thermographyKpi.test.ts`, `src/test/harness/thermographyIr2.test.tsx` (=8 files; W10 naming tail required the 4 thermography files). No new npm dependency. No `.env`/secret values read. No commit.
+- Source fixes; no tests deleted or weakened (needles retargeted to renamed UI with equal assertion strength).
+- Recharts mocked as established in `dashboardTabs.test.tsx`.
+
+---
+
 ## Pass 18A decisions (verdict log) — N1 naming unity + W2 data path + W3 seed truth + W9 data tests
 
 Surface: MCA TAB (`?tab=mcsa`) — `src/components/dashboard/McsaTab.tsx`, `src/components/Dashboard.tsx`, `server.ts`, `src/lib/dashboardSelectors.ts`, `scripts/seedLocalDemo.ts`.

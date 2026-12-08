@@ -502,7 +502,7 @@ describe("SLICE-W phase-current schema verdict", () => {
     expect(phaseBlock).not.toMatch(/phase[-_ ]imbalance/i);
     // Cross-technology thermal <-> vibration fusion stays killed.
     expect(phaseBlock).not.toMatch(
-      /BPFO|BPFI|loose connection correlates|impacts\/sec|MCSA|vibration/i
+      /BPFO|BPFI|loose connection correlates|impacts\/sec|MCA|vibration/i
     );
   });
 });

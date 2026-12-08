@@ -174,14 +174,14 @@ describe("Dashboard tab wiring (Pass 3B)", () => {
         { name: "Vibration Analysis", pct: 114, detail: "5 / 5 assets · Route Coverage" },
         { name: "Oil / Lubrication Analysis", pct: 60, detail: "3 / 5 assets · Sample Coverage" },
         { name: "Infrared Thermography", pct: 0, detail: "0 / 5 assets · Inspection Coverage" },
-        { name: "Motor Current (MCSA)", pct: 40, detail: "2 / 5 assets · Monitoring Coverage" },
+        { name: "Motor Current (MCA)", pct: 40, detail: "2 / 5 assets · Monitoring Coverage" },
         { name: "Ultrasound", pct: 20, detail: "1 / 5 assets · Inspection Coverage" }
       ],
       techLanes: [
         { key: "vibration", name: "Vibration Analysis", unit: "mm/s RMS", n: 5, total: 5, worstValue: 82, worstAssetTag: "P-101", lastRecorded: "2026-11-01T10:00:00Z", provenance: "manual" },
         { key: "oil", name: "Oil / Lubrication Analysis", unit: "wear ppm", n: 3, total: 5, worstValue: null, worstAssetTag: null, lastRecorded: null, provenance: null },
         { key: "thermography", name: "Infrared Thermography", unit: "ΔT °C", n: 0, total: 5, worstValue: null, worstAssetTag: null, lastRecorded: null, provenance: null },
-        { key: "mca", name: "Motor Current (MCSA)", unit: "sideband dB", n: 2, total: 5, worstValue: null, worstAssetTag: null, lastRecorded: null, provenance: null },
+        { key: "mca", name: "Motor Current (MCA)", unit: "sideband dB", n: 2, total: 5, worstValue: null, worstAssetTag: null, lastRecorded: null, provenance: null },
         { key: "ultrasound", name: "Ultrasound", unit: "dBµV", n: 1, total: 5, worstValue: null, worstAssetTag: null, lastRecorded: null, provenance: null }
       ]
     });
@@ -2090,7 +2090,7 @@ describe("Pass 18A — MCA data path + naming unity + W9 data tests", () => {
     renderTabMca(mcaLabelPayload());
     await waitFor(() => expect(screen.getByText(/Recent MCA Runs/)).toBeTruthy());
     expect(screen.getByText(/Rotor bar degradation/)).toBeTruthy();
-    expect(screen.getByText(/Winding unbalance/)).toBeTruthy();
+    expect(screen.getAllByText(/Winding unbalance/).length).toBeGreaterThan(0);
     expect(screen.queryByText(/Vibration overall/)).toBeNull();
   });
 
@@ -2121,14 +2121,143 @@ describe("Pass 18A — MCA data path + naming unity + W9 data tests", () => {
     expect(screen.queryByText(/sample dataset/i)).toBeNull();
   });
 
-  it("W9: click-proof drill-through — Open in Trend Analyzer navigates to ?tab=mca; row click deep-links to asset", async () => {
+  it("W9: click-proof drill-through — Open in Trend Analyzer navigates to /trend-analyzer; row click deep-links to MCA asset", async () => {
     renderTabMca(mcaLabelPayload());
     await waitFor(() => expect(screen.getAllByText(/Open in Trend Analyzer/).length).toBeGreaterThan(0));
     fireEvent.click(screen.getAllByText(/Open in Trend Analyzer/)[0]);
     await waitFor(() => expect(window.location.pathname).toBe("/trend-analyzer"));
-    expect(window.location.search).toContain("tab=mca");
-    // row click deep-links to the asset (run-list asset id drives the drill-through)
+    // row click deep-links to the MCA asset (tab=mca + asset=)
     fireEvent.click(screen.getByText(/m-1/));
+    await waitFor(() => expect(window.location.search).toContain("tab=mca"));
     await waitFor(() => expect(window.location.search).toContain("asset=m-1"));
+  });
+});
+
+describe("Pass 18B — W9 MCA UI tests (tier, spectrum, nameplate, static, duplicate links)", () => {
+  const fetchMock = vi.fn();
+  function jsonResponse(data: unknown): Response {
+    return new Response(JSON.stringify(data), { status: 200, headers: { "content-type": "application/json" } });
+  }
+  function renderTabMca(payload: DashboardPayload) {
+    fetchMock.mockImplementationOnce(async () => jsonResponse(payload));
+    history.pushState({}, "", "?tab=mcsa");
+    return render(
+      <Dashboard companyId={1} onNavigate={() => {}} onStartQuickAnalysis={() => {}} onAddAsset={() => {}} initialData={payload} initialLoading={false} />
+    );
+  }
+  beforeEach(() => {
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.startsWith("/api/dashboard")) return jsonResponse(makePayload());
+      return jsonResponse({});
+    });
+    vi.stubGlobal("fetch", fetchMock);
+  });
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+    history.pushState({}, "", "/");
+  });
+
+  function mcaUiPayload(): DashboardPayload {
+    return makePayload({
+      demoSeeded: true,
+      assetHealthScores: [
+        { assetId: "m-1", assetName: "Motor-1", healthScore: 82, scoreComponents: "mca 70 sidebandDb 12.5", criticality: "A", sidebandDb: 12.5, rpm: 1780, loadPercent: 80, nameplateKw: 7.5, nameplateHp: 10, nameplateRpm: 1780, nameplateVolts: 480, nameplateAmps: 9, nameplatePoles: 4 },
+        { assetId: "m-2", assetName: "Motor-2", healthScore: 55, scoreComponents: "mca 40", criticality: "BC", sidebandDb: null, rpm: null, loadPercent: null },
+        { assetId: "m-3", assetName: "Motor-3", healthScore: 30, scoreComponents: "mca 25 sidebandDb 28.0", criticality: "A", sidebandDb: 28.0, rpm: 1180, loadPercent: 60 }
+      ],
+      healthZones: { A: 1, B: 0, C: 0, D: 0 },
+      techLanes: [{ key: "mca", name: "Motor Current (MCA)", unit: "sideband dB", n: 3, total: 3, worstValue: 28, worstAssetTag: "Motor-3", lastRecorded: "2026-09-01T10:00:00Z", provenance: "sample dataset" as any }],
+      recentAnalyses: [
+        { assetId: "m-1", component: "Drive-End Bearing", healthScore: 82, primaryFault: "Rotor bar degradation", severity: "HIGH", summary: "MCA scan", timestamp: "2026-09-01T10:00:00Z", telemetryProvenance: "sample dataset" as any, sidebandDb: 12.5, rpm: 1780, loadPercent: 80, analysis_type: "mca" }
+      ],
+      mcaConfigRecorded: true,
+      mcaSpectrumBins: [
+        { frequency: 29.67, amplitude: 7.5, label: "1X" },
+        { frequency: 59.33, amplitude: 3.75, label: "f_pp" }
+      ]
+    });
+  }
+
+  function mcaUiEmptyPayload(): DashboardPayload {
+    return makePayload({
+      demoSeeded: false,
+      assetHealthScores: [
+        { assetId: "m-1", assetName: "Motor-1", healthScore: null, scoreComponents: "", criticality: null, sidebandDb: null, rpm: null, loadPercent: null },
+        { assetId: "m-2", assetName: "Motor-2", healthScore: null, scoreComponents: "", criticality: null, sidebandDb: null, rpm: null, loadPercent: null }
+      ],
+      healthZones: { A: 0, B: 0, C: 0, D: 0 },
+      techLanes: [{ key: "mca", name: "Motor Current (MCA)", unit: "sideband dB", n: 0, total: 0, worstValue: null, worstAssetTag: null, lastRecorded: null, provenance: null }],
+      recentAnalyses: []
+    });
+  }
+
+  it("W1: bar segments + four cards share Normal/Monitor/Alarm/Danger; zero ISO 20816; reconciling line", async () => {
+    const p = mcaUiPayload();
+    // give m-2 a stored sideband dB so all 3 rows are tiered
+    p.assetHealthScores![1] = { ...p.assetHealthScores![1], sidebandDb: 5.0 };
+    renderTabMca(p);
+    await waitFor(() => expect(screen.getByText(/sideband dB severity tier distribution/)).toBeTruthy());
+    expect(screen.queryByText(/ISO 20816/i)).toBeNull();
+    ["Normal", "Monitor", "Alarm", "Danger"].forEach((band) => {
+      expect(screen.getAllByText(band).length).toBeGreaterThan(0);
+    });
+    const normalCard = screen.getByText("Normal").parentElement as HTMLElement;
+    expect(normalCard.className).toContain("bg-green-600");
+    expect(normalCard.className).toContain("text-slate-900");
+    expect(screen.getByText(/3 scored = 3 tiered \+ 0 withheld/)).toBeTruthy();
+  });
+
+  it("W1: WITHHELD chip + reconciling line when config not recorded", async () => {
+    const p = mcaUiPayload();
+    p.mcaConfigRecorded = false;
+    renderTabMca(p);
+    await waitFor(() => expect(screen.getByText(/sideband dB severity tier distribution/)).toBeTruthy());
+    expect(screen.getAllByText(/withheld/i).length).toBeGreaterThan(0);
+    // all 3 scored rows are withheld when config absent
+    expect(screen.getByText(/3 scored = 0 tiered \+ 3 withheld/)).toBeTruthy();
+  });
+
+  it("W4: spectrum panel renders sideband dB readout with stored bins", async () => {
+    renderTabMca(mcaUiPayload());
+    await waitFor(() => expect(screen.getByText(/Current Spectrum/)).toBeTruthy());
+    expect(screen.getByText(/sideband dB readout/)).toBeTruthy();
+  });
+
+  it("W4: spectrum panel honest empty card when no bins stored", async () => {
+    const p = mcaUiPayload();
+    p.mcaSpectrumBins = [];
+    renderTabMca(p);
+    await waitFor(() => expect(screen.getByText(/No current spectrum stored/)).toBeTruthy());
+  });
+
+  it("W5: nameplate strip reads stored fields only; verbatim not recorded when absent", async () => {
+    renderTabMca(mcaUiPayload());
+    await waitFor(() => expect(screen.getByText(/Nameplate & electrical context/)).toBeTruthy());
+    expect(screen.getByText(/7\.5 kW/)).toBeTruthy();
+    expect(screen.getByText(/10 HP/)).toBeTruthy();
+    expect(screen.getByText(/480 V/)).toBeTruthy();
+    expect(screen.getByText(/9 A/)).toBeTruthy();
+    expect(screen.getByText(/Slip =/)).toBeTruthy();
+  });
+
+  it("W5/W6: nameplate + static not recorded for absent fields; no sample dataset chip on non-demo", async () => {
+    renderTabMca(mcaUiEmptyPayload());
+    await waitFor(() => expect(screen.getByText(/Nameplate & electrical context/)).toBeTruthy());
+    expect(screen.getByText(/Static \/ Insulation \/ PD/)).toBeTruthy();
+    expect(screen.getAllByText(/not recorded/i).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/sample dataset/i)).toBeNull();
+  });
+
+  it("W9: duplicate-link hygiene — one Open in Trend Analyzer per header; no inner duplicates in empty cards", async () => {
+    renderTabMca(mcaUiEmptyPayload());
+    await waitFor(() => expect(screen.getAllByText(/Open in Trend Analyzer/).length).toBeGreaterThan(0));
+    const buttons = screen.getAllByText(/Open in Trend Analyzer/);
+    expect(buttons.length).toBeGreaterThanOrEqual(1);
+    // every header button is a drill-through to /trend-analyzer
+    fireEvent.click(buttons[0]);
+    await waitFor(() => expect(window.location.pathname).toBe("/trend-analyzer"));
+    expect(screen.getAllByText(/Automated Data Migration/).length).toBeGreaterThan(0);
   });
 });

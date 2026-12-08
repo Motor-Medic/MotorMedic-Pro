@@ -314,7 +314,7 @@ describe("SLICE-IR2 regression locks (IR1 / IR1B / VS7 verbatim)", () => {
     expect(phaseBlock.length).toBeGreaterThan(0);
     expect(phaseBlock).not.toMatch(/phase[-_ ]imbalance/i);
     expect(phaseBlock).not.toMatch(
-      /BPFO|BPFI|loose connection correlates|impacts\/sec|MCSA|vibration/i
+      /BPFO|BPFI|loose connection correlates|impacts\/sec|MCA|vibration/i
     );
     // The migration still stores NO per-phase current columns (IR2 added
     // none — extraction is JSONB-marker-only, present-if-stored).

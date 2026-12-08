@@ -96,7 +96,7 @@ export const THERMO_DT_TREND_SINGLE_DATE =
  * does, this honest empty state renders instead of any inferred linkage.
  */
 export const THERMO_MULTI_TECH_NO_CONCURRENT =
-  "No concurrent Vibration / MCSA runs in this window";
+  "No concurrent Vibration / MCA runs in this window";
 
 /** SLICE-IR1B — pill affordance linking to the dedicated fusion surface. */
 export const THERMO_MULTI_TECH_LINK_LABEL = "Open Multi-Tech Fusion";
@@ -1409,7 +1409,7 @@ export function thermoCrossTechPillLabel(
   if (presence.vibration <= 0 && presence.mca <= 0) {
     return THERMO_MULTI_TECH_NO_CONCURRENT;
   }
-  return `Concurrent runs in this window — Vibration: ${presence.vibration} · MCSA: ${presence.mca}`;
+  return `Concurrent runs in this window — Vibration: ${presence.vibration} · MCA: ${presence.mca}`;
 }
 
 /* ------------------------------------------------------------------ */
