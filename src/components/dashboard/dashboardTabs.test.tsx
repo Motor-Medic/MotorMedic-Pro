@@ -2,6 +2,29 @@
 import React from "react";
 import { render, screen, fireEvent, cleanup, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+// ResponsiveContainer relies on ResizeObserver, unavailable in jsdom; mock it
+// to pass children through so Recharts charts render for axis-title assertions.
+vi.mock("recharts", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("recharts")>();
+  const React = (await import("react")).default;
+  return {
+    ...actual,
+    ResponsiveContainer: ({ children }: { children: React.ReactNode }) => children,
+    Label: ({ value }: { value: string }) => React.createElement("div", null, String(value)),
+    XAxis: ({ children }: { children: React.ReactNode }) => children,
+    YAxis: ({ children }: { children: React.ReactNode }) => children,
+    ScatterChart: ({ children }: { children: React.ReactNode }) =>
+      React.createElement("div", null, children),
+    Scatter: () => null,
+    CartesianGrid: () => null,
+    Tooltip: () => null,
+    LineChart: ({ children }: { children: React.ReactNode }) =>
+      React.createElement("div", null, children),
+    Line: () => null
+  };
+});
+
 import Dashboard from "../Dashboard";
 import { type DashboardPayload } from "../Dashboard";
 import {
@@ -1166,5 +1189,158 @@ describe("Pass 10A — P1-P4 vibration tab panels", () => {
     await waitFor(() => expect(window.location.pathname).toBe("/trend-analyzer"));
     expect(window.location.search).toContain("tab=vibration");
     expect(window.location.search).toContain("asset=a-1");
+  });
+});
+
+describe("Pass 12 — Vibration Tab integrity (E1-E4)", () => {
+  const fetchMock = vi.fn();
+
+  function jsonResponse(data: unknown): Response {
+    return new Response(JSON.stringify(data), {
+      status: 200,
+      headers: { "content-type": "application/json" }
+    });
+  }
+
+  function renderVibration(payload: DashboardPayload) {
+    fetchMock.mockImplementationOnce(async () => jsonResponse(payload));
+    history.pushState({}, "", "?tab=vibration");
+    return render(
+      <Dashboard
+        companyId={1}
+        onNavigate={() => {}}
+        onStartQuickAnalysis={() => {}}
+        onAddAsset={() => {}}
+        initialData={payload}
+        initialLoading={false}
+      />
+    );
+  }
+
+  beforeEach(() => {
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.startsWith("/api/dashboard")) {
+        return jsonResponse(makePayload());
+      }
+      return jsonResponse({});
+    });
+    vi.stubGlobal("fetch", fetchMock);
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+    history.pushState({}, "", "/");
+  });
+
+  function measuredVibrationPayload(): DashboardPayload {
+    return makePayload({
+      demoSeeded: true,
+      assetHealthScores: [
+        {
+          assetId: "a-1",
+          assetName: "Pump-1",
+          healthScore: 82,
+          scoreComponents: "overall 8.0",
+          criticality: "A"
+        }
+      ],
+      healthZones: { A: 0, B: 0, C: 0, D: 0 },
+      techLanes: [
+        { key: "vibration", name: "Vibration Analysis", unit: "mm/s RMS", n: 1, total: 1, worstValue: 82, worstAssetTag: "TAG-P101A", lastRecorded: "2026-09-01T10:00:00Z", provenance: "manual" }
+      ],
+      vibrationTrendSeries: [
+        { runId: "run-1", assetId: "a-1", timestamp: "2026-09-01T10:00:00Z", overallVelocityMmS: 8.0, envelopeEnergyG: 0.12 },
+        { runId: "run-2", assetId: "a-1", timestamp: "2026-08-15T10:00:00Z", overallVelocityMmS: 7.5, envelopeEnergyG: 0.10 }
+      ]
+    });
+  }
+
+  it("E2: worst-assets table renders Health, Operating State, Last Recorded, Provenance as separate th nodes", async () => {
+    renderVibration(measuredVibrationPayload());
+    await waitFor(() => expect(screen.getByText(/ISO 20816, mm\/s RMS/)).toBeTruthy());
+    await waitFor(() => expect(screen.getByText(/Pump-1/)).toBeTruthy());
+
+    const headers = document.querySelectorAll("th");
+    const headerLabels = Array.from(headers).map((th) => th.textContent!.trim());
+    // Four labels each render as their own th node (never merged).
+    expect(headerLabels).toContain("Health");
+    expect(headerLabels).toContain("Operating State");
+    expect(headerLabels).toContain("Last Recorded");
+    expect(headerLabels).toContain("Provenance");
+    // Horizontal padding applied to each of the four headers.
+    const findTh = (label: string) => Array.from(headers).find((th) => th.textContent === label);
+    expect(findTh("Health")!.classList.contains("px-3")).toBe(true);
+    expect(findTh("Operating State")!.classList.contains("px-3")).toBe(true);
+    expect(findTh("Last Recorded")!.classList.contains("px-3")).toBe(true);
+    expect(findTh("Provenance")!.classList.contains("px-3")).toBe(true);
+  });
+
+  it("E3: scatter chart renders visible axis titles with units", async () => {
+    renderVibration(measuredVibrationPayload());
+    await waitFor(() => expect(screen.getByText(/ISO 20816, mm\/s RMS/)).toBeTruthy());
+    await waitFor(() => expect(screen.getByText(/Pump-1/)).toBeTruthy());
+
+    // Axis titles visible in the DOM (not only on hover tooltips).
+    expect(screen.getAllByText("Overall Velocity (mm/s RMS)").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Production Load (%)").length).toBeGreaterThan(0);
+  });
+
+  it("E4: Trend cell renders SVG sparkline for asset with trend series", async () => {
+    renderVibration(measuredVibrationPayload());
+    await waitFor(() => expect(screen.getByText(/ISO 20816, mm\/s RMS/)).toBeTruthy());
+    await waitFor(() => expect(screen.getByText(/Pump-1/)).toBeTruthy());
+
+    // Per-asset trend series returns points for Pump-1 (assetId "a-1").
+    const pumpRow = screen.getByText("Pump-1").closest("tr")!;
+    expect(pumpRow).toBeTruthy();
+    const trendCell = pumpRow.querySelector("td:last-child");
+    expect(trendCell).toBeTruthy();
+    expect(trendCell!.querySelector("svg polyline")).toBeTruthy();
+    expect(trendCell!.textContent).not.toContain("not recorded");
+  });
+
+  it("E4: Trend cell renders 'not recorded' for asset without trend series", async () => {
+    const payload = makePayload({
+      demoSeeded: true,
+      assetHealthScores: [
+        {
+          assetId: "a-1",
+          assetName: "Pump-1",
+          healthScore: 82,
+          scoreComponents: "overall 8.0",
+          criticality: "A"
+        },
+        {
+          assetId: "a-2",
+          assetName: "Motor-2",
+          healthScore: 75,
+          scoreComponents: "overall 3.0",
+          criticality: "C"
+        }
+      ],
+      healthZones: { A: 0, B: 0, C: 0, D: 0 },
+      techLanes: [
+        { key: "vibration", name: "Vibration Analysis", unit: "mm/s RMS", n: 2, total: 2, worstValue: 82, worstAssetTag: "TAG-P101A", lastRecorded: "2026-09-01T10:00:00Z", provenance: "manual" }
+      ],
+      vibrationTrendSeries: [
+        { runId: "run-1", assetId: "a-1", timestamp: "2026-09-01T10:00:00Z", overallVelocityMmS: 8.0, envelopeEnergyG: 0.12 }
+      ]
+    });
+    renderVibration(payload);
+    await waitFor(() => expect(screen.getByText(/ISO 20816, mm\/s RMS/)).toBeTruthy());
+    await waitFor(() => expect(screen.getByText(/Pump-1/)).toBeTruthy());
+    expect(screen.getByText(/Motor-2/)).toBeTruthy();
+
+    // Pump-1 has trend points → SVG sparkline.
+    const pumpRow = screen.getByText("Pump-1").closest("tr")!;
+    expect(pumpRow.querySelector("td:last-child svg polyline")).toBeTruthy();
+
+    // Motor-2 has no trend series → honest "not recorded", no sparkline.
+    const motorRow = screen.getByText("Motor-2").closest("tr")!;
+    const motorTrend = motorRow.querySelector("td:last-child");
+    expect(motorTrend!.textContent).toContain("not recorded");
+    expect(motorRow.querySelector("td:last-child svg polyline")).toBeNull();
   });
 });

@@ -712,3 +712,47 @@ Surface: `?tab=vibration` (VibrationTab.tsx) + DashboardPayload type + server `G
 - `npx tsc --noEmit` exit 0. Targeted vitest 54/54 passed. Full suite 167 files / 1847 tests passed, 0 failures (baseline 1847; no change). No decrease.
 - 4 files edited: `src/components/Dashboard.tsx`, `server.ts`, `src/components/dashboard/VibrationTab.tsx`, `src/components/dashboard/dashboardTabs.test.tsx` (=4 edits, ≤6 bound). No new npm dependency. No `.env`/secret values read. No commit.
 - All edits are source fixes; no tests weakened or deleted.
+
+---
+
+## Pass 12 decisions (verdict log) — Vibration Tab integrity (E1-E4)
+
+Surface: `?tab=vibration` (VibrationTab.tsx) + DashboardPayload. Post-11B host screenshots at 7:39-7:40 AM. Proved from source; no default score verbatim, no withheld/not-recorded substitution, no fabricated measurements; tenant-scoped reads only; no role gate changes; no security middleware changes.
+
+| # | Decision | File:line | Reason |
+|---|----------|-----------|--------|
+| 12-1 | E1 single provenance sentence: deleted the static line "Machine group and support stiffness not recorded on this tenant — zones are score-derived, not measured." that rendered ABOVE the dynamic measured line (it mixed machine-group/support status into the provenance sentence). Kept ONE dynamic sentence driven by `zoneProvenanceLabel`: measured → "zones from measured overall velocity (mm/s RMS)"; fallback → "zones are score-derived, not measured (default score)". Machine-group/support status remains as its own separate chip line (threshold/action withheld panel), never mixed into the provenance sentence. | `src/components/dashboard/VibrationTab.tsx:179-182` (removed static), `VibrationTab.tsx:191-197` (dynamic fallback text) | E1 — single source of truth via `zoneProvenanceLabel` (`dashboardSelectors.ts:414-416`); honesty doctrine: provenance sentence never mixes machine-group/support status. |
+| 12-2 | E2 header separation: worst-assets table headers "Health", "Operating State", "Last Recorded", "Provenance" each have their own `<th>` with explicit label and horizontal padding (`px-3`). Verified column count equals header count equals cell count per row (9 columns). | `src/components/dashboard/VibrationTab.tsx:258-267` | E2 — separate labeled columns with spacing; no merged headers. |
+| 12-3 | E3 visible axis titles: load scatter axes render persistent axis titles with units — Y "Overall Velocity (mm/s RMS)", X "Production Load (%)" — via Recharts `<Label>` components visible without hover, in addition to existing hover value tooltips. | `src/components/dashboard/VibrationTab.tsx:1` (import `Label`), `VibrationTab.tsx:388-397` (Label on XAxis/YAxis) | E3 — axis titles visible without hover; hover tooltips retained. |
+| 12-4 | E4 sparkline proof: Trend cell renders an SVG sparkline (polyline) for assets with per-asset `vibrationTrendSeries` points; renders verbatim "not recorded" for assets without series. No code change needed (already implemented in 11B); added targeted tests asserting both paths. | `src/components/dashboard/VibrationTab.tsx:324-336` | E4 — stored series only, honest empty state; never fabricated points. |
+
+### Disposition (Pass 12)
+- **Purposeful-but-dead:** Static provenance line mixed with machine-group/support status → REMOVED (never left dead).
+- **Wired-but-purposeless:** None.
+- **Duplicated:** None.
+- **Misplaced:** None.
+
+### Per-button verdict additions (Pass 12)
+
+| Control | File:line | PURPOSE verdict | WIRING verdict | ACTION taken |
+|---|-----------|-----------------|----------------|--------------|
+| Provenance sentence (zone bar subcopy) | `VibrationTab.tsx:188-197` | KEEP (provenance disclosure) | NOW single dynamic sentence driven by `zoneProvenanceLabel`; score-derived clause only in fallback path | Updated (12-1) |
+| Static machine-group/support provenance line | `VibrationTab.tsx` (was line 180) | REMOVED | Was mixed machine-group/support into provenance sentence | Deleted (12-1) |
+| Worst-assets table headers (Health, Operating State, Last Recorded, Provenance) | `VibrationTab.tsx:258-267` | KEEP | NOW each has own `th` with `px-3` horizontal padding; separate labeled nodes | Padded (12-2) |
+| Scatter chart axis titles | `VibrationTab.tsx:388-397` | KEEP | NOW render persistent axis titles with units via Recharts `<Label>`; visible without hover | Added (12-3) |
+| Trend sparkline cell | `VibrationTab.tsx:324-336` | KEEP | SVG sparkline for assets with series; "not recorded" when no series | Tested (12-4) |
+
+### Security gate (six questions) — Pass 12
+
+1. Touches tenant-owned data? → No new data access. All reads use the tenant-scoped `data` prop (server binds `tenant_id` from session at `server.ts:9925`). Negative coverage unchanged.
+2. Adds a route? → No new routes.
+3. Touches secrets/config? → None. No `.env`/secret values read.
+4. Paid-provider call? → None.
+5. Destructive SQL? → None.
+6. Test count decrease? → No (1847 → 1851; +4 new Pass 12 tests). No decrease, no new failures.
+
+### Notes (Pass 12)
+- `npx tsc --noEmit` exit 0. Targeted vitest `dashboardTabs.test.tsx`: 44/44 passed. Full suite 167 files / 1851 tests passed, 0 failures (baseline 1847; +4). No decrease, no new failures.
+- 3 files edited: `src/components/dashboard/VibrationTab.tsx`, `src/components/dashboard/dashboardTabs.test.tsx`, `docs/PAGE_AUDIT.md` (=3 edits, ≤6 bound). No new npm dependency. No `.env`/secret values read. No commit.
+- All edits are source fixes; no tests weakened or deleted.
+- `vi.mock("recharts", ...)` added to `dashboardTabs.test.tsx` so Recharts charts render in jsdom (ResponsiveContainer/ResizeObserver unavailable); mock only passes children through and renders `Label` values as text — no production behavior change.

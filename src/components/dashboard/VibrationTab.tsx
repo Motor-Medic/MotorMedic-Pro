@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from "react";
-import { ScatterChart, Scatter, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from "recharts";
+import { ScatterChart, Scatter, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Label } from "recharts";
 import { ExternalLink } from "lucide-react";
 import { navigateApp } from "../../navigation";
 import { filterTrendByTimeRange, type TrendTimeRange } from "../../lib/vibration/trendSeries";
@@ -175,10 +175,12 @@ export default function VibrationTab({
           {scoredComponents > 0
             ? `${scoredComponents} scored components${assetFilter !== "All" ? ` · Class ${assetFilter === "Class A" ? "A (Critical)" : "B/C"}` : ""}${notClassifiable > 0 ? ` · ${notClassifiable} not classifiable — class not recorded` : ""} across ${data?.assetCount ?? 0} assets · Unit: mm/s RMS`
             : "Unit: mm/s RMS · No scored components yet."}
-          <br />
-          {totalZone > 0
-            ? `Machine group and support stiffness not recorded on this tenant — zones are score-derived, not measured.`
-            : "ISO 20816 machine group and support stiffness not recorded · No scored components yet."}
+          {totalZone > 0 ? null : (
+            <>
+              <br />
+              ISO 20816 machine group and support stiffness not recorded · No scored components yet.
+            </>
+          )}
         </p>
 
         {totalZone > 0 ? (
@@ -191,7 +193,7 @@ export default function VibrationTab({
               <span className="text-[10px] text-slate-500">
                 {zoneProv === "measured"
                   ? "zones from measured overall velocity (mm/s RMS)"
-                  : "zones from score-derived health (default score — no measured velocity stored)"}
+                  : "zones are score-derived, not measured (default score)"}
               </span>
             </div>
             {/* H4: zone bar segments carry verbatim provenance badges on the segments themselves */}
@@ -255,15 +257,15 @@ export default function VibrationTab({
               <table className="w-full text-left text-[11px]">
                 <thead>
                   <tr className="border-b border-white/10">
-                    <th className="pb-2 text-slate-400 font-semibold">Asset</th>
-                    <th className="pb-2 text-slate-400 font-semibold text-right">Overall (mm/s RMS)</th>
-                    <th className="pb-2 text-slate-400 font-semibold text-right">Crest / Peak</th>
-                    <th className="pb-2 text-slate-400 font-semibold text-right">Health</th>
-                    <th className="pb-2 text-slate-400 font-semibold text-left">Operating State</th>
-                    <th className="pb-2 text-slate-400 font-semibold">Class</th>
-                    <th className="pb-2 text-slate-400 font-semibold text-right">Last Recorded</th>
-                    <th className="pb-2 text-slate-400 font-semibold">Provenance</th>
-                    <th className="pb-2 text-slate-400 font-semibold">Trend</th>
+                    <th className="px-3 pb-2 text-slate-400 font-semibold">Asset</th>
+                    <th className="px-3 pb-2 text-slate-400 font-semibold text-right">Overall (mm/s RMS)</th>
+                    <th className="px-3 pb-2 text-slate-400 font-semibold text-right">Crest / Peak</th>
+                    <th className="px-3 pb-2 text-slate-400 font-semibold text-right">Health</th>
+                    <th className="px-3 pb-2 text-slate-400 font-semibold text-left">Operating State</th>
+                    <th className="px-3 pb-2 text-slate-400 font-semibold">Class</th>
+                    <th className="px-3 pb-2 text-slate-400 font-semibold text-right">Last Recorded</th>
+                    <th className="px-3 pb-2 text-slate-400 font-semibold">Provenance</th>
+                    <th className="px-3 pb-2 text-slate-400 font-semibold">Trend</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -385,8 +387,12 @@ export default function VibrationTab({
             <ResponsiveContainer width="100%" height="100%">
               <ScatterChart data={measuredReadings!.map((r, i) => ({ x: i + 1, y: r.value!, name: r.assetName || "Asset" }))}>
                 <CartesianGrid strokeDasharray="3 3" stroke="slate-700" />
-                <XAxis dataKey="x" type="number" name="Production Load (%)" />
-                <YAxis dataKey="y" type="number" name="Overall Velocity (mm/s RMS)" />
+                <XAxis dataKey="x" type="number">
+                  <Label value="Production Load (%)" position="bottom" offset={10} />
+                </XAxis>
+                <YAxis dataKey="y" type="number">
+                  <Label value="Overall Velocity (mm/s RMS)" position="left" offset={10} />
+                </YAxis>
                 <Tooltip
                   content={({ active, payload }: any) => {
                     if (!active || !payload || payload.length === 0) return null;
