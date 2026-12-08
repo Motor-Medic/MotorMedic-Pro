@@ -1999,3 +1999,136 @@ describe("Pass 16B — U11 ultrasound tier-label unity + tech-isolation + panels
     });
   });
 });
+
+describe("Pass 18A — MCA data path + naming unity + W9 data tests", () => {
+  const fetchMock = vi.fn();
+  function jsonResponse(data: unknown): Response {
+    return new Response(JSON.stringify(data), { status: 200, headers: { "content-type": "application/json" } });
+  }
+  function renderTabMca(payload: DashboardPayload) {
+    fetchMock.mockImplementationOnce(async () => jsonResponse(payload));
+    history.pushState({}, "", "?tab=mcsa");
+    return render(
+      <Dashboard companyId={1} onNavigate={() => {}} onStartQuickAnalysis={() => {}} onAddAsset={() => {}} initialData={payload} initialLoading={false} />
+    );
+  }
+  beforeEach(() => {
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.startsWith("/api/dashboard")) return jsonResponse(makePayload());
+      return jsonResponse({});
+    });
+    vi.stubGlobal("fetch", fetchMock);
+  });
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+    history.pushState({}, "", "/");
+  });
+
+  function mcaLabelPayload(): DashboardPayload {
+    return makePayload({
+      demoSeeded: true,
+      assetHealthScores: [
+        { assetId: "m-1", assetName: "Motor-1", healthScore: 82, scoreComponents: "mca 70 sidebandDb 12.5", criticality: "A", sidebandDb: 12.5, rpm: 1780, loadPercent: 80 },
+        { assetId: "m-2", assetName: "Motor-2", healthScore: 55, scoreComponents: "mca 40", criticality: "BC", sidebandDb: null, rpm: null, loadPercent: null },
+        { assetId: "m-3", assetName: "Motor-3", healthScore: 30, scoreComponents: "mca 25 sidebandDb 28.0", criticality: "A", sidebandDb: 28.0, rpm: 1180, loadPercent: 60 }
+      ],
+      healthZones: { A: 1, B: 0, C: 0, D: 0 },
+      techLanes: [{ key: "mca", name: "Motor Current (MCA)", unit: "sideband dB", n: 3, total: 3, worstValue: 28, worstAssetTag: "Motor-3", lastRecorded: "2026-09-01T10:00:00Z", provenance: "sample dataset" as any }],
+      recentAnalyses: [
+        { assetId: "m-1", component: "Drive-End Bearing", healthScore: 82, primaryFault: "Rotor bar degradation", severity: "HIGH", summary: "MCA scan", timestamp: "2026-09-01T10:00:00Z", telemetryProvenance: "sample dataset" as any, sidebandDb: 12.5, rpm: 1780, loadPercent: 80, analysis_type: "mca" },
+        { assetId: "m-3", component: "Inboard Bearing", healthScore: 30, primaryFault: "Winding unbalance", severity: "CRITICAL", summary: "MCA scan", timestamp: "2026-09-02T11:00:00Z", telemetryProvenance: "sample dataset" as any, sidebandDb: 28.0, rpm: 1180, loadPercent: 60, analysis_type: "mca" },
+        // MCA run without a stored sideband dB -> verbatim "not recorded" headline.
+        { assetId: "m-2", component: "Outboard Bearing", healthScore: 55, primaryFault: "Insulation degradation", severity: "MEDIUM", summary: "MCA scan", timestamp: "2026-09-03T12:00:00Z", telemetryProvenance: "sample dataset" as any, sidebandDb: null, rpm: null, loadPercent: null, analysis_type: "mca" },
+        // A newer non-MCA run must not displace the MCA run list.
+        { assetId: "v-9", component: "Drive End", healthScore: 50, primaryFault: "Bearing wear", severity: "HIGH", summary: "Vibration overall", timestamp: "2026-09-03T10:00:00Z", telemetryProvenance: "sample dataset" as any, analysis_type: "vibration" }
+      ]
+    });
+  }
+
+  function mcaEmptyPayload(): DashboardPayload {
+    return makePayload({
+      demoSeeded: false,
+      assetHealthScores: [
+        { assetId: "m-1", assetName: "Motor-1", healthScore: null, scoreComponents: "", criticality: null, sidebandDb: null, rpm: null, loadPercent: null },
+        { assetId: "m-2", assetName: "Motor-2", healthScore: null, scoreComponents: "", criticality: null, sidebandDb: null, rpm: null, loadPercent: null }
+      ],
+      healthZones: { A: 0, B: 0, C: 0, D: 0 },
+      techLanes: [{ key: "mca", name: "Motor Current (MCA)", unit: "sideband dB", n: 0, total: 0, worstValue: null, worstAssetTag: null, lastRecorded: null, provenance: null }],
+      recentAnalyses: []
+    });
+  }
+
+  it("N1: MCA tab renders 'MCA' (not 'MCSA') in pill, title, headers and deep-link labels", async () => {
+    renderTabMca(mcaLabelPayload());
+    await waitFor(() => expect(screen.getAllByText(/MCA/).length).toBeGreaterThan(0));
+    expect(screen.queryByText(/MCSA/i)).toBeNull();
+  });
+
+  it("N1: zero stray MCSA labels on the MCA tab — tab title and section headers use MCA", async () => {
+    renderTabMca(mcaLabelPayload());
+    await waitFor(() => expect(screen.getByText(/MCA — Sideband Severity Bands/)).toBeTruthy());
+    expect(screen.getByText(/Recent MCA Runs/)).toBeTruthy();
+    expect(screen.getByText(/Worst assets \(MCA\)/)).toBeTruthy();
+    expect(screen.queryByText(/MCSA/i)).toBeNull();
+  });
+
+  it("W2: run-row headline is sideband dB + unit or verbatim 'not recorded', with tz timestamp and measurement-point label", async () => {
+    renderTabMca(mcaLabelPayload());
+    await waitFor(() => expect(screen.getByText(/Recent MCA Runs/)).toBeTruthy());
+    expect(screen.getByText(/12\.5 sideband dB/)).toBeTruthy();
+    expect(screen.getByText(/sideband dB not recorded/)).toBeTruthy();
+    // measurement-point label (component) rendered
+    expect(screen.getByText(/Drive-End Bearing/)).toBeTruthy();
+    expect(screen.getByText(/Inboard Bearing/)).toBeTruthy();
+    // absolute timestamp in local time zone (4-digit year)
+    expect(screen.queryAllByText(/\d{4}/).length).toBeGreaterThan(0);
+  });
+
+  it("W2: run list is MCA-only — a newer non-MCA row never displaces seeded MCA runs", async () => {
+    renderTabMca(mcaLabelPayload());
+    await waitFor(() => expect(screen.getByText(/Recent MCA Runs/)).toBeTruthy());
+    expect(screen.getByText(/Rotor bar degradation/)).toBeTruthy();
+    expect(screen.getByText(/Winding unbalance/)).toBeTruthy();
+    expect(screen.queryByText(/Vibration overall/)).toBeNull();
+  });
+
+  it("W9 tech-isolation: no BPFO/BPFI/2X/mm/s/ΔT/dBµV renders anywhere on the MCA tab", async () => {
+    renderTabMca(mcaLabelPayload());
+    await waitFor(() => expect(screen.getByText(/Recent MCA Runs/)).toBeTruthy());
+    expect(screen.queryByText(/BPFO/)).toBeNull();
+    expect(screen.queryByText(/BPFI/)).toBeNull();
+    expect(screen.queryByText(/\b2X\b/)).toBeNull();
+    expect(screen.queryByText(/mm\/s/)).toBeNull();
+    expect(screen.queryByText(/ΔT/)).toBeNull();
+    expect(screen.queryByText(/dBµV/)).toBeNull();
+  });
+
+  it("W9: sideband dB read from stored column with scoreComponents-token fallback", async () => {
+    renderTabMca(mcaLabelPayload());
+    await waitFor(() => expect(screen.getByText(/Worst assets \(MCA\)/)).toBeTruthy());
+    // m-1 sidebandDb 12.5 from raw column; m-3 28.0; m-2 not recorded
+    expect(screen.getAllByText(/12\.5/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/28\.0/).length).toBeGreaterThan(0);
+  });
+
+  it("W9: non-demo tenant empty-state integrity — not recorded, no sample dataset chip", async () => {
+    renderTabMca(mcaEmptyPayload());
+    await waitFor(() => expect(screen.getByText(/Recent MCA Runs/)).toBeTruthy());
+    expect(screen.getByText(/No recent MCA runs recorded for this tenant\./)).toBeTruthy();
+    expect(screen.getAllByText(/not recorded/i).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/sample dataset/i)).toBeNull();
+  });
+
+  it("W9: click-proof drill-through — Open in Trend Analyzer navigates to ?tab=mca; row click deep-links to asset", async () => {
+    renderTabMca(mcaLabelPayload());
+    await waitFor(() => expect(screen.getAllByText(/Open in Trend Analyzer/).length).toBeGreaterThan(0));
+    fireEvent.click(screen.getAllByText(/Open in Trend Analyzer/)[0]);
+    await waitFor(() => expect(window.location.pathname).toBe("/trend-analyzer"));
+    expect(window.location.search).toContain("tab=mca");
+    // row click deep-links to the asset (run-list asset id drives the drill-through)
+    fireEvent.click(screen.getByText(/m-1/));
+    await waitFor(() => expect(window.location.search).toContain("asset=m-1"));
+  });
+});

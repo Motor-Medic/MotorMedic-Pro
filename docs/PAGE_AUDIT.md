@@ -1071,3 +1071,56 @@ Notes (Pass 17B):
 - Source fixes; no tests deleted or weakened (existing U1 withheld-chip lock untouched — the reconciling line renders only when a withheld population exists).
 - V7 UI tests added: contrast pairing per tier (dark text on solid tint, no same-hue bright text), duplicate-link count (8 trend buttons; MigrationLink ×5), reconciliation sum (segment titles incl. Withheld sum to scored-components), withheld-only tenant shows labeled "Withheld 3" bar, click-proof drill/create (pre-existing U10 lock retained).
 - Recharts mocked as established in `dashboardTabs.test.tsx`.
+
+---
+
+## Pass 18A decisions (verdict log) — N1 naming unity + W2 data path + W3 seed truth + W9 data tests
+
+Surface: MCA TAB (`?tab=mcsa`) — `src/components/dashboard/McsaTab.tsx`, `src/components/Dashboard.tsx`, `server.ts`, `src/lib/dashboardSelectors.ts`, `scripts/seedLocalDemo.ts`.
+Host verdicts applied: N1 rename MCSA→MCA (tab pill, title, scope caption, section headers, deep-link labels; "current signature / sideband" kept as descriptive sub-lines only); W2 MCA-only data path; W3 MCA seed-content truth; W9 data tests (naming unity, tech-isolation, units/tz/point on rows, data-path fallback, empty-state integrity, click-proof drill/create).
+
+REMOVE from this tab (this pass): "ISO 20816" wording (`McsaTab.tsx:149` → "MCA zone distribution"); unlabeled health-score headline on run rows replaced by sideband dB + unit headline + tz timestamp + measurement-point label.
+KEEP: tab pills, class filter (sideband dB scope), trend/spectrum/work-order panels, migration links, one drill-through per card.
+
+| # | Decision | File:line | Reason |
+|---|----------|-----------|--------|
+| 18A-1 | N1: tab pill label "MCSA" → "MCA". | `src/components/Dashboard.tsx:237` | App-wide term is MCA / Motor Circuit Analysis; zero stray MCSA on the MCA tab. |
+| 18A-2 | N1: techCoverage name "Motor Current (MCSA)" → "Motor Current (MCA)". | `server.ts:10280` | Naming unity across server coverage feed and client label. |
+| 18A-3 | N1: `TECH_LABELS.mca` "MCSA" → "MCA"; `techBadgeClass` key/badge "MCSA" → "MCA". | `src/lib/dashboardSelectors.ts:12, 89` | Single-sourced tech label + badge used by McsaTab. |
+| 18A-4 | N1: McsaTab title, scope caption, section headers, deep-link labels, and run-row labels renamed MCSA→MCA; "ISO 20816 zone distribution" → "MCA zone distribution". | `src/components/dashboard/McsaTab.tsx:131, 138-139, 149, 194-195, 203, 273, 287, 302, 305, 315, 334, 360, 404` | N1 naming unity; "current signature / sideband" kept as descriptive sub-lines only. |
+| 18A-5 | W2: `recentAnalyses` filtered to `analysis_type === "mca"` so latest run + run list are MCA-only; a newer non-MCA row never displaces seeded MCA runs (same root cause as ultrasound 17A). `analysis_type` carried in tenant-scoped payload (already present). | `src/components/dashboard/McsaTab.tsx` (mcaRuns + run list) | W2 data-path truth; never unfiltered `recentAnalyses[0]`. |
+| 18A-6 | W2: run-row headline = sideband dB + explicit unit or verbatim "sideband dB not recorded", plus local time-zone timestamp and measurement-point (component) label; never a bare health score. | `src/components/dashboard/McsaTab.tsx` (run rows) | W2 — explicit unit, verbatim "not recorded", tz + point. |
+| 18A-7 | W2: `sidebandDb` read from stored column `AssetHealthScore.sidebandDb` first, `scoreComponents` `sidebandDb <n>` token as fallback (never inferred). `DashboardPayload.AssetHealthScore` and `recentAnalyses[]` gained `sidebandDb`/`polePassHz`/`slipHz`/`rpm`/`loadPercent`. | `src/components/Dashboard.tsx` (AssetHealthScore + recentAnalyses types); `McsaTab.tsx` (assets useMemo) | W2 — stored columns with scoreComponents-token fallback. |
+| 18A-8 | W3: MCA seed rows store sideband dB + unit, MCA fault signatures (rotor bar / eccentricity / winding unbalance / insulation degradation / load modulation — never BPFO/BPFI/2X/mm/s), pole-pass Hz computed ONLY from recorded rpm + pole count (`POLE_COUNT_BY_TAG`), slipHz withheld (rated rpm not recorded), stored current-spectrum bins; `seed_marker` + `telemetry_provenance: "sample dataset"`; dev-only guard; idempotent; typed casts; multiplier matches placeholder count. | `scripts/seedLocalDemo.ts` (AssetSpec.poles, mcaFaultFor, POLE_COUNT_BY_TAG, MCA block) | W3 seed-content truth; tech-isolation. |
+| 18A-9 | W9 data tests: 8 new tests — N1 naming (MCA rendered, zero MCSA), W2 data path (sideband dB headline + tz + point; MCA-only run list; stored-column + token fallback), W9 tech-isolation (no BPFO/BPFI/2X/mm/s/ΔT/dBµV), empty-state integrity for non-demo tenant (not recorded, no sample dataset chip), click-proof drill/create (?tab=mca + asset= deep-link). | `src/components/dashboard/dashboardTabs.test.tsx` (Pass 18A describe block) | W9 — runtime proof; recharts mocked as established. |
+
+### Disposition (Pass 18A)
+- **Purposeful-but-dead:** None on this surface (no controls left dead; run-row headline made honest).
+- **Wired-but-purposeless:** None.
+- **Duplicated:** None — tech label/badge single-sourced in `dashboardSelectors`; one drill-through per card retained.
+- **Misplaced:** None.
+
+### Per-button verdict additions (changed controls, Pass 18A)
+| Control | File:line | PURPOSE | WIRING proof | ACTION |
+|---|---|---|---|---|
+| Tab pill: MCA | `Dashboard.tsx:237` | KEEP (host binding; app-wide term MCA) | WORKS — label "MCA", `?tab=mcsa` deep-link | Renamed MCSA→MCA (18A-1) |
+| Tech coverage row: MCA | `server.ts:10280` | KEEP (coverage feed name) | WORKS — `techLanes`/`techCoverage` name "Motor Current (MCA)" | Renamed MCSA→MCA (18A-2) |
+| Tech label + badge: MCA | `dashboardSelectors.ts:12, 89` | KEEP (single-sourced label/badge) | WORKS — `TECH_LABELS.mca="MCA"`, `techBadgeClass("MCA")` | Renamed MCSA→MCA (18A-3) |
+| Section title / headers / links | `McsaTab.tsx:131, 194-195, 203, 305, 360` | KEEP (MCA tab sections) | WORKS — all "MCA", no "MCSA" | Renamed MCSA→MCA (18A-4) |
+| Recent MCA run rows | `McsaTab.tsx` (run list) | KEEP (drill-through per run) | WORKS — sideband dB + unit or "not recorded" + tz + measurement point | Rewired to mcaRuns + honest headline (18A-5, 18A-6) |
+| Worst-assets sideband column | `McsaTab.tsx` (table) | KEEP | WORKS — stored column `sidebandDb` with scoreComponents fallback | Data path (18A-7) |
+| Open in Trend Analyzer (MCA) | `McsaTab.tsx` | KEEP | WORKS — `navigateApp("/trend-analyzer?tab=mca")`, focus ring | Click-proof tested (18A-9) |
+
+### Security gate (six questions) — Pass 18A
+1. Touches tenant-owned data? → UI-only; reads the session-bound tenant-scoped `data` prop; `mcaRuns` filtered client-side from `data.recentAnalyses` (server binds `tenant_id = $1` from `requestTenantId(req)`); negative coverage: existing tenant-isolation locks unchanged.
+2. Adds a route? → No new routes. Links use existing `/trend-analyzer` and `/ai-data-migration` paths.
+3. Touches secrets/config? → None. No `.env`/secret values read or printed.
+4. Paid-provider call? → None.
+5. Destructive SQL? → None (seed uses tenant-scoped `DELETE ... WHERE seed_marker = $1`, already covered by 9C; no new destruction).
+6. Test count decrease? → No (1893 → 1901; +8 new Pass 18A data tests). No decrease, no new failures.
+
+### Notes (Pass 18A)
+- `npx tsc --noEmit` exit 0. Targeted vitest `dashboardTabs.test.tsx` green. Full suite 167 files / 1901 passed, 0 failures (baseline 1893; +8 new Pass 18A tests). No decrease, no new failures.
+- 6 files edited: `src/components/Dashboard.tsx`, `server.ts`, `src/lib/dashboardSelectors.ts`, `src/components/dashboard/McsaTab.tsx`, `scripts/seedLocalDemo.ts`, `src/components/dashboard/dashboardTabs.test.tsx`. (=6 edits, <=6 bound.) No new npm dependency. No `.env`/secret values read. No commit.
+- Source fixes over test rewrites; no tests deleted or weakened.
+- Recharts mocked as established in `dashboardTabs.test.tsx`.

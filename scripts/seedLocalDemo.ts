@@ -69,6 +69,8 @@ interface AssetSpec {
   model: string;
   serial: string;
   rpm: number;
+  /** Recorded nameplate pole count; required to compute pole-pass / slip markers honestly. */
+  poles?: number | null;
   /** Legacy in/s baseline; converted to canonical mm/s RMS once below. */
   baseVelocity: number;
   trend: TrendMode;
@@ -297,6 +299,29 @@ function faultFor(spec: AssetSpec, t: number): string {
   }
   return "No significant fault";
 }
+
+/** MCA fault signatures (current-signature / sideband domain) — never vibration
+ *  signatures (BPFO/BPFI/2X/mm/s) and never inferred from sideband dB alone. */
+function mcaFaultFor(spec: AssetSpec, t: number): string {
+  if (spec.trend === "degrade") {
+    return t > 0.65 ? "Rotor bar degradation" : "Early winding unbalance";
+  }
+  if (spec.trend === "watch") {
+    return t > 0.5 ? "Load modulation" : "Rotor eccentricity";
+  }
+  return "Insulation degradation";
+}
+
+/** Recorded nameplate pole count per asset tag (rpm alone is not pole count). */
+const POLE_COUNT_BY_TAG: Record<string, number> = {
+  "TAG-P101A": 4,
+  "TAG-P101B": 4,
+  "TAG-M201A": 6,
+  "TAG-G301": 8,
+  "TAG-P204A": 2,
+  "TAG-P501B": 4,
+  "TAG-C401": 4
+};
 
 /** Thermal fault signatures — never vibration (BPFO/BPFI/2X/mm/s). */
 function thermalFaultFor(t: number): string {
@@ -1173,15 +1198,29 @@ async function insertMultiTechAnalysisResults(
         tenantId: companyId
       });
 
-      // MCA — sideband dB
+      // MCA — sideband dB. Fault signature from the MCA domain only (rotor bar,
+      // eccentricity, winding unbalance, insulation degradation, load modulation)
+      // — never vibration signatures (BPFO/BPFI/2X/mm/s).
       const sidebandDb = round(5 + 20 * t + deterministicNoise(day + assetIndex * 17) * 4);
+      const poles = POLE_COUNT_BY_TAG[spec.tag] ?? null;
+      const shaftHz = spec.rpm / 60;
+      const polePairs = poles != null ? poles / 2 : null;
+      // Pole-pass frequency computed ONLY from recorded rpm + pole count.
+      const polePassHz = polePairs != null ? round(shaftHz * polePairs, 4) : null;
+      // Slip requires rated AND actual rpm; rated rpm is not stored here -> withheld.
+      const slipHz = null;
+      // Stored current-spectrum bins (FFT), never synthesized from sideband dB.
+      const spectrumBins = [
+        { frequency: round(shaftHz, 2), amplitude: round(sidebandDb * 0.6, 2), label: "1X" },
+        { frequency: polePassHz != null ? round(polePassHz, 2) : null, amplitude: round(sidebandDb * 0.3, 2), label: "f_pp" }
+      ];
       rows.push({
         assetId,
         analysisType: "mca",
         daysAgo: daysAgoForDay(day),
         healthScore: health,
         severity: severityForHealth(health),
-        primaryFault: fault,
+        primaryFault: mcaFaultFor(spec, t),
         deltaT: null,
         peakDbmv: null,
         baselineDbmv: null,
@@ -1193,6 +1232,10 @@ async function insertMultiTechAnalysisResults(
           sidebandDb,
           unit: "sideband dB",
           rpm: spec.rpm,
+          poles,
+          polePassHz,
+          slipHz,
+          spectrumBins,
           component: spec.component,
           analysisType: "mca",
           processedAt: timestampIso

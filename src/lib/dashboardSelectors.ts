@@ -9,7 +9,7 @@ const TECH_LABELS: Record<DashboardTech, string> = {
   vibration: "Vibration",
   thermography: "Thermal",
   ultrasound: "Ultrasound",
-  mca: "MCSA",
+  mca: "MCA",
   oil: "Oil/Lubrication"
 };
 
@@ -86,7 +86,7 @@ export function techBadgeClass(tech: string | null): string {
     "Oil/Lubrication": "bg-orange-500/15 text-orange-300 border-orange-500/40",
     Thermal: "bg-yellow-500/15 text-yellow-300 border-yellow-500/40",
     Ultrasound: "bg-purple-500/15 text-purple-300 border-purple-500/40",
-    MCSA: "bg-red-500/15 text-red-300 border-red-500/40"
+    MCA: "bg-red-500/15 text-red-300 border-red-500/40"
   };
   return `shrink-0 inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold border ${colors[tech] || "bg-slate-700/15 text-slate-300 border-slate-700/40"}`;
 }

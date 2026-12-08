@@ -10277,7 +10277,7 @@ app.get("/api/dashboard", async (req, res) => {
         detail: "Inspection Coverage",
         unit: "ΔT °C"
       },
-      { key: "mca", name: "Motor Current (MCSA)", detail: "Monitoring Coverage", unit: "sideband dB" },
+      { key: "mca", name: "Motor Current (MCA)", detail: "Monitoring Coverage", unit: "sideband dB" },
       { key: "ultrasound", name: "Ultrasound", detail: "Inspection Coverage", unit: "dBµV" }
     ];
     const techAssetSets: Record<string, Set<string>> = {

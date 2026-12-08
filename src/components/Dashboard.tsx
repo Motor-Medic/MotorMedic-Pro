@@ -26,6 +26,16 @@ interface AssetHealthScore {
   baselineDbmv?: number | null;
   /** Raw stored delta_db dB column. */
   deltaDb?: number | null;
+  /** Raw stored MCA sideband dB column (scoreComponents-token fallback lives in McsaTab). */
+  sidebandDb?: number | null;
+  /** Raw stored MCA pole-pass Hz marker (computed only from recorded rpm/pole count). */
+  polePassHz?: number | null;
+  /** Raw stored MCA slip Hz marker (computed only from recorded rated + actual rpm). */
+  slipHz?: number | null;
+  /** Raw stored MCA rpm at capture. */
+  rpm?: number | null;
+  /** Raw stored MCA load percent at capture. */
+  loadPercent?: number | null;
 }
 
 interface FleetAggregates {
@@ -107,6 +117,16 @@ export type DashboardPayload = {
     applicationMode?: string | null;
     /** Stored tuned kHz band for ultrasound runs (null when not recorded). */
     frequencyKhz?: number | null;
+    /** Stored MCA sideband dB at capture (null when not recorded). */
+    sidebandDb?: number | null;
+    /** Stored MCA pole-pass Hz marker; computed only from recorded rpm/pole count. */
+    polePassHz?: number | null;
+    /** Stored MCA slip Hz marker; computed only from recorded rated + actual rpm. */
+    slipHz?: number | null;
+    /** Stored MCA rpm at capture (null when not recorded). */
+    rpm?: number | null;
+    /** Stored MCA load percent at capture (null when not recorded). */
+    loadPercent?: number | null;
     /** Stored analysis technology of the run; lets tech tabs select their own runs from the shared recent-analyses payload. */
     analysis_type?: string | null;
   }>;
@@ -234,7 +254,7 @@ const TABS: { key: DashboardTab; label: string; icon: React.ComponentType<{ clas
   { key: "vibration", label: "Vibration", icon: Activity },
   { key: "thermography", label: "Thermography", icon: Thermometer },
   { key: "ultrasound", label: "Ultrasound", icon: Waves },
-  { key: "mcsa", label: "MCSA", icon: Zap },
+  { key: "mcsa", label: "MCA", icon: Zap },
   { key: "oil", label: "Oil/Lubrication", icon: Droplet }
 ];
 

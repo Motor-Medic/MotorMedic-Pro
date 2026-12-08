@@ -101,9 +101,14 @@ export default function McsaTab({
   const assets = useMemo((): AssetRow[] => {
     const rows: AssetRow[] = [];
     for (const a of data?.assetHealthScores ?? []) {
-      let sidebandDb: number | null = null;
-      const m = String(a.scoreComponents || "").match(/sidebandDb\s+([\d.]+)/i);
-      if (m) sidebandDb = Number(m[1]);
+      // W2: sideband dB from the stored column first, scoreComponents token as
+      // fallback (token stays authoritative for new diagnostics). Never infer.
+      let sidebandDb: number | null =
+        a.sidebandDb != null && Number.isFinite(a.sidebandDb) ? a.sidebandDb : null;
+      if (sidebandDb == null) {
+        const m = String(a.scoreComponents || "").match(/sidebandDb\s+([\d.]+)/i);
+        if (m) sidebandDb = Number(m[1]);
+      }
       rows.push({
         assetId: a.assetId,
         assetName: a.assetName,
@@ -115,6 +120,12 @@ export default function McsaTab({
     }
     return rows;
   }, [data?.assetHealthScores]);
+
+  // W2: recentAnalyses is shared across technologies; the MCA tab consumes
+  // only MCA runs so the latest run + run list are MCA-only (same root cause
+  // fixed for ultrasound in 17A). analysis_type travels in the tenant-scoped
+  // payload and is never forged from the caller.
+  const mcaRuns = (data?.recentAnalyses ?? []).filter((r) => r.analysis_type === "mca");
 
   // --- H1: class-filtered worst-assets table ---
   const worstAssets = useMemo(() => {
@@ -128,15 +139,15 @@ export default function McsaTab({
   return (
     <div className="w-full min-w-0 bg-slate-950 text-slate-100 space-y-0">
       <div className={CARD} mb-6>
-        <h3 className="text-lg font-bold text-white mb-4">MCSA — Sideband Severity Bands, dB</h3>
+        <h3 className="text-lg font-bold text-white mb-4">MCA — Sideband Severity Bands, dB</h3>
         <p className="text-[10px] text-slate-400 mb-4">
           {scoredComponents > 0
             ? `${scoredComponents} scored components${assetFilter !== "All" ? ` · Class ${assetFilter === "Class A" ? "A (Critical)" : "B/C"}` : ""}${notClassifiable > 0 ? ` · ${notClassifiable} not classifiable — class not recorded` : ""} across ${data?.assetCount ?? 0} assets · Unit: sideband dB`
             : "Unit: sideband dB · No scored components yet."}
           <br />
           {totalZone > 0
-            ? `MCSA sideband bands not recorded on this tenant — zones are score-derived, not measured.`
-            : "MCSA sideband bands not recorded · No scored components yet."}
+            ? `MCA sideband bands not recorded on this tenant — zones are score-derived, not measured.`
+            : "MCA sideband bands not recorded · No scored components yet."}
         </p>
 
         {totalZone > 0 ? (
@@ -146,7 +157,7 @@ export default function McsaTab({
               <span className={`text-[10px] font-bold uppercase tracking-wider ${zoneProv === "measured" ? "text-green-400" : "text-slate-400"}`}>
                 {zoneProv === "measured" ? "measured" : "default score"}
               </span>
-              <span className="text-[10px] text-slate-500">ISO 20816 zone distribution · {zoneProv}</span>
+              <span className="text-[10px] text-slate-500">MCA zone distribution · {zoneProv}</span>
             </div>
             {/* H4: zone bar segments carry verbatim provenance badges on the segments themselves */}
             <div className="h-10 rounded-lg overflow-hidden flex border border-white/10 mb-2">
@@ -191,8 +202,8 @@ export default function McsaTab({
           </>
         ) : (
           <EmptyStatusCard
-            title="No MCSA distribution yet"
-            message="Run an MCSA test to score assets against sideband severity bands."
+            title="No MCA distribution yet"
+            message="Run an MCA test to score assets against sideband severity bands."
             links={[<MigrationLink />, <TrendAnalyzerLink />]}
           />
         )}
@@ -200,7 +211,7 @@ export default function McsaTab({
         {/* Worst-assets table (H1: class-filtered; H5: verbatim "not recorded"/"withheld" empty state) */}
         <div className="mt-6">
           <h4 className="text-xs font-bold uppercase tracking-widest text-slate-400 mb-2">
-            Worst assets (MCSA){assetFilter !== "All" && ` · Class ${assetFilter === "Class A" ? "A (Critical)" : "B/C"}`}
+            Worst assets (MCA){assetFilter !== "All" && ` · Class ${assetFilter === "Class A" ? "A (Critical)" : "B/C"}`}
           </h4>
           {worstAssets.length > 0 ? (
             <div className="overflow-x-auto">
@@ -270,7 +281,7 @@ export default function McsaTab({
                           )}
                         </td>
                         <td className="py-2">
-                          <span className={techBadgeClass("MCSA")}>MCSA</span>
+                          <span className={techBadgeClass("MCA")}>MCA</span>
                         </td>
                       </tr>
                     );
@@ -284,7 +295,7 @@ export default function McsaTab({
               message={
                 assets.some((a) => a.sidebandDb != null)
                   ? "No worst assets match the selected class filter."
-                  : "No MCSA sideband readings recorded for this tenant."
+                  : "No MCA sideband readings recorded for this tenant."
               }
               links={
                 <>
@@ -299,10 +310,10 @@ export default function McsaTab({
         </div>
       </div>
 
-      {/* MCSA vs load scatter (deep-link to Trend Analyzer) — H3: no tall blank axis canvas; honest empty status card instead */}
+      {/* MCA vs load scatter (deep-link to Trend Analyzer) — H3: no tall blank axis canvas; honest empty status card instead */}
       <div className={CARD} mb-6>
         <div className="flex items-center justify-between mb-3">
-          <h3 className="text-lg font-bold text-white">MCSA vs Production Load</h3>
+          <h3 className="text-lg font-bold text-white">MCA vs Production Load</h3>
           <button
             type="button"
             onClick={() => navigateApp("/trend-analyzer?tab=mca")}
@@ -312,7 +323,7 @@ export default function McsaTab({
           </button>
         </div>
         <p className="text-[10px] text-slate-400 mb-3">
-          Paired MCSA sideband dB vs production load.
+          Paired MCA sideband dB vs production load.
           {demo
             ? "Sample dataset — demo seed, not live plant telemetry."
             : "Production load telemetry is not stored for this tenant — paired sideband/load data is missing."}
@@ -331,7 +342,7 @@ export default function McsaTab({
           </div>
         ) : (
           <EmptyStatusCard
-            title="No MCSA vs load data"
+            title="No MCA vs load data"
             message="Missing paired telemetry: production load readings are not recorded alongside sideband dB."
             links={[<MigrationLink />, <TrendAnalyzerLink />]}
           />
@@ -367,9 +378,15 @@ export default function McsaTab({
           </button>
         </div>
         <ul className="space-y-1.5">
-          {(data?.recentAnalyses ?? [])
-            .slice(0, 5)
-            .map((entry) => (
+          {mcaRuns.slice(0, 5).map((entry) => {
+            const ts = entry.timestamp != null ? new Date(entry.timestamp) : null;
+            const stamp =
+              ts != null
+                ? ts.toLocaleString(undefined, { timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone })
+                : "not recorded";
+            const sidebandText =
+              entry.sidebandDb != null ? `${entry.sidebandDb.toFixed(1)} sideband dB` : "sideband dB not recorded";
+            return (
               <li
                 key={entry.timestamp ?? entry.assetId ?? "run"}
                 className="flex items-center gap-3 rounded-lg border border-white/10 bg-slate-950/40 px-3 py-2 text-[11px] cursor-pointer hover:bg-slate-900 transition-colors"
@@ -390,16 +407,16 @@ export default function McsaTab({
                     </p>
                     <TelemetryProvenanceBadge provenance={entry.telemetryProvenance as any} className="ml-1" />
                   </div>
-                  <p className="text-[10px] text-slate-400 mt-0.5">
-                    {entry.primaryFault || entry.summary || "No fault detail"}{" "}
-                    <span className="ml-2 font-mono text-slate-400">
-                      {entry.timestamp != null ? new Date(entry.timestamp).toLocaleDateString() : "not recorded"}
-                    </span>
+                  <p className="text-[10px] text-slate-400 mt-0.5 font-mono">{sidebandText}</p>
+                  <p className="text-[10px] text-slate-400 mt-0.5 flex items-center gap-2">
+                    {entry.primaryFault || entry.summary || "No fault detail"}
+                    <span className="text-slate-500 text-[10px]">· {stamp}</span>
                   </p>
                 </span>
               </li>
-            ))}
-          {(data?.recentAnalyses ?? []).length === 0 && (
+            );
+          })}
+          {mcaRuns.length === 0 && (
             <li className="text-[10px] text-slate-500 py-2">
               No recent MCA runs recorded for this tenant.
             </li>
