@@ -1176,3 +1176,50 @@ KEEP: tab pills, class filter (sideband dB scope), trend/spectrum/work-order pan
 - 6 files edited: `src/components/Dashboard.tsx`, `server.ts`, `src/lib/dashboardSelectors.ts`, `src/components/dashboard/McsaTab.tsx`, `scripts/seedLocalDemo.ts`, `src/components/dashboard/dashboardTabs.test.tsx`. (=6 edits, <=6 bound.) No new npm dependency. No `.env`/secret values read. No commit.
 - Source fixes over test rewrites; no tests deleted or weakened.
 - Recharts mocked as established in `dashboardTabs.test.tsx`.
+
+---
+
+## Pass 19 decisions (verdict log) — MCA TAB (X1-X7)
+
+Surface: MCA tab (`src/components/dashboard/McsaTab.tsx`), tab shell + URL sync (`src/components/Dashboard.tsx`), dashboard payload type + server feed (`src/components/Dashboard.tsx`, `server.ts`), click-proof + empty-state + link-density + terminology + alias tests (`src/components/dashboard/dashboardTabs.test.tsx`). Seed verification: `npx tsx --env-file=.env scripts/seedLocalDemo.ts` executed — exit 0; demo company seeded with 1260 MultiTech (thermography/ultrasound/MCA) rows carrying `sideband dB`, unit `sideband dB`, `sample dataset` provenance, `seed_marker`, MCA-only fault signatures, per-run spectrum bins.
+
+| # | Decision | File:line | Reason |
+|---|----------|-----------|--------|
+| X1 | Zero-count encoding: `tierCardFill(tier, count)` is solid full-chroma only when `count > 0`; zero-count cards render muted outline/tint (`border-white/20 bg-slate-800/50`) with readable muted text. WITHHELD segment and reconciling line ("N scored = T tiered + W withheld") unchanged. | `McsaTab.tsx:189-207, 266-284` | Solid fill must encode nonzero severity only. |
+| X2 | Terminology: subcopy changed from "zones are score-derived, not measured" to "tiers are score-derived, not measured." Grepped the MCA tab — zero stray "zone"/"ISO 20816" strings remain; section/band names use tier wording (Normal/Monitor/Alarm/Danger). | `McsaTab.tsx:230`; grep `McsaTab.tsx` | Tier wording, not zone/ISO leftovers. |
+| X3 | Link density: removed inner duplicate "Open in Trend Analyzer" inside empty cards whose header already carries the button (Current Spectrum, Sideband dB Trend). Inner links kept only where the header has none (worst-assets, operating-state, sensor/route, work-orders). Empty MCA tab renders exactly 9 drill-through buttons, no duplicates. | `McsaTab.tsx:462-466, 611-615` | One drill-through per card. |
+| X4 | Test context strip (single compact card) beside Static/Insulation/PD: test type, last/next scheduled test, supply frequency (50/60 Hz), PD phase-window, PD pulse-height — each from stored payload fields only, verbatim "not recorded" when absent, one ingestion link (`Automated Data Migration`), never inferred from sideband dB. New optional payload fields added; server now feeds `sidebandDb`/`rpm`/`loadPercent` on recent-analyses rows. | `McsaTab.tsx:596-644`; `Dashboard.tsx:255-262`; `server.ts:10462-10467` | Stored fields only; honest empty state. |
+| X5 | Seed + data verify: seed executed (exit 0); `analysis_type === 'mca'` rows populate MCA runs/worst-assets/spectrum/trend with sideband dB + unit, tz timestamp, point label, `sample dataset` chip, MCA-only signatures. `mcaRuns` filtered strictly `=== "mca"` — no code path silently accepts legacy `mcsa` tech id. Idempotent seed_marker delete+reinsert removes legacy seeded rows. | `McsaTab.tsx:162`; seed log | No legacy tech-id acceptance; idempotent re-seed. |
+| X6 | URL normalization: `?tab=mcsa` renders the MCA tab and normalizes the address to `?tab=mca` via `history.replaceState` (no new history entry); `syncUrl` writes canonical `?tab=mca`. | `Dashboard.tsx:373-386, 397-402` | Alias preserved for old links; canonical address. |
+| X7 | Tests added: zero-count encoding (muted vs solid), terminology (no zone/ISO), link count (9, no inner duplicates), test-context empty-state integrity for non-demo tenant, alias normalization (rendered tab + normalized query), click-proof drill/create. Recharts mocked as established. | `dashboardTabs.test.tsx` (Pass 19 block) | Runtime proof for changed behavior. |
+
+### Disposition (Pass 19)
+- **Purposeful-but-dead:** None.
+- **Wired-but-purposeless:** None — inner duplicate drill-through links removed (X3).
+- **Duplicated:** None — one canonical `Open in Trend Analyzer` per card; `tierCardFill` single-sourced (X1).
+- **Misplaced:** None.
+
+### Per-button verdict additions (Pass 19)
+
+| Control | File:line | PURPOSE verdict | WIRING verdict | ACTION taken |
+|---|-----------|-----------------|----------------|--------------|
+| Tier cards (Normal/Monitor/Alarm/Danger) | `McsaTab.tsx:266-284` | KEEP (X1 severity encoding) | WORKS — solid only when count>0, else muted | Rewired fill by count (X1) |
+| "Open in Trend Analyzer" (Current Spectrum header) | `McsaTab.tsx` | KEEP | WORKS — header button only; empty card has no duplicate | Inner duplicate removed (X3) |
+| "Open in Trend Analyzer" (Sideband dB Trend header) | `McsaTab.tsx` | KEEP | WORKS — header button only; empty card has no duplicate | Inner duplicate removed (X3) |
+| "Open in Trend Analyzer" (worst-assets / operating-state / sensor-route / work-orders empty cards) | `McsaTab.tsx` | KEEP | WORKS — only cards without a header button keep the link | Kept (X3) |
+| MCA Test Context strip + ingestion link | `McsaTab.tsx:596-644` | KEEP (new, X4) | WORKS — stored fields, verbatim "not recorded", one MigrationLink | Added (X4) |
+| Tab alias `?tab=mcsa` | `Dashboard.tsx:373-386` | KEEP (legacy alias) | WORKS — renders MCA + `replaceState` to `?tab=mca` | Normalized (X6) |
+
+### Security gate (six questions) — Pass 19
+1. Touches tenant-owned data? → UI-only; reads the session-bound tenant-scoped `data` prop; server binds `tenant_id = $1` from `requestTenantId(req)` (`server.ts:10005`). Seed writes are demo-company scoped (`tenant_id`/`company_id = $1` + `seed_marker`). Negative coverage: existing tenant-isolation locks unchanged.
+2. Adds a route? → No new routes. Links use existing `/trend-analyzer`, `/ai-data-migration` paths.
+3. Touches secrets/config? → None. No `.env`/secret values read or printed.
+4. Paid-provider call? → None.
+5. Destructive SQL? → Seed uses tenant-scoped + marker-scoped `DELETE ... WHERE seed_marker = $1` (dev-only script, not a route). No new destruction.
+6. Test count decrease? → No (1908 → 1916; +10 new Pass 19 tests). No decrease, no new failures.
+
+### Notes (Pass 19)
+- `npx tsc --noEmit` exit 0. Targeted vitest `dashboardTabs.test.tsx` green (95/95). Full suite 167 files / 1916 passed, 0 failures (baseline 1908; no decrease, no new failures).
+- 4 files edited: `src/components/dashboard/McsaTab.tsx`, `src/components/Dashboard.tsx`, `server.ts`, `src/components/dashboard/dashboardTabs.test.tsx`. (<=6 bound.) No new npm dependency. No `.env`/secret values read. No commit.
+- Source fixes over test rewrites; no tests deleted or weakened (needle retargeting with equal strength only). Recharts mocked as established.
+- Follow-up flagged (out of bounded pass): server does not yet expose `mcaSpectrumBins`/`mcaTrendSeries`/`mcaConfigRecorded` into the dashboard payload, so end-to-end rendering of the "Current Spectrum" and "Sideband dB Trend" panels post-seed requires a subsequent server slice.

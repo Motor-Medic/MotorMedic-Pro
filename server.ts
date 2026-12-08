@@ -10461,6 +10461,11 @@ app.get("/api/dashboard", async (req, res) => {
           // U6 application mode + tuned kHz band from stored telemetry only.
           applicationMode: td.applicationMode != null ? String(td.applicationMode) : null,
           frequencyKhz: td.frequencyKhz != null ? Number(td.frequencyKhz) : null,
+          // MCA run-row fields from stored telemetry only (sideband dB + unit,
+          // rpm, load % at capture). Never inferred; null when not recorded.
+          sidebandDb: td.sidebandDb != null ? Number(td.sidebandDb) : null,
+          rpm: td.rpm != null ? Number(td.rpm) : null,
+          loadPercent: td.loadPercent != null ? Number(td.loadPercent) : null,
           // V3: analysis technology of the run, so tech tabs can select their own
           // runs from the shared tenant-scoped recent-analyses payload.
           analysis_type: r.analysis_type != null ? String(r.analysis_type) : null

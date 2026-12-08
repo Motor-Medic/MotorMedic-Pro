@@ -185,12 +185,21 @@ export default function McsaTab({
   }, [assets, data?.mcaConfigRecorded]);
   const totalTiered = Object.values(tierCounts.counts).reduce((s, n) => s + n, 0);
 
-  // W1: filled card — solid tint + dark text (never same-hue bright text).
-  const tierCardFill = (tier: "Normal" | "Monitor" | "Alarm" | "Danger") =>
-    tier === "Normal" ? "bg-green-600 border-green-600/60 text-slate-900"
-    : tier === "Monitor" ? "bg-yellow-500 border-yellow-500/60 text-slate-900"
-    : tier === "Alarm" ? "bg-orange-600 border-orange-600/60 text-slate-900"
-    : "bg-red-600 border-red-600/60 text-slate-900";
+  // W1: solid full-chroma fill encodes NONZERO severity only. Zero-count cards
+  // render muted outline/tint with readable text; tierCardFill is solid only
+  // when count > 0. The WITHHELD segment and reconciling line are unchanged.
+  const tierCardFill = (
+    tier: "Normal" | "Monitor" | "Alarm" | "Danger",
+    count: number
+  ) => {
+    const solid =
+      tier === "Normal" ? "bg-green-600 border-green-600/60 text-slate-900"
+      : tier === "Monitor" ? "bg-yellow-500 border-yellow-500/60 text-slate-900"
+      : tier === "Alarm" ? "bg-orange-600 border-orange-600/60 text-slate-900"
+      : "bg-red-600 border-red-600/60 text-slate-900";
+    const muted = "border border-white/20 bg-slate-800/50";
+    return count > 0 ? solid : muted;
+  };
 
   // --- H1: class-filtered worst-assets table ---
   const worstAssets = useMemo(() => {
@@ -227,7 +236,7 @@ export default function McsaTab({
             : "Unit: sideband dB · No scored components yet."}
           <br />
           {totalZone > 0
-            ? `MCA sideband bands not recorded on this tenant — zones are score-derived, not measured.`
+            ? `MCA sideband bands not recorded on this tenant — tiers are score-derived, not measured.`
             : "MCA sideband bands not recorded · No scored components yet."}
         </p>
 
@@ -264,7 +273,7 @@ export default function McsaTab({
                 return (
                   <div
                     key={tier}
-                    className={`${tierCardFill(tier)} flex items-center justify-center min-w-0`}
+                    className={`${tierCardFill(tier, count)} flex items-center justify-center min-w-0`}
                     style={{ width: `${width}%`, minWidth: count > 0 ? 8 : 0 }}
                     title={`${tier}: ${count}`}
                   >
@@ -299,12 +308,15 @@ export default function McsaTab({
                 { tier: "Alarm" as const, count: tierCounts.counts.Alarm },
                 { tier: "Danger" as const, count: tierCounts.counts.Danger }
               ].map(({ tier, count }) => {
-                const fill = tierCardFill(tier);
+                const fill = tierCardFill(tier, count);
+                const isZero = count === 0;
+                const countText = isZero ? "text-slate-300" : "text-slate-900";
+                const labelText = isZero ? "text-slate-400" : "text-slate-900";
                 return (
                   <div key={tier} className={`rounded-lg border ${fill} p-3 text-center`}>
-                    <p className="text-2xl font-bold font-mono text-slate-900">{count}</p>
-                    <p className="text-[10px] font-bold uppercase tracking-widest text-slate-900 mt-1">{tier}</p>
-                    <span className="text-[9px] font-bold uppercase tracking-wider block mt-1 text-slate-900">
+                    <p className={`text-2xl font-bold font-mono ${countText}`}>{count}</p>
+                    <p className={`text-[10px] font-bold uppercase tracking-widest ${labelText} mt-1`}>{tier}</p>
+                    <span className={`text-[9px] font-bold uppercase tracking-wider block mt-1 ${labelText}`}>
                       {zoneProv} · {tier}
                     </span>
                   </div>
@@ -462,7 +474,7 @@ export default function McsaTab({
           <EmptyStatusCard
             title="No current spectrum stored"
             message="Latest-run FFT current spectrum is not recorded for this tenant — peaks unlabeled + WITHHELD until spectrum bins are stored."
-            links={[<MigrationLink />, <TrendAnalyzerLink />]}
+            links={[<MigrationLink />]}
           />
         )}
       </div>
@@ -581,6 +593,46 @@ export default function McsaTab({
         </div>
       </div>
 
+      {/* X4: MCA test context strip — stored fields only, verbatim "not recorded" per absent field,
+           one ingestion link, never inferred from sideband dB. Placed beside Static/Insulation/PD. */}
+      <div className={CARD} mb-6>
+        <div className="flex items-center justify-between mb-3">
+          <h3 className="text-lg font-bold text-white">MCA Test Context</h3>
+          <MigrationLink />
+        </div>
+        <div className="rounded-lg border border-white/10 bg-slate-950/40 px-3 py-2 text-[10px] leading-snug">
+          <dl className="grid grid-cols-2 gap-3 mb-2">
+            <dt className="text-[9px] font-bold uppercase tracking-wider text-slate-400">Test type</dt>
+            <dd className={`font-mono ${data?.mcaTestType != null ? "text-cyan-400" : "text-slate-400"}`}>
+              {data?.mcaTestType ?? "not recorded"}
+            </dd>
+            <dt className="text-[9px] font-bold uppercase tracking-wider text-slate-400">Last scheduled test</dt>
+            <dd className={`font-mono ${data?.mcaLastTest != null ? "text-cyan-400" : "text-slate-400"}`}>
+              {data?.mcaLastTest ?? "not recorded"}
+            </dd>
+            <dt className="text-[9px] font-bold uppercase tracking-wider text-slate-400">Next scheduled test</dt>
+            <dd className={`font-mono ${data?.mcaNextTest != null ? "text-cyan-400" : "text-slate-400"}`}>
+              {data?.mcaNextTest ?? "not recorded"}
+            </dd>
+            <dt className="text-[9px] font-bold uppercase tracking-wider text-slate-400">Supply frequency</dt>
+            <dd className={`font-mono ${data?.mcaSupplyFrequency != null ? "text-cyan-400" : "text-slate-400"}`}>
+              {data?.mcaSupplyFrequency ?? "not recorded"}
+            </dd>
+            <dt className="text-[9px] font-bold uppercase tracking-wider text-slate-400">PD phase window</dt>
+            <dd className={`font-mono ${data?.mcaPdPhaseWindow != null ? "text-cyan-400" : "text-slate-400"}`}>
+              {data?.mcaPdPhaseWindow ?? "not recorded"}
+            </dd>
+            <dt className="text-[9px] font-bold uppercase tracking-wider text-slate-400">PD pulse height</dt>
+            <dd className={`font-mono ${data?.mcaPdPulseHeight != null ? "text-cyan-400" : "text-slate-400"}`}>
+              {data?.mcaPdPulseHeight ?? "not recorded"}
+            </dd>
+          </dl>
+          <p className="text-[9px] text-slate-400 mt-1 italic">
+            Read verbatim from stored MCA test fields only — never inferred from sideband dB.
+          </p>
+        </div>
+      </div>
+
       {/* W7: sideband trend panel — per-test sideband dB trend; load-gated boundary lines only when config recorded else WITHHELD. */}
       <div className={CARD} mb-6>
         <div className="flex items-center justify-between mb-3">
@@ -599,7 +651,7 @@ export default function McsaTab({
         <EmptyStatusCard
           title="No sideband dB trend recorded"
           message="Per-test sideband dB trend is not stored for this tenant — nothing is synthesized or interpolated."
-          links={[<MigrationLink />, <TrendAnalyzerLink />]}
+          links={[<MigrationLink />]}
         />
       </div>
 

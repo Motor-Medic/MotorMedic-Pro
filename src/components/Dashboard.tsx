@@ -251,6 +251,14 @@ export type DashboardPayload = {
   /** W1: sideband dB baseline/load-gate config recorded? Gates tier boundaries;
    *  when false, tier boundaries are WITHHELD + default-score badge. */
   mcaConfigRecorded?: boolean;
+  /** X4: MCA test context strip — stored fields only; verbatim "not recorded"
+   *  when absent; never inferred from sideband dB. */
+  mcaTestType?: string | null;            // route / acceptance / post-repair verification
+  mcaLastTest?: string | null;            // last scheduled test (stored timestamp)
+  mcaNextTest?: string | null;            // next scheduled test (stored timestamp)
+  mcaSupplyFrequency?: string | null;     // supply frequency (50/60 Hz)
+  mcaPdPhaseWindow?: string | null;       // PD phase-window summary
+  mcaPdPulseHeight?: string | null;       // PD pulse-height summary
 
   /** H8/H4: latest stored thermography inspection record. Stored only — never
    *  inferred. Absent → honest empty card / verbatim "not recorded". */
@@ -379,6 +387,12 @@ export default function Dashboard({
     if (urlTab && TABS.some((t) => t.key === urlTab)) {
       setActiveTab(urlTab as DashboardTab);
     }
+    // X6: the legacy ?tab=mcsa alias renders the MCA tab; normalize the address
+    // to the canonical ?tab=mca via replaceState (no new history entry) so old
+    // links keep working while the address bar shows the canonical tab.
+    if (urlTab === "mcsa") {
+      window.history.replaceState({}, "", "?tab=mca");
+    }
   }, [urlTab]);
 
   const handleKeyDown = (e: { key: string; preventDefault: () => void }) => {
@@ -394,7 +408,8 @@ export default function Dashboard({
   };
 
   const syncUrl = useCallback(() => {
-    navigateApp(`?tab=${activeTab}`);
+    // X6: write the canonical ?tab=mca (never ?tab=mcsa) when the MCA tab is active.
+    navigateApp(`?tab=${activeTab === "mcsa" ? "mca" : activeTab}`);
   }, [activeTab]);
 
   useEffect(() => {

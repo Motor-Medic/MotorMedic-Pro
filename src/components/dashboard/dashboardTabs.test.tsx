@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import React from "react";
-import { render, screen, fireEvent, cleanup, waitFor } from "@testing-library/react";
+import { render, screen, fireEvent, cleanup, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // ResponsiveContainer relies on ResizeObserver, unavailable in jsdom; mock it
@@ -2259,5 +2259,188 @@ describe("Pass 18B — W9 MCA UI tests (tier, spectrum, nameplate, static, dupli
     fireEvent.click(buttons[0]);
     await waitFor(() => expect(window.location.pathname).toBe("/trend-analyzer"));
     expect(screen.getAllByText(/Automated Data Migration/).length).toBeGreaterThan(0);
+  });
+});
+
+describe("Pass 19 — MCA tab integrity (X1-X7)", () => {
+  const fetchMock = vi.fn();
+  function jsonResponse(data: unknown): Response {
+    return new Response(JSON.stringify(data), { status: 200, headers: { "content-type": "application/json" } });
+  }
+  function renderTabMca(payload: DashboardPayload) {
+    fetchMock.mockImplementationOnce(async () => jsonResponse(payload));
+    history.pushState({}, "", "?tab=mcsa");
+    return render(
+      <Dashboard
+        companyId={1}
+        onNavigate={() => {}}
+        onStartQuickAnalysis={() => {}}
+        onAddAsset={() => {}}
+        initialData={payload}
+        initialLoading={false}
+      />
+    );
+  }
+  beforeEach(() => {
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.startsWith("/api/dashboard")) return jsonResponse(makePayload());
+      return jsonResponse({});
+    });
+    vi.stubGlobal("fetch", fetchMock);
+  });
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+    history.pushState({}, "", "/");
+  });
+
+  function mcaPayload(): DashboardPayload {
+    return makePayload({
+      demoSeeded: true,
+      mcaConfigRecorded: true,
+      assetHealthScores: [
+        { assetId: "m-1", assetName: "Motor-1", healthScore: 82, scoreComponents: "mca 70 sidebandDb 12.5", criticality: "A", sidebandDb: 12.5 },
+        { assetId: "m-2", assetName: "Motor-2", healthScore: 55, scoreComponents: "mca 40 sidebandDb 5.0", criticality: "BC", sidebandDb: 5.0 },
+        { assetId: "m-3", assetName: "Motor-3", healthScore: 30, scoreComponents: "mca 25 sidebandDb 28.0", criticality: "A", sidebandDb: 28.0 }
+      ],
+      healthZones: { A: 1, B: 0, C: 0, D: 0 },
+      techLanes: [{ key: "mca", name: "Motor Current (MCA)", unit: "sideband dB", n: 3, total: 3, worstValue: 28, worstAssetTag: "Motor-3", lastRecorded: "2026-09-01T10:00:00Z", provenance: "sample dataset" as any }],
+      recentAnalyses: [
+        { assetId: "m-1", component: "Drive-End Bearing", healthScore: 82, primaryFault: "Rotor bar degradation", severity: "HIGH", summary: "MCA scan", timestamp: "2026-09-01T10:00:00Z", telemetryProvenance: "sample dataset" as any, sidebandDb: 12.5, analysis_type: "mca" },
+        { assetId: "m-3", component: "Inboard Bearing", healthScore: 30, primaryFault: "Winding unbalance", severity: "CRITICAL", summary: "MCA scan", timestamp: "2026-09-02T11:00:00Z", telemetryProvenance: "sample dataset" as any, sidebandDb: 28.0, analysis_type: "mca" }
+      ]
+    });
+  }
+
+  function mcaZeroPayload(): DashboardPayload {
+    return makePayload({
+      demoSeeded: true,
+      mcaConfigRecorded: true,
+      assetHealthScores: [
+        { assetId: "m-1", assetName: "Motor-1", healthScore: 82, scoreComponents: "mca 70", criticality: "A", sidebandDb: null },
+        { assetId: "m-2", assetName: "Motor-2", healthScore: 55, scoreComponents: "mca 40", criticality: "BC", sidebandDb: null }
+      ],
+      healthZones: { A: 0, B: 0, C: 0, D: 0 },
+      techLanes: [{ key: "mca", name: "Motor Current (MCA)", unit: "sideband dB", n: 2, total: 2, worstValue: null, worstAssetTag: null, lastRecorded: null, provenance: "sample dataset" as any }],
+      recentAnalyses: []
+    });
+  }
+
+  function mcaEmptyPayload(): DashboardPayload {
+    return makePayload({
+      demoSeeded: false,
+      assetHealthScores: [
+        { assetId: "m-1", assetName: "Motor-1", healthScore: null, scoreComponents: "", criticality: null, sidebandDb: null },
+        { assetId: "m-2", assetName: "Motor-2", healthScore: null, scoreComponents: "", criticality: null, sidebandDb: null }
+      ],
+      healthZones: { A: 0, B: 0, C: 0, D: 0 },
+      techLanes: [{ key: "mca", name: "Motor Current (MCA)", unit: "sideband dB", n: 0, total: 0, worstValue: null, worstAssetTag: null, lastRecorded: null, provenance: null }],
+      recentAnalyses: []
+    });
+  }
+
+  // X1: zero-count cards are not solid-filled; nonzero cards are solid-filled.
+  it("X1: zero-count tier cards are muted outline/tint, never solid-filled", async () => {
+    renderTabMca(mcaZeroPayload());
+    await waitFor(() => expect(screen.getByText(/sideband dB severity tier distribution/)).toBeTruthy());
+    expect(screen.getByText(/2 scored = 0 tiered \+ 2 withheld/)).toBeTruthy();
+    for (const tier of ["Normal", "Monitor", "Alarm", "Danger"]) {
+      const card = screen.getByText(tier).parentElement as HTMLElement;
+      expect(card.className).not.toMatch(/bg-(green|yellow|orange|red)-600/);
+      expect(card.className).toContain("bg-slate-800/50");
+      expect(card.className).toContain("border-white/20");
+    }
+  });
+
+  it("X1: nonzero-count tier cards are solid-filled with dark text", async () => {
+    renderTabMca(mcaPayload());
+    await waitFor(() => expect(screen.getByText(/sideband dB severity tier distribution/)).toBeTruthy());
+    const normalCard = screen.getByText("Normal").parentElement as HTMLElement;
+    const dangerCard = screen.getByText("Danger").parentElement as HTMLElement;
+    expect(normalCard.className).toContain("bg-green-600");
+    expect(normalCard.className).toContain("text-slate-900");
+    // Danger has count 0 in this payload -> muted, not solid
+    expect(dangerCard.className).not.toMatch(/bg-red-600/);
+    expect(dangerCard.className).toContain("bg-slate-800/50");
+    expect(screen.getByText(/3 scored = 3 tiered \+ 0 withheld/)).toBeTruthy();
+  });
+
+  // X2: terminology — tiers, not zones/ISO.
+  it("X2: tier wording replaces zone/ISO leftovers; no stray zone/ISO strings", async () => {
+    renderTabMca(mcaPayload());
+    await waitFor(() => expect(screen.getByText(/sideband dB severity tier distribution/)).toBeTruthy());
+    expect(screen.getByText(/tiers are score-derived, not measured/)).toBeTruthy();
+    expect(screen.queryByText(/zones are score-derived/)).toBeNull();
+    expect(screen.queryByText(/ISO 20816/i)).toBeNull();
+  });
+
+  // X3: link density — one drill-through per card; no inner duplicates in empty cards whose header already has the button.
+  it("X3: empty cards duplicate neither the header drill-through nor each other — exactly one Open in Trend Analyzer per card", async () => {
+    renderTabMca(mcaEmptyPayload());
+    await waitFor(() => expect(screen.getByText(/Worst assets \(MCA\)/)).toBeTruthy());
+    // Buttons: main empty dist card(1) + headers Current Spectrum/MCA-vs-Load/Sideband-Trend/Recent Runs(4)
+    // + empty-card-only buttons Operating State/Sensor-Route/Linked Work Orders(3) = 9 total with no
+    // inner TrendAnalyzerLink duplicates inside the Current Spectrum or Sideband dB Trend empty cards.
+    expect(screen.getAllByText(/Open in Trend Analyzer/).length).toBe(9);
+    fireEvent.click(screen.getAllByText(/Open in Trend Analyzer/)[0]);
+    await waitFor(() => expect(window.location.pathname).toBe("/trend-analyzer"));
+  });
+
+  // X4: test-context strip — stored fields only, verbatim "not recorded" when absent, one ingestion link, non-demo empty-state integrity.
+  it("X4: test context strip reads stored fields only, verbatim not recorded when absent, no sample dataset chip on non-demo tenant", async () => {
+    renderTabMca(mcaEmptyPayload());
+    await waitFor(() => expect(screen.getByText(/MCA Test Context/)).toBeTruthy());
+    for (const label of ["Test type", "Last scheduled test", "Next scheduled test", "Supply frequency", "PD phase window", "PD pulse height"]) {
+      expect(screen.getByText(label)).toBeTruthy();
+    }
+    // all six stored fields absent -> verbatim "not recorded" in the strip
+    expect(screen.getAllByText("not recorded").length).toBeGreaterThanOrEqual(6);
+    expect(screen.queryByText(/sample dataset/i)).toBeNull();
+    // one ingestion link
+    expect(screen.getAllByText(/Automated Data Migration/).length).toBeGreaterThan(0);
+    // never inferred from sideband dB: no numeric sideband dB reading is rendered anywhere
+    expect(screen.queryByText(/\d+(?:\.\d+)? sideband dB/)).toBeNull();
+  });
+
+  // X6: ?tab=mcsa alias renders MCA tab and normalizes address to ?tab=mca via replaceState.
+  it("X6: ?tab=mcsa renders the MCA tab and normalizes the address to ?tab=mca", async () => {
+    renderTabMca(mcaPayload());
+    await waitFor(() =>
+      expect(screen.getAllByText(/MCA — Sideband Severity Bands/).length).toBeGreaterThan(0)
+    );
+    expect(window.location.search).toBe("?tab=mca");
+  });
+
+  // X5: no code path silently accepts legacy tech ids — analysis_type 'mcsa' is excluded from MCA runs.
+  it("X5: legacy analysis_type 'mcsa' rows are excluded from the MCA run list", async () => {
+    const p = mcaPayload();
+    p.recentAnalyses!.push({
+      assetId: "legacy-1",
+      component: "Legacy Bearing",
+      healthScore: 50,
+      primaryFault: "Legacy fault",
+      severity: "MEDIUM",
+      summary: "Legacy MCA scan",
+      timestamp: "2026-09-04T12:00:00Z",
+      telemetryProvenance: "sample dataset" as any,
+      sidebandDb: 99.0,
+      analysis_type: "mcsa"
+    });
+    renderTabMca(p);
+    await waitFor(() => expect(screen.getByText(/Recent MCA Runs/)).toBeTruthy());
+    expect(screen.getByText(/Rotor bar degradation/)).toBeTruthy();
+    expect(screen.queryByText(/Legacy Bearing/)).toBeNull();
+    expect(screen.queryByText(/99\.0 sideband dB/)).toBeNull();
+  });
+
+  // X7: click-proof drill/create — test context ingestion link navigates; trend-analyzer drill-through works.
+  it("X7: click-proof — MCA Test Context ingestion link navigates to /ai-data-migration", async () => {
+    renderTabMca(mcaEmptyPayload());
+    await waitFor(() => expect(screen.getByText(/MCA Test Context/)).toBeTruthy());
+    const heading = screen.getByText(/MCA Test Context/);
+    const card = heading.parentElement!.parentElement! as HTMLElement;
+    fireEvent.click(within(card).getByText(/Automated Data Migration/));
+    await waitFor(() => expect(window.location.pathname).toBe("/ai-data-migration"));
   });
 });
