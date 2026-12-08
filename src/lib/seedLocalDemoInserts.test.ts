@@ -292,4 +292,50 @@ describe("seedLocalDemo multi-row INSERT integrity (F1 / F4)", () => {
     expect(multiTech).toContain("referenceTemp");
     expect(multiTech).toContain("ambientTemp");
   });
+
+  // --- U2: seed content truth — ultrasound rows carry dBµV + ultrasound fault signatures, never vibration ---
+  it("seeded ultrasound telemetry carries application mode + tuned kHz band + dBµV unit", () => {
+    const usIdx = multiTech.indexOf('analysisType: "ultrasound"');
+    expect(usIdx).not.toBe(-1);
+    const blockEnd = multiTech.indexOf("tenantId: companyId", usIdx);
+    const usBlock = multiTech.slice(usIdx, blockEnd + "tenantId: companyId".length);
+    expect(usBlock).toContain("applicationMode:");
+    expect(usBlock).toContain("frequencyKhz:");
+    expect(usBlock).toContain("faultSignature:");
+    expect(usBlock).toContain('unit: "dBµV"');
+  });
+
+  it("seeded ultrasound telemetry carries ultrasound fault signatures, never vibration signatures", () => {
+    const usIdx = multiTech.indexOf('analysisType: "ultrasound"');
+    expect(usIdx).not.toBe(-1);
+    const blockEnd = multiTech.indexOf("tenantId: companyId", usIdx);
+    const usBlock = multiTech.slice(usIdx, blockEnd + "tenantId: companyId".length);
+    // fault-signature literals are defined in the const usFault block just
+    // ahead of the ultrasound INSERT; assert on the whole multiTech block.
+    expect(multiTech).toMatch(/Bearing impacting \/ lubrication deficit/);
+    expect(multiTech).toMatch(/Compressed-air \/ gas leak/);
+    expect(multiTech).toMatch(/Corona \/ surface \/ floating discharge/);
+    expect(usBlock).not.toMatch(/BPFO/);
+    expect(usBlock).not.toMatch(/BPFI/);
+    expect(usBlock).not.toMatch(/\b2X\b/);
+    expect(usBlock).toMatch(/primaryFault: usFault/);
+  });
+
+  it("seeded ultrasound telemetry never uses mm/s units (dBµV only)", () => {
+    const usIdx = multiTech.indexOf('analysisType: "ultrasound"');
+    expect(usIdx).not.toBe(-1);
+    const blockEnd = multiTech.indexOf("tenantId: companyId", usIdx);
+    const usBlock = multiTech.slice(usIdx, blockEnd + "tenantId: companyId".length);
+    expect(usBlock).not.toMatch(/[Mm]m\/s/);
+    expect(usBlock).not.toMatch(/\bm\/s\b/);
+    expect(usBlock).toContain('unit: "dBµV"');
+  });
+
+  it("seeded ultrasound primary_fault never stores a vibration signature", () => {
+    const usIdx = multiTech.indexOf('analysisType: "ultrasound"');
+    expect(usIdx).not.toBe(-1);
+    const blockEnd = multiTech.indexOf("tenantId: companyId", usIdx);
+    const usBlock = multiTech.slice(usIdx, blockEnd + "tenantId: companyId".length);
+    expect(usBlock).not.toMatch(/BPFO|BPFI|2X/);
+  });
 });

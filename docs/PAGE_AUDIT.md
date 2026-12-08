@@ -929,3 +929,92 @@ Surface: `?tab=thermography` (ThermographyTab) + DashboardPayload + dashboardSel
 - 3 files edited: `src/components/dashboard/ThermographyTab.tsx`, `src/components/dashboard/dashboardTabs.test.tsx`. (=2 files; K5/K6/K7 all in ThermographyTab.tsx, K8 tests in dashboardTabs.test.tsx.) No new npm dependency. No `.env`/secret values read. No commit.
 - All edits are source fixes; no tests weakened or deleted.
 - Honesty doctrine: no default score substituted; reference ΔT / camera / palette / level-span / trend withheld verbatim as "not recorded"/null when absent; seeded rows carry `telemetry_provenance: "sample dataset"` (verbatim); nothing inferred from colors or substrate.
+
+---
+
+## Pass 16A decisions (verdict log) — ultrasound seed truth + selector fallback + row data path
+
+Surface: `?tab=ultrasound` Health Dashboard tab (`src/components/dashboard/UltrasoundTab.tsx`) + `DashboardPayload`, `dashboardSelectors`, server `computeAssetHealthScore` + demo seed. Proved from source; no ISO 20816 / vibration zone letters / machine-group / support-stiffness / BPFO-BPFI-2X / mm/s wording on the ultrasound tab; tenant-scoped via session-bound `data` prop (server `/api/dashboard` binds `tenant_id` from session at `server.ts:9946`); role gating and security middleware untouched.
+
+| # | Decision | File:line | Reason |
+|---|----------|-----------|--------|
+| 16A-1 | U2 seed truth: ultrasound inserts now store `peak_dbmv`/`baseline_dbmv`/`delta_db` with unit `dBµV`, application mode (`mechanical`/`leak`/`electrical`), tuned kHz band, ultrasound fault signatures (bearing impacting/lubrication deficit, compressed-air/gas leak, corona/surface/floating discharge) via `usFault`/`usMode`/`usKhz` in `primaryFault` + telemetry; every seeded row carries `seed_marker` + `telemetry_provenance: "sample dataset"`; typed casts, multiplier == placeholder count, idempotent via `seed_marker` delete+reinsert, dev-only `guardTarget`. | `scripts/seedLocalDemo.ts` (ultrasound block) | U2 — dBµV seed truth; no vibration/mm/s in ultrasound rows. |
+| 16A-2 | U2 seed test: extended `seedLocalDemoInserts.test.ts` to assert ultrasound rows carry application mode + kHz band + dBµV unit, ultrasound fault signatures (never BPFO/BPFI/2X), never mm/s units. | `src/lib/seedLocalDemoInserts.test.ts` | U2 — seed content truth assertions. |
+| 16A-3 | U3 selector fallback: `techMeasuredReadings` reads scoreComponents `peakDbuV` first, falls back to the raw `peak_dbmv` column (`asset.peakDbmv`) when the token is absent; scoreComponents path stays authoritative for new diagnostics. | `src/lib/dashboardSelectors.ts:354-410` | U3 — already-seeded rows render peak dBµV without re-seed. |
+| 16A-4 | U3/U4 infra: `AssetHealthScore.peakDbmv/baselineDbmv/deltaDb` + `recentAnalyses.peakDbmv/baselineDbmv/deltaDb` exposed on `DashboardPayload`; server populates both from stored columns (`computeAssetHealthScore` emits `peakDbuV <value>` into scoreComponents so it carries the dBµV token; recent-analyses mapping). | `src/components/Dashboard.tsx:15-22, 83-94`; `server.ts:9557-9711, 10383-10400` | U3/U4 — column data reachable by selectors and recent-runs rows. |
+| 16A-5 | U4 row data path: worst-assets peak cell shows peak dBµV + Δ dB with explicit units (or verbatim "not recorded"/"Δ not recorded"); recent-runs rows show peak dBµV + Δ dB, relative age + absolute timestamp with time-zone name, per-row "sample dataset" chip (demo only), ultrasound fault signature (`primaryFault`). | `src/components/dashboard/UltrasoundTab.tsx` | U4 — honest row data + units + chips. |
+
+### Per-button verdict table (Pass 16A)
+
+| Control | File:line | PURPOSE verdict | WIRING verdict | ACTION taken |
+|---|-----------|-----------------|----------------|--------------|
+| Worst-assets peak cell | `UltrasoundTab.tsx:peak cell` | KEEP (worst assets by peak dBµV) | NOW shows `peak.toFixed(1) + " dBµV"` + `Δ dB` (amber) or "Δ not recorded" / "not recorded" | Units + Δ readout (16A-5) |
+| Recent-runs rows | `UltrasoundTab.tsx:recent-analyses map` | KEEP (recent ultrasound runs) | Peak + Δ + units; relative age + absolute timestamp tz; sample dataset chip (demo); fault signature; deep-link preserved | Enhanced (16A-5) |
+| Open in Trend Analyzer | `UltrasoundTab.tsx` | KEEP (deep-link) | `/trend-analyzer?tab=ultrasound` (+ `&asset=`) | Click-proof (unchanged) |
+| Automated Data Migration | `UltrasoundTab.tsx` | KEEP (host binding) | `/ai-data-migration` | Kept (unchanged) |
+
+### Security gate (six questions) — Pass 16A
+
+1. Touches tenant-owned data? → Reads only the tenant-scoped `data` prop; `/api/dashboard` binds `tenant_id` from the verified session only; ultrasound queries add `AND analysis_type = 'ultrasound' + tenant_id = $1`. Seed writes stay demo-company-scoped (`tenant_id = $1`). Negative coverage: existing tenant-isolation locks unchanged.
+2. Adds a route? → No new routes.
+3. Touches secrets/config? → None. No `.env`/secret values read or printed.
+4. Paid-provider call? → None.
+5. Destructive SQL? → None added; seed DELETE is tenant-scoped + marker-scoped (dev-only script).
+6. Test count decrease? → No (1874 → 1878; +4 new U2 tests). No decrease, no new failures.
+
+### Notes (Pass 16A)
+- `npx tsc --noEmit` → exit 0. Targeted vitest (`seedLocalDemoInserts.test.ts`, ultrasound harness, US1, dashboardTabs) green: 98 passed. Full suite 167 files / 1878 tests passed, 0 failures (baseline 1874; +4). No decrease, no new failures.
+- 6 files edited: `scripts/seedLocalDemo.ts`, `src/lib/seedLocalDemoInserts.test.ts`, `src/components/Dashboard.tsx`, `server.ts`, `src/lib/dashboardSelectors.ts`, `src/components/dashboard/UltrasoundTab.tsx`. (=6 edits, <=6 bound.) No new npm dependency. No `.env`/secret values read. No commit.
+- All edits are source fixes; no tests weakened or deleted.
+- Honesty doctrine: seeded rows carry `telemetry_provenance: "sample dataset"` (verbatim); peak/baseline/Δ dB rendered verbatim or "not recorded" — never inferred; scoreComponents carries the `peakDbuV` dBµV token (no default score).
+- U3/U4 row/tech-isolation runtime tests (tech-isolation no BPFO/BPFI/2X/mm/s, units/chips/age/tz on rows, both selector paths) land in Pass 16B under U11 (recharts mocked as established).
+
+---
+
+## Pass 16B decisions (verdict log) — ultrasound tier unity + U5/U6/U7/U8/U9/U10 panels/strips + U11 tests
+
+Surface: `?tab=ultrasound` Health Dashboard tab (`src/components/dashboard/UltrasoundTab.tsx`) + `DashboardPayload`, `dashboardSelectors`, server `computeAssetHealthScore` + demo seed. Proved from source; no ISO 20816 / vibration zone letters / machine-group / support-stiffness / BPFO-BPFI-2X / mm/s wording on the ultrasound tab; tenant-scoped via session-bound `data` prop (server `/api/dashboard` binds `tenant_id` from session at `server.ts:9946`); role gating and security middleware untouched.
+
+| # | Decision | File:line | Reason |
+|---|----------|-----------|--------|
+| 16B-1 | U1 tier-label unity: distribution titled "dBµV baseline-delta tier distribution"; bar segments + four cards use SAME tier names (Normal / Monitor / Alarm / Danger); Δ dB tier boundaries (Normal <8 · Monitor [8,16) · Alarm [16,35) · Danger ≥35) render only when baseline + frequency band recorded; rows lacking baseline/Δ dB render a WITHHELD chip + default-score badge; single dynamic provenance sentence; zero "ISO 20816" on the tab. | `UltrasoundTab.tsx:U1 tier block` | U1 — bar/card label equality; honest withholding. |
+| 16B-2 | U5 peak/baseline/Δ dB summary strip: peak dBµV, baseline dBµV, Δ dB rise per latest inspection from stored peak_dbmv / baseline_dbmv / delta_db; verbatim "not recorded" when absent; never inferred; explicit dBµV/dB units. | `UltrasoundTab.tsx:U5 strip` | U5 — stored-fields-only summary; honesty doctrine. |
+| 16B-3 | U6 application mode & kHz strip: application/fault mode + tuned kHz band from stored telemetry only (replaces misplaced machine-group/support-stiffness chips); verbatim "not recorded" per absent field; never inferred from dBµV. | `UltrasoundTab.tsx:U6 strip` | U6 — stored-only mode/band; misplaced chips removed. |
+| 16B-4 | U7 dBµV trend panel: compact honest empty card ("No dBµV trend recorded") when no per-inspection trend series stored; never synthesizes or interpolates; Open in Trend Analyzer deep-link preserved. | `UltrasoundTab.tsx:U7 panel` | U7 — honest empty; stored trend only. |
+| 16B-5 | U8 acoustic snapshot panel: compact honest card ("No acoustic capture stored") + ingestion link when no ultrasonic time/frequency/acoustic capture stored; never synthesizes audio or imagery. | `UltrasoundTab.tsx:U8 panel` | U8 — never synthesizes; ingestion link provided. |
+| 16B-6 | U9 load chart: points gated strictly on paired dBµV + load; labeled axes (Peak dBµV / Production Load %); honest empty card ("No ultrasound vs load data") when absent; never interpolates or infers load. | `UltrasoundTab.tsx:U9 chart` | U9 — stored paired points only; honesty doctrine. |
+| 16B-7 | U10 parity panels: operating-state strip, sensor/route-health strip, linked work-orders panel with ultrasound-scoped create button (enabled/disabled with honest reasons — requires latest run + assetId); keyboard row navigation + focus rings on work-order rows; palette scrollbars; honest empty states when data absent. | `UltrasoundTab.tsx:U10 panels` | U10 — stored-only panels; honest disabled states. |
+| 16B-8 | U11 tests: tier-label unity (bar/card Normal/Monitor/Alarm/Danger, zero ISO 20816), tech-isolation (no BPFO/BPFI/2X/mm/s on tab), units/chips/relative-age/absolute-timestamp-tz on rows, summary/trend/snapshot empty-state integrity for non-demo tenants, click-proof drill-through + create-work-order; recharts mocked as established. | `src/components/dashboard/dashboardTabs.test.tsx:Pass 16B describe` | U11 — full runtime + unit coverage. |
+| 16B-9 | U6 data foundation: `recentAnalyses.applicationMode`/`frequencyKhz` exposed on `DashboardPayload`; server maps stored telemetry `applicationMode`/`frequencyKhz` into recent analyses. | `src/components/Dashboard.tsx:types`; `server.ts:recent-analyses map` | U6 — mode/band reachable by rows/strip. |
+
+### Per-button verdict table (Pass 16B)
+
+| Control | File:line | PURPOSE verdict | WIRING verdict | ACTION taken |
+|---|-----------|-----------------|----------------|--------------|
+| Tier distribution bar + four cards | `UltrasoundTab.tsx:U1` | KEEP (host binding; dBµV baseline-delta tier distribution) | WORKS — Normal/Monitor/Alarm/Danger on both bar and cards; Δ dB boundaries only when baseline+kHz recorded; WITHHELD chip otherwise | Unified (16B-1) |
+| Peak / Baseline / Δ dB summary strip | `UltrasoundTab.tsx:U5` | KEEP (new) | WORKS — stored peak_dbmv/baseline_dbmv/delta_db verbatim; "not recorded" when absent | Added (16B-2) |
+| Application Mode & kHz Band strip | `UltrasoundTab.tsx:U6` | KEEP (new; replaces machine-group/support chips) | WORKS — stored applicationMode/frequencyKhz; "not recorded" when absent | Added (16B-3); chips removed (host verdict) |
+| dBµV Trend panel | `UltrasoundTab.tsx:U7` | KEEP (new) | WORKS — honest empty "No dBµV trend recorded" when no stored series | Added (16B-4) |
+| Acoustic Snapshot panel | `UltrasoundTab.tsx:U8` | KEEP (new) | WORKS — honest empty "No acoustic capture stored" + ingestion link; no synthesized audio/imagery | Added (16B-5) |
+| Ultrasound vs Production Load chart | `UltrasoundTab.tsx:U9` | KEEP (host binding) | WORKS — gated on stored paired dBµV+load; labeled axes; honest empty when absent | Rewired (16B-6) |
+| Operating State strip | `UltrasoundTab.tsx:U10` | KEEP (new) | WORKS — honest empty "Operating state not recorded" | Added (16B-7) |
+| Sensor / Route Health strip | `UltrasoundTab.tsx:U10` | KEEP (new) | WORKS — honest empty "Route health not recorded" | Added (16B-7) |
+| Linked Work Orders + create button | `UltrasoundTab.tsx:U10` | KEEP (new) | WORKS — create disabled with honest reason (no latest-run asset) | Added (16B-7) |
+| Open in Trend Analyzer | `UltrasoundTab.tsx` | KEEP (deep-link) | WORKS — `/trend-analyzer?tab=ultrasound` (+ `&asset=`) | Click-proof tested (U11) |
+| Automated Data Migration | `UltrasoundTab.tsx` | KEEP (host binding) | `/ai-data-migration` | Kept (unchanged) |
+
+### Security gate (six questions) — Pass 16B
+
+1. Touches tenant-owned data? → Reads only the tenant-scoped `data` prop; `/api/dashboard` binds `tenant_id` from the verified session only; ultrasound queries add `AND analysis_type = 'ultrasound' + tenant_id = $1`. Seed writes stay demo-company-scoped (`tenant_id = $1`). Negative coverage: existing tenant-isolation locks unchanged.
+2. Adds a route? → No new routes.
+3. Touches secrets/config? → None. No `.env`/secret values read or printed.
+4. Paid-provider call? → None.
+5. Destructive SQL? → None added; seed DELETE is tenant-scoped + marker-scoped (dev-only script).
+6. Test count decrease? → No (1878 → 1887; +9 new U11 tests). No decrease, no new failures.
+
+### Notes (Pass 16B)
+- `npx tsc --noEmit` → exit 0. Targeted vitest `dashboardTabs.test.tsx` green: 67 passed (incl. 9 new U11). Full suite 167 files / 1887 tests passed, 0 failures (baseline 1874; +13 cumulative). No decrease, no new failures.
+- 4 files edited: `src/components/dashboard/UltrasoundTab.tsx`, `server.ts`, `src/components/Dashboard.tsx`, `src/components/dashboard/dashboardTabs.test.tsx`. (=4 edits, <=6 bound.) No new npm dependency. No `.env`/secret values read. No commit.
+- All edits are source fixes; no tests weakened or deleted.
+- Honesty doctrine: peak/baseline/Δ dB rendered verbatim or "not recorded" — never inferred; scoreComponents carries the `peakDbuV` dBµV token (no default score); machine-group/support-stiffness chips (vibration context) removed from the ultrasound tab; no audio/imagery synthesized; load never interpolated.
+- Recharts mocked as established in `dashboardTabs.test.tsx` (ResponsiveContainer/LineChart/Line pass children through; `Label` renders values as text) — no production behavior change.

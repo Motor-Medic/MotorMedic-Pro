@@ -9558,13 +9558,34 @@ async function computeAssetHealthScore(
   assetId: string,
   pool: any,
   companyId?: number
-): Promise<{ score: number | null; components: string; deltaT: number | null }> {
-  if (!pool) return { score: null, components: "No database connection", deltaT: null };
+): Promise<{
+  score: number | null;
+  components: string;
+  deltaT: number | null;
+  peakDbmv: number | null;
+  baselineDbmv: number | null;
+  deltaDb: number | null;
+}> {
+  if (!pool)
+    return {
+      score: null,
+      components: "No database connection",
+      deltaT: null,
+      peakDbmv: null,
+      baselineDbmv: null,
+      deltaDb: null
+    };
 
   const scores: number[] = [];
   const components: string[] = [];
   /** Raw stored delta_t °C (fallback when scoreComponents lacks the deltaT token). */
   let deltaT: number | null = null;
+  /** Raw stored peak_dbmv dBµV (fallback when scoreComponents lacks the peakDbuV token). */
+  let peakDbmv: number | null = null;
+  /** Raw stored baseline_dbmv dBµV. */
+  let baselineDbmv: number | null = null;
+  /** Raw stored delta_db dB. */
+  let deltaDb: number | null = null;
 
   // Fetch latest analysis per technology for this asset
   // Vibration analysis (from analysis_results where analysis_type='vibration' or default)
@@ -9670,11 +9691,24 @@ async function computeAssetHealthScore(
       [assetId, companyId]
     );
     if (usRes.rows.length > 0) {
-      const score = computeTechHealthScore("ultrasound", usRes.rows[0]);
+      const usRow = usRes.rows[0];
+      const score = computeTechHealthScore("ultrasound", usRow);
       if (score != null) {
         scores.push(score);
         components.push(`us ${score}`);
       }
+      // Emit the stored peak dBµV as a measured scoreComponent so the
+      // dashboard's tech-measured selectors register real ultrasound readings
+      // and scoreComponents carries the dBµV token (never a default score).
+      const p = Number(usRow.peak_dbmv);
+      const b = Number(usRow.baseline_dbmv);
+      const d = Number(usRow.delta_db);
+      if (Number.isFinite(p)) {
+        peakDbmv = p;
+        components.push(`peakDbuV ${Math.round(p * 100) / 100}`);
+      }
+      if (Number.isFinite(b)) baselineDbmv = b;
+      if (Number.isFinite(d)) deltaDb = d;
     }
   } catch (err) {
     console.error("[computeAssetHealthScore] ultrasound query failed:", err);
@@ -9704,12 +9738,26 @@ async function computeAssetHealthScore(
   }
 
   if (scores.length === 0) {
-    return { score: null, components: "No diagnostic readings available", deltaT: null };
+    return {
+      score: null,
+      components: "No diagnostic readings available",
+      deltaT: null,
+      peakDbmv: null,
+      baselineDbmv: null,
+      deltaDb: null
+    };
   }
 
   // Equal weighting across available technologies
   const avgScore = Math.round(scores.reduce((a, b) => a + b, 0) / scores.length);
-  return { score: avgScore, components: components.join(" + "), deltaT };
+  return {
+    score: avgScore,
+    components: components.join(" + "),
+    deltaT,
+    peakDbmv,
+    baselineDbmv,
+    deltaDb
+  };
 }
 
 /**
@@ -10005,21 +10053,25 @@ app.get("/api/dashboard", async (req, res) => {
     }
 
     // Compute per-asset health scores
-    const assetHealthScores: Array<{ assetId: string; assetName: string; healthScore: number | null; scoreComponents: string; criticality: string | null; deltaT: number | null }> = [];
+    const assetHealthScores: Array<{ assetId: string; assetName: string; healthScore: number | null; scoreComponents: string; criticality: string | null; deltaT: number | null; peakDbmv: number | null; baselineDbmv: number | null; deltaDb: number | null }> = [];
     // Registry class source: asset id -> stored criticality (class is registry metadata, never health score).
     const assetCriticality = new Map<string, string | null>();
     for (const asset of allAssets) {
       assetCriticality.set(String(asset.id), asset.criticality != null ? String(asset.criticality) : null);
     }
     for (const asset of allAssets) {
-      const { score, components, deltaT } = await computeAssetHealthScore(asset.id, pool, companyId);
+      const { score, components, deltaT, peakDbmv, baselineDbmv, deltaDb } =
+        await computeAssetHealthScore(asset.id, pool, companyId);
       assetHealthScores.push({
         assetId: asset.id,
         assetName: asset.name || asset.tag || asset.id,
         healthScore: score,
         scoreComponents: components,
         criticality: assetCriticality.get(String(asset.id)) ?? null,
-        deltaT
+        deltaT,
+        peakDbmv,
+        baselineDbmv,
+        deltaDb
       });
     }
 
@@ -10384,24 +10436,33 @@ app.get("/api/dashboard", async (req, res) => {
     let aiBriefing: string | null = null;
     try {
       const recentRes = await pool.query(
-        `SELECT asset_id, component, health_score, primary_fault, severity, summary, timestamp, telemetry_data, delta_t
+        `SELECT asset_id, component, health_score, primary_fault, severity, summary, timestamp, telemetry_data, delta_t, peak_dbmv, baseline_dbmv, delta_db
          FROM analysis_results
          WHERE tenant_id = $1
          ORDER BY timestamp DESC NULLS LAST
          LIMIT 8`,
         [companyId]
       );
-      recentAnalyses = recentRes.rows.map((r) => ({
-        assetId: r.asset_id != null ? String(r.asset_id) : null,
-        component: r.component != null ? String(r.component) : null,
-        healthScore: r.health_score != null ? Number(r.health_score) : null,
-        primaryFault: r.primary_fault != null ? String(r.primary_fault) : null,
-        severity: r.severity != null ? String(r.severity) : null,
-        summary: r.summary != null ? String(r.summary) : null,
-        timestamp: r.timestamp,
-        telemetryProvenance: readTelemetryProvenance(r.telemetry_data),
-        deltaT: r.delta_t != null ? Number(r.delta_t) : null
-      }));
+      recentAnalyses = recentRes.rows.map((r) => {
+        const td = r.telemetry_data ?? {};
+        return {
+          assetId: r.asset_id != null ? String(r.asset_id) : null,
+          component: r.component != null ? String(r.component) : null,
+          healthScore: r.health_score != null ? Number(r.health_score) : null,
+          primaryFault: r.primary_fault != null ? String(r.primary_fault) : null,
+          severity: r.severity != null ? String(r.severity) : null,
+          summary: r.summary != null ? String(r.summary) : null,
+          timestamp: r.timestamp,
+          telemetryProvenance: readTelemetryProvenance(r.telemetry_data),
+          deltaT: r.delta_t != null ? Number(r.delta_t) : null,
+          peakDbmv: r.peak_dbmv != null ? Number(r.peak_dbmv) : null,
+          baselineDbmv: r.baseline_dbmv != null ? Number(r.baseline_dbmv) : null,
+          deltaDb: r.delta_db != null ? Number(r.delta_db) : null,
+          // U6 application mode + tuned kHz band from stored telemetry only.
+          applicationMode: td.applicationMode != null ? String(td.applicationMode) : null,
+          frequencyKhz: td.frequencyKhz != null ? Number(td.frequencyKhz) : null
+        };
+      });
 
       if (recentAnalyses.length > 0) {
         const criticalish = recentAnalyses.filter((a) => {

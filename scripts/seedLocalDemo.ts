@@ -1130,7 +1130,17 @@ async function insertMultiTechAnalysisResults(
         tenantId: companyId
       });
 
-      // Ultrasound — dBµV vs baseline
+      // Ultrasound — dBµV vs baseline (application mode + tuned kHz band + ultrasound fault signature;
+      // never vibration signatures BPFO/BPFI/2X and never mm/s units).
+      const usModes = ["mechanical", "leak", "electrical"] as const;
+      const usMode = usModes[assetIndex % 3];
+      const usFault =
+        usMode === "mechanical"
+          ? "Bearing impacting / lubrication deficit"
+          : usMode === "leak"
+            ? "Compressed-air / gas leak"
+            : "Corona / surface / floating discharge";
+      const usKhz = usMode === "mechanical" ? 40 : usMode === "leak" ? 40 : 20;
       const peakDbmv = round(40 + 25 * t + deterministicNoise(day + assetIndex * 11) * 5);
       const baselineDbmv = round(35);
       rows.push({
@@ -1139,7 +1149,7 @@ async function insertMultiTechAnalysisResults(
         daysAgo: daysAgoForDay(day),
         healthScore: health,
         severity: severityForHealth(health),
-        primaryFault: fault,
+        primaryFault: usFault,
         deltaT: null,
         peakDbmv,
         baselineDbmv,
@@ -1148,6 +1158,9 @@ async function insertMultiTechAnalysisResults(
         telemetry: JSON.stringify({
           seed_marker: SEED_MARKER,
           telemetry_provenance: "sample dataset",
+          applicationMode: usMode,
+          frequencyKhz: usKhz,
+          faultSignature: usFault,
           peakDbmv,
           baselineDbmv,
           deltaDb: round(peakDbmv - baselineDbmv),

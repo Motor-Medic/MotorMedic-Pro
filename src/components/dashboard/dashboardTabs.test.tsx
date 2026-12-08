@@ -1745,3 +1745,143 @@ describe("Pass 15B — K8 thermography label unity + panel empty-state integrity
     expect(screen.queryByText(/sample dataset/i)).toBeNull();
   });
 });
+
+describe("Pass 16B — U11 ultrasound tier-label unity + tech-isolation + panels + click-proof", () => {
+  const fetchMock = vi.fn();
+  function jsonResponse(data: unknown): Response {
+    return new Response(JSON.stringify(data), { status: 200, headers: { "content-type": "application/json" } });
+  }
+  function renderTabUs(payload: DashboardPayload) {
+    fetchMock.mockImplementationOnce(async () => jsonResponse(payload));
+    history.pushState({}, "", "?tab=ultrasound");
+    return render(
+      <Dashboard companyId={1} onNavigate={() => {}} onStartQuickAnalysis={() => {}} onAddAsset={() => {}} initialData={payload} initialLoading={false} />
+    );
+  }
+  beforeEach(() => {
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.startsWith("/api/dashboard")) return jsonResponse(makePayload());
+      return jsonResponse({});
+    });
+    vi.stubGlobal("fetch", fetchMock);
+  });
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+    history.pushState({}, "", "/");
+  });
+
+  function usLabelPayload(): DashboardPayload {
+    return makePayload({
+      demoSeeded: true,
+      assetHealthScores: [
+        { assetId: "u-1", assetName: "Comp-1", healthScore: 82, scoreComponents: "us 70 peakDbuV 55", criticality: "A", peakDbmv: 55, baselineDbmv: 40, deltaDb: 15 },
+        { assetId: "u-2", assetName: "Pump-2", healthScore: 55, scoreComponents: "us 40 peakDbuV 30", criticality: "BC", peakDbmv: 30, baselineDbmv: 28, deltaDb: 2 },
+        { assetId: "u-4", assetName: "Motor-4", healthScore: 30, scoreComponents: "us 25 peakDbuV 70", criticality: "A", peakDbmv: 70, baselineDbmv: 25, deltaDb: 45 }
+      ],
+      healthZones: { A: 2, B: 0, C: 0, D: 0 },
+      techLanes: [{ key: "ultrasound", name: "Ultrasound", unit: "dBµV", n: 1, total: 3, worstValue: 70, worstAssetTag: "Motor-4", lastRecorded: "2026-09-01T10:00:00Z", provenance: "sample dataset" as any }],
+      recentAnalyses: [
+        { assetId: "u-1", component: "Drive-End Bearing", healthScore: 82, primaryFault: "Bearing impacting / lubrication deficit", severity: "HIGH", summary: "Bearing impacting scan", timestamp: "2026-09-01T10:00:00Z", telemetryProvenance: "sample dataset" as any, peakDbmv: 55, baselineDbmv: 40, deltaDb: 15, applicationMode: "mechanical", frequencyKhz: 40 }
+      ]
+    });
+  }
+
+  function usEmptyPayload(): DashboardPayload {
+    return makePayload({
+      demoSeeded: false,
+      assetHealthScores: [
+        { assetId: "u-1", assetName: "Comp-1", healthScore: null, scoreComponents: "", criticality: null, peakDbmv: null, baselineDbmv: null, deltaDb: null },
+        { assetId: "u-2", assetName: "Pump-2", healthScore: null, scoreComponents: "", criticality: null, peakDbmv: null, baselineDbmv: null, deltaDb: null }
+      ],
+      healthZones: { A: 0, B: 0, C: 0, D: 0 },
+      techLanes: [{ key: "ultrasound", name: "Ultrasound", unit: "dBµV", n: 0, total: 0, worstValue: null, worstAssetTag: null, lastRecorded: null, provenance: null }],
+      recentAnalyses: []
+    });
+  }
+
+  it("U1: bar segments + four cards share band names Normal/Monitor/Alarm/Danger; zero ISO 20816; Δ dB tier boundaries render", async () => {
+    renderTabUs(usLabelPayload());
+    await waitFor(() => expect(screen.getByText(/dBµV baseline-delta tier distribution/)).toBeTruthy());
+    expect(screen.queryByText(/ISO 20816/i)).toBeNull();
+    ["Normal", "Monitor", "Alarm", "Danger"].forEach((band) => {
+      expect(screen.getAllByText(band).length).toBeGreaterThan(0);
+    });
+    expect(screen.getByText(/Normal <8/)).toBeTruthy();
+    expect(screen.getByText(/Danger ≥35/)).toBeTruthy();
+    // baseline + frequency band recorded on all seeded rows -> no withheld chip
+    expect(screen.queryByText(/withheld/)).toBeNull();
+  });
+
+  it("U1: Δ dB tier boundary withheld + default-score badge when baseline not recorded", async () => {
+    const payload = usLabelPayload();
+    payload.assetHealthScores![2] = { ...payload.assetHealthScores![2], baselineDbmv: null, deltaDb: null };
+    renderTabUs(payload);
+    await waitFor(() => expect(screen.getByText(/dBµV baseline-delta tier distribution/)).toBeTruthy());
+    expect(screen.getAllByText(/withheld/).length).toBeGreaterThan(0);
+  });
+
+  it("U11 tech-isolation: no BPFO/BPFI/2X/mm/s renders anywhere on the ultrasound tab", async () => {
+    renderTabUs(usLabelPayload());
+    await waitFor(() => expect(screen.getByText(/dBµV baseline-delta tier distribution/)).toBeTruthy());
+    expect(screen.queryByText(/BPFO/)).toBeNull();
+    expect(screen.queryByText(/BPFI/)).toBeNull();
+    expect(screen.queryByText(/\b2X\b/)).toBeNull();
+    expect(screen.queryByText(/mm\/s/)).toBeNull();
+  });
+
+  it("U4: worst-assets row renders peak dBµV + Δ dB with units and fault signature", async () => {
+    renderTabUs(usLabelPayload());
+    await waitFor(() => expect(screen.getByText(/Worst assets \(ultrasound\)/)).toBeTruthy());
+    expect(screen.getAllByText(/55\.0 dBµV/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/Δ 15\.0 dB/).length).toBeGreaterThan(0);
+    expect(screen.getByText(/Bearing impacting \/ lubrication deficit/)).toBeTruthy();
+  });
+
+  it("U4: recent-runs row renders peak + Δ + units, relative age + absolute timestamp tz, sample dataset chip, fault signature", async () => {
+    renderTabUs(usLabelPayload());
+    await waitFor(() => expect(screen.getByText(/Recent Ultrasound Runs/)).toBeTruthy());
+    expect(screen.getAllByText(/55\.0 dBµV/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/Δ 15\.0 dB/).length).toBeGreaterThan(0);
+    expect(screen.getByText(/d ago/)).toBeTruthy();
+    expect(screen.queryAllByText(/\d{4}/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/sample dataset/).length).toBeGreaterThan(0);
+    expect(screen.getByText(/Bearing impacting \/ lubrication deficit/)).toBeTruthy();
+  });
+
+  it("U5/U7/U8: empty-state integrity for non-demo tenant — summary not recorded, trend/snapshot honest empty, no sample dataset chip", async () => {
+    renderTabUs(usEmptyPayload());
+    await waitFor(() => expect(screen.getAllByText(/Peak dBµV/).length).toBeGreaterThan(0));
+    expect(screen.getAllByText(/not recorded/).length).toBeGreaterThan(0);
+    expect(screen.getByText(/No dBµV trend recorded/)).toBeTruthy();
+    expect(screen.getByText(/No acoustic capture stored/)).toBeTruthy();
+    expect(screen.queryByText(/sample dataset/i)).toBeNull();
+  });
+
+  it("U6: application mode + kHz strip reads stored fields only; verbatim not recorded when absent", async () => {
+    renderTabUs(usLabelPayload());
+    await waitFor(() => expect(screen.getByText(/Application Mode & kHz Band/)).toBeTruthy());
+    expect(screen.getByText(/mechanical/)).toBeTruthy();
+    expect(screen.getByText(/40 kHz/)).toBeTruthy();
+  });
+
+  it("U9: load chart labeled axes (Peak dBµV / Production Load %) when paired points exist; honest empty when none", async () => {
+    renderTabUs(usLabelPayload());
+    await waitFor(() => expect(screen.getByText(/Ultrasound vs Production Load/)).toBeTruthy());
+    // no load stored on dashboard payload -> honest empty card (scatter axes not rendered)
+    expect(screen.getByText(/No ultrasound vs load data/)).toBeTruthy();
+    expect(screen.queryByText(/Production Load \(%\)/)).toBeNull();
+  });
+
+  it("U10: drill-through Open in Trend Analyzer navigates to ?tab=ultrasound; create work order disabled without latest-run asset", async () => {
+    renderTabUs(usEmptyPayload());
+    await waitFor(() => expect(screen.getAllByText(/Open in Trend Analyzer/).length).toBeGreaterThan(0));
+    fireEvent.click(screen.getAllByText(/Open in Trend Analyzer/)[0]);
+    await waitFor(() => expect(window.location.pathname).toBe("/trend-analyzer"));
+    expect(window.location.search).toContain("tab=ultrasound");
+    // create work order disabled (no latest run / asset)
+    expect(screen.getByText(/Create work order for asset/)).toBeTruthy();
+    expect(screen.queryAllByText(/No asset context/).length).toBeGreaterThan(0);
+  });
+});

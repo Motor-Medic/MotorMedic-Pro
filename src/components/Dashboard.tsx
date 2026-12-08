@@ -20,6 +20,12 @@ interface AssetHealthScore {
   criticality: string | null;
   /** Raw stored delta_t °C column (fallback when scoreComponents lacks the deltaT token). */
   deltaT?: number | null;
+  /** Raw stored peak_dbmv dBµV column (fallback when scoreComponents lacks the peakDbuV token). */
+  peakDbmv?: number | null;
+  /** Raw stored baseline_dbmv dBµV column. */
+  baselineDbmv?: number | null;
+  /** Raw stored delta_db dB column. */
+  deltaDb?: number | null;
 }
 
 interface FleetAggregates {
@@ -91,6 +97,16 @@ export type DashboardPayload = {
     telemetryProvenance: TelemetryProvenance | null;
     /** Stored delta_t °C for thermography runs (null when not recorded). */
     deltaT?: number | null;
+    /** Stored peak dBµV for ultrasound runs (null when not recorded). */
+    peakDbmv?: number | null;
+    /** Stored baseline dBµV for ultrasound runs (null when not recorded). */
+    baselineDbmv?: number | null;
+    /** Stored delta dB for ultrasound runs (null when not recorded). */
+    deltaDb?: number | null;
+    /** Stored application/fault mode for ultrasound runs (null when not recorded). */
+    applicationMode?: string | null;
+    /** Stored tuned kHz band for ultrasound runs (null when not recorded). */
+    frequencyKhz?: number | null;
   }>;
   correlationData: unknown[];
   error?: string;

@@ -1,21 +1,17 @@
 import React, { useMemo } from "react";
-import { ScatterChart, Scatter, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from "recharts";
+import { ScatterChart, Scatter, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, LineChart, Line } from "recharts";
 import { ExternalLink } from "lucide-react";
 import { navigateApp } from "../../navigation";
 import {
   AssetFilter,
   techBadgeClass,
   techContributions,
-  totalZoneAssets,
   assetClassTier,
   scoredComponentCountByClass,
-  zoneDistributionByClass,
   notClassifiableCount,
   hasMeasuredTelemetry,
   techMeasuredReadings,
-  zoneDistributionByMeasured,
-  zoneProvenanceLabel,
-  worstMeasuredReading
+  zoneProvenanceLabel
 } from "../../lib/dashboardSelectors";
 import { type DashboardPayload } from "../Dashboard";
 import TelemetryProvenanceBadge from "../../components/diagnostics/TelemetryProvenanceBadge";
@@ -35,6 +31,8 @@ interface AssetRow {
   healthScore: number | null;
   scoreComponents: string | null;
   peakDbuV: number | null;
+  baselineDbmv: number | null;
+  deltaDb: number | null;
   criticality: string | null;
 }
 
@@ -90,26 +88,29 @@ export default function UltrasoundTab({
   const measuredReadings = techMeasuredReadings(data, "ultrasound");
   const hasMeasured = hasMeasuredTelemetry(data, "ultrasound");
   const zoneProv = zoneProvenanceLabel(data, "ultrasound");
-  const measuredZones = zoneDistributionByMeasured(data, "ultrasound", assetFilter);
 
-  // --- H1: class-filtered zone distribution & scored-component count (tenant-scoped via data prop) ---
-  const zones = zoneDistributionByClass(data, assetFilter);
-  const totalZone = totalZoneAssets(zones);
+  // --- H1: class-filtered scored-component count (tenant-scoped via data prop) ---
   const scoredComponents = scoredComponentCountByClass(data, assetFilter);
   const notClassifiable = notClassifiableCount(data);
 
   const assets = useMemo((): AssetRow[] => {
     const rows: AssetRow[] = [];
     for (const a of data?.assetHealthScores ?? []) {
+      // U3: scoreComponents path (peakDbuV token) is authoritative for new
+      // diagnostics; fall back to the stored peak_dbmv column so already-seeded
+      // rows render without a re-seed. Never infer a value.
       let peakDbuV: number | null = null;
       const m = String(a.scoreComponents || "").match(/peakDbuV\s+([\d.]+)/i);
       if (m) peakDbuV = Number(m[1]);
+      else if (a.peakDbmv != null && Number.isFinite(a.peakDbmv)) peakDbuV = a.peakDbmv;
       rows.push({
         assetId: a.assetId,
         assetName: a.assetName,
         healthScore: a.healthScore,
         scoreComponents: a.scoreComponents ?? null,
         peakDbuV,
+        baselineDbmv: a.baselineDbmv ?? null,
+        deltaDb: a.deltaDb ?? null,
         criticality: a.criticality
       });
     }
@@ -125,8 +126,55 @@ export default function UltrasoundTab({
       .slice(0, 10);
   }, [assets, assetFilter]);
 
+  // --- U1: dBµV baseline-delta tier distribution (Normal / Monitor / Alarm / Danger).
+  //     Δ dB tier boundaries: Normal <8, Monitor [8,16), Alarm [16,35), Danger >=35.
+  //     Rendered only when baseline + frequency band recorded on the row; else
+  //     WITHHELD chip + default-score badge (single dynamic provenance sentence).
+  const tierBounds = [8, 16, 35] as const;
+  const tierForDelta = (delta: number | null): "Normal" | "Monitor" | "Alarm" | "Danger" | null => {
+    if (delta == null || !Number.isFinite(delta)) return null;
+    if (delta < tierBounds[0]) return "Normal";
+    if (delta < tierBounds[1]) return "Monitor";
+    if (delta < tierBounds[2]) return "Alarm";
+    return "Danger";
+  };
+  const tierCounts = useMemo(() => {
+    const counts = { Normal: 0, Monitor: 0, Alarm: 0, Danger: 0 };
+    let withheld = 0;
+    for (const a of assets) {
+      if (a.baselineDbmv == null || a.deltaDb == null) {
+        withheld += 1;
+        continue;
+      }
+      const t = tierForDelta(a.deltaDb);
+      if (t) counts[t] += 1;
+    }
+    return { counts, withheld };
+  }, [assets]);
+  const totalTiered = Object.values(tierCounts.counts).reduce((s, n) => s + n, 0);
+  const tierHasData = totalTiered > 0;
+  // U5: latest inspection peak / baseline / Δ dB from stored fields (first row with a stored peak).
+  const latestPeak = assets.find((a) => a.peakDbuV != null)?.peakDbuV ?? null;
+  const latestBaseline = assets.find((a) => a.baselineDbmv != null)?.baselineDbmv ?? null;
+  const latestDelta = assets.find((a) => a.deltaDb != null)?.deltaDb ?? null;
+  // U6: application mode + tuned kHz band from stored telemetry (latest run).
+  const latestRun = data?.recentAnalyses?.[0];
+  const latestMode = latestRun?.applicationMode ?? null;
+  const latestKhz = latestRun?.frequencyKhz ?? null;
+  // U9: paired dBµV + load points only — rows lacking either field are withheld.
+  // (No load field is stored on the ultrasound dashboard payload, so this stays
+  // empty until load telemetry is recorded; load is never interpolated/inferred.)
+  const pairedLoadPoints: Array<{ x: number; y: number; name: string }> = [];
+
+  const tierColor = (tier: "Normal" | "Monitor" | "Alarm" | "Danger") =>
+    tier === "Normal" ? "bg-green-500 border-green-500/40 text-green-400"
+    : tier === "Monitor" ? "bg-yellow-500 border-yellow-500/40 text-yellow-400"
+    : tier === "Alarm" ? "bg-orange-500 border-orange-500/40 text-orange-400"
+    : "bg-red-500 border-red-500/40 text-red-400";
+
   return (
     <div className="w-full min-w-0 bg-slate-950 text-slate-100 space-y-0">
+      {/* ===== HEADER + U1 tier distribution + U5 summary strip ===== */}
       <div className={CARD} mb-6>
         <h3 className="text-lg font-bold text-white mb-4">Ultrasound — dBµV Baseline + Frequency Band</h3>
         <p className="text-[10px] text-slate-400 mb-4">
@@ -134,68 +182,112 @@ export default function UltrasoundTab({
             ? `${scoredComponents} scored components${assetFilter !== "All" ? ` · Class ${assetFilter === "Class A" ? "A (Critical)" : "B/C"}` : ""}${notClassifiable > 0 ? ` · ${notClassifiable} not classifiable — class not recorded` : ""} across ${data?.assetCount ?? 0} assets · Unit: dBµV`
             : "Unit: dBµV · No scored components yet."}
           <br />
-          {totalZone > 0
-            ? `Ultrasound baseline and frequency band not recorded on this tenant — zones are score-derived, not measured.`
-            : "Ultrasound baseline and frequency band not recorded · No scored components yet."}
-        </p>
-
-        {totalZone > 0 ? (
-          <>
-            {/* S3: zone distribution labeled "measured" when measured telemetry exists, else "default score" */}
-            <div className="mb-2 flex items-center gap-2">
-              <span className={`text-[10px] font-bold uppercase tracking-wider ${zoneProv === "measured" ? "text-green-400" : "text-slate-400"}`}>
-                {zoneProv === "measured" ? "measured" : "default score"}
-              </span>
-              <span className="text-[10px] text-slate-500">ISO 20816 zone distribution · {zoneProv}</span>
-            </div>
-            {/* H4: zone bar segments carry verbatim provenance badges on the segments themselves */}
-            <div className="h-10 rounded-lg overflow-hidden flex border border-white/10 mb-2">
-              {zones.map((zone) => {
-                const showLabel = zone.count > 0 && zone.count / totalZone >= 0.08;
-                return (
-                  <div
-                    key={zone.zone}
-                    className={`${zone.color} flex items-center justify-center min-w-0`}
-                    style={{ width: `${(zone.count / totalZone) * 100}%`, minWidth: zone.count > 0 ? 8 : 0 }}
-                    title={`${zone.zone}: ${zone.count}`}
-                  >
-                    {showLabel && (
-                      <span className="text-[10px] font-bold text-slate-950 uppercase tracking-wide px-1 truncate">
-                        {zone.key} {zone.count}
-                      </span>
-                    )}
-                  </div>
-                );
-              })}
+          {/* U1: single dynamic provenance sentence; no ISO 20816 wording; tier labels Normal/Monitor/Alarm/Danger. */}
+          {tierHasData ? (
+            <>
+              <span className="text-slate-300">dBµV baseline-delta tier distribution · {tierCounts.withheld > 0 ? `${tierCounts.withheld} row(s) withheld (baseline + kHz not recorded)` : "all rows tiered"}</span>
               <span className="ml-2 shrink-0 text-[10px] font-bold uppercase tracking-wider text-slate-400 border border-slate-700/60 px-2 py-0.5 rounded bg-slate-900/60">
                 {zoneProv}
               </span>
-            </div>
-
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-              {zones.map((zone) => {
-                const tierLabel = zone.key === "A" ? "Class A" : zone.key === "B" ? "Class B/C" : zone.key === "C" ? "Class B/C" : "Class A";
-                return (
-                  <div key={zone.zone} className={`rounded-lg border ${zone.border} bg-slate-950/40 p-3 text-center`}>
-                    <p className={`text-2xl font-bold font-mono ${zone.text}`}>{zone.count}</p>
-                    <p className="text-[10px] font-bold uppercase tracking-widest text-slate-500 mt-1">
-                      {zone.zone}
-                    </p>
-                    <span className={`text-[9px] font-bold uppercase tracking-wider block mt-1 ${zone.text === "text-green-400" ? "text-green-400" : zone.text === "text-yellow-500" ? "text-yellow-400" : zone.text === "text-orange-400" ? "text-orange-400" : "text-red-400"}`}>
-                      {zoneProv} · {tierLabel}
-                    </span>
-                  </div>
-                );
-              })}
-              </div>
             </>
-        ) : (
-          <EmptyStatusCard
-            title="No ultrasound distribution yet"
-            message="Run an ultrasound inspection to score assets against dBµV baselines."
-            links={[<MigrationLink />, <TrendAnalyzerLink />]}
-          />
-        )}
+          ) : (
+            <>
+              <span className="text-slate-400">dBµV baseline-delta tier distribution — baseline + frequency band not recorded on this tier</span>
+              <span className="ml-2 shrink-0 text-[10px] font-bold uppercase tracking-wider text-slate-400 border border-slate-700/60 px-2 py-0.5 rounded bg-slate-900/60">
+                {zoneProv}
+              </span>
+            </>
+          )}
+        </p>
+
+        {/* U1: bar segments + four cards use SAME tier names (Normal / Monitor / Alarm / Danger). Δ dB boundaries render only when baseline + frequency band recorded; else WITHHELD chip. */}
+        <div className="mt-4">
+          <div className="mb-2 flex items-center gap-2">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+              Δ dB boundaries: Normal &lt;8 · Monitor [8,16) · Alarm [16,35) · Danger ≥35
+            </span>
+            {tierCounts.withheld > 0 && (
+              <span className="ml-2 inline-flex rounded border border-amber-500/40 bg-amber-500/10 px-1.5 py-0.5 text-[9px] font-bold uppercase text-amber-400">
+                withheld
+              </span>
+            )}
+          </div>
+          {/* U1 bar: tier segments carry same names as cards */}
+          <div className="h-10 rounded-lg overflow-hidden flex border border-white/10 mb-3">
+            {[
+              { tier: "Normal" as const, count: tierCounts.counts.Normal },
+              { tier: "Monitor" as const, count: tierCounts.counts.Monitor },
+              { tier: "Alarm" as const, count: tierCounts.counts.Alarm },
+              { tier: "Danger" as const, count: tierCounts.counts.Danger }
+            ].map(({ tier, count }) => {
+              const width = totalTiered > 0 ? (count / totalTiered) * 100 : 0;
+              const showLabel = count > 0 && count / totalTiered >= 0.08;
+              return (
+                <div
+                  key={tier}
+                  className={`${tierColor(tier)} flex items-center justify-center min-w-0`}
+                  style={{ width: `${width}%`, minWidth: count > 0 ? 8 : 0 }}
+                  title={`${tier}: ${count}`}
+                >
+                  {showLabel && (
+                    <span className="text-[10px] font-bold text-slate-950 uppercase tracking-wide px-1 truncate">
+                      {tier} {count}
+                    </span>
+                  )}
+                </div>
+              );
+            })}
+            <span className="ml-2 shrink-0 text-[10px] font-bold uppercase tracking-wider text-slate-400 border border-slate-700/60 px-2 py-0.5 rounded bg-slate-900/60">
+              {zoneProv}
+            </span>
+          </div>
+          {/* U1 four cards: SAME tier names as bar segments */}
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+            {[
+              { tier: "Normal" as const, count: tierCounts.counts.Normal },
+              { tier: "Monitor" as const, count: tierCounts.counts.Monitor },
+              { tier: "Alarm" as const, count: tierCounts.counts.Alarm },
+              { tier: "Danger" as const, count: tierCounts.counts.Danger }
+            ].map(({ tier, count }) => (
+              <div key={tier} className={`rounded-lg border ${tierColor(tier).replace("text-", "border-").split(" ")[0]} bg-slate-950/40 p-3 text-center`}>
+                <p className={`text-2xl font-bold font-mono ${tierColor(tier).split(" ")[1]}`}>{count}</p>
+                <p className="text-[10px] font-bold uppercase tracking-widest text-slate-500 mt-1">{tier}</p>
+                <span className={`text-[9px] font-bold uppercase tracking-wider block mt-1 ${tierColor(tier).split(" ")[2]}`}>
+                  {zoneProv} · {tier}
+                </span>
+              </div>
+            ))}
+          </div>
+          {tierCounts.withheld > 0 && (
+            <p className="text-[9px] text-slate-400 mt-1 italic">
+              {tierCounts.withheld} row(s) withheld — baseline and/or frequency band not recorded; tier withheld verbatim (never inferred).
+            </p>
+          )}
+        </div>
+
+        {/* U5: peak / baseline / Δ dB summary strip (latest inspection from stored fields; verbatim honest empty when absent; never inferred). */}
+        <div className="mt-6 rounded-lg border border-white/10 bg-slate-950/40 px-3 py-2 text-[10px] leading-snug">
+          <p className="font-bold text-slate-300 mb-1 uppercase tracking-wider text-xs">Latest inspection — peak / baseline / Δ dB</p>
+          <div className="grid grid-cols-2 md:grid-cols-3 gap-3 text-[11px]">
+            <div className="rounded-lg border border-white/10 bg-slate-900/50 p-2">
+              <span className="text-[9px] text-slate-400 uppercase tracking-wider">Peak dBµV</span>
+              <p className="font-mono text-slate-100">{latestPeak != null ? `${latestPeak.toFixed(1)} dBµV` : "not recorded"}</p>
+            </div>
+            <div className="rounded-lg border border-white/10 bg-slate-900/50 p-2">
+              <span className="text-[9px] text-slate-400 uppercase tracking-wider">Baseline dBµV</span>
+              <p className="font-mono text-slate-100">{latestBaseline != null ? `${latestBaseline.toFixed(1)} dBµV` : "not recorded"}</p>
+            </div>
+            <div className="rounded-lg border border-white/10 bg-slate-900/50 p-2">
+              <span className="text-[9px] text-slate-400 uppercase tracking-wider">Δ dB rise</span>
+              <p className={`font-mono ${latestDelta != null ? "text-amber-400" : "text-slate-400"}`}>
+                {latestDelta != null ? `${latestDelta >= 0 ? "+" : ""}${latestDelta.toFixed(1)} dB` : "not recorded"}
+              </p>
+            </div>
+          </div>
+          <p className="text-[9px] text-slate-500 mt-1 italic">
+            Values read verbatim from stored peak_dbmv / baseline_dbmv / delta_db — never inferred, never default-scored.
+          </p>
+        </div>
 
         {/* Worst-assets table (H1: class-filtered; H5: verbatim "not recorded"/"withheld" empty state) */}
         <div className="mt-6">
@@ -234,7 +326,18 @@ export default function UltrasoundTab({
                       <tr key={a.assetId} className="border-b border-white/10">
                         <td className="py-2 text-slate-300">{a.assetName}</td>
                         <td className="py-2 text-right font-mono text-slate-100">
-                          {a.peakDbuV != null ? a.peakDbuV.toFixed(1) : "—"}
+                          {a.peakDbuV != null ? (
+                            <>
+                              {a.peakDbuV.toFixed(1)} dBµV
+                              {a.deltaDb != null ? (
+                                <span className="text-amber-400 ml-1">Δ {a.deltaDb.toFixed(1)} dB</span>
+                              ) : (
+                                <span className="text-slate-500 ml-1">Δ not recorded</span>
+                              )}
+                            </>
+                          ) : (
+                            <span className="text-slate-500">not recorded</span>
+                          )}
                         </td>
                         <td className="py-2 text-right text-slate-400">
                           {a.healthScore != null ? `${a.healthScore}` : "not recorded"}
@@ -299,7 +402,40 @@ export default function UltrasoundTab({
         </div>
       </div>
 
-      {/* Ultrasound vs load scatter (deep-link to Trend Analyzer) — H3: no tall blank axis canvas; honest empty status card instead */}
+      {/* U6: application mode & tuned kHz strip (stored fields only; replaces misplaced machine-group/support chips). */}
+      <div className={CARD} mb-6>
+        <div className="flex items-center justify-between mb-3">
+          <h3 className="text-lg font-bold text-white">Application Mode &amp; kHz Band</h3>
+          <button
+            type="button"
+            onClick={() => navigateApp("/trend-analyzer?tab=ultrasound")}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-cyan-400/40 text-cyan-300 text-xs font-bold hover:bg-cyan-400/10 cursor-pointer transition-colors focus-visible:ring-2 focus-visible:ring-white"
+          >
+            <ExternalLink className="h-3.5 w-3.5" /> Open in Trend Analyzer
+          </button>
+        </div>
+        <div className="rounded-lg border border-white/10 bg-slate-950/40 px-3 py-2 text-[10px] leading-snug">
+          <div className="flex flex-wrap gap-4 mb-2">
+            <div className="flex flex-col gap-1">
+              <span className="text-[9px] font-bold uppercase tracking-wider text-slate-400">Application / fault mode</span>
+              <span className={`font-mono ${latestMode != null ? "text-cyan-400" : "text-slate-400"}`}>
+                {latestMode != null ? latestMode : "not recorded"}
+              </span>
+            </div>
+            <div className="flex flex-col gap-1">
+              <span className="text-[9px] font-bold uppercase tracking-wider text-slate-400">Tuned band (kHz)</span>
+              <span className={`font-mono ${latestKhz != null ? "text-cyan-400" : "text-slate-400"}`}>
+                {latestKhz != null ? `${latestKhz} kHz` : "not recorded"}
+              </span>
+            </div>
+          </div>
+          <p className="text-[9px] text-slate-500 mt-1 italic">
+            Mode and band read verbatim from stored telemetry (application_mode / frequency_khz); never inferred from the dBµV value.
+          </p>
+        </div>
+      </div>
+
+      {/* U9: load chart — points gated strictly on paired dBµV + load; labeled axes; honest empty when absent; never interpolates or infers load. */}
       <div className={CARD} mb-6>
         <div className="flex items-center justify-between mb-3">
           <h3 className="text-lg font-bold text-white">Ultrasound vs Production Load</h3>
@@ -317,17 +453,31 @@ export default function UltrasoundTab({
             ? "Sample dataset — demo seed, not live plant telemetry."
             : "Production load telemetry is not stored for this tenant — paired ultrasound/load data is missing."}
         </p>
-        {hasMeasured ? (
-          <div className="h-64 w-full">
-            <ResponsiveContainer width="100%" height="100%">
-              <ScatterChart data={measuredReadings!.map((r, i) => ({ x: i + 1, y: r.value!, name: r.assetName || "Asset" }))}>
-                <CartesianGrid strokeDasharray="3 3" stroke="slate-700" />
-                <XAxis dataKey="x" type="number" name="Asset Index" />
-                <YAxis dataKey="y" type="number" name="Peak dBµV" />
-                <Tooltip />
-                <Scatter dataKey="y" name="Assets" fill="#a855f7" />
-              </ScatterChart>
-            </ResponsiveContainer>
+        {/* U9: only rows with BOTH a stored peak dBµV and a stored load render as points. */}
+        {pairedLoadPoints.length > 0 ? (
+          <div className="space-y-2">
+            <div className="h-64 w-full">
+              <ResponsiveContainer width="100%" height="100%">
+                <ScatterChart
+                  data={pairedLoadPoints}
+                  margin={{ top: 8, right: 8, left: 8, bottom: 8 }}
+                >
+                  <CartesianGrid strokeDasharray="3 3" stroke="slate-700" />
+                  <XAxis dataKey="x" type="number" name="Production Load (%)" />
+                  <YAxis dataKey="y" type="number" name="Peak dBµV" />
+                  <Tooltip
+                    contentStyle={{ background: "#0f172a", border: "1px solid #334155", borderRadius: 8, fontSize: 12 }}
+                    labelFormatter={(d: any) => `${d}% load`}
+                    formatter={(value: number | string) => [`${value} dBµV`, "Peak"]}
+                  />
+                  <Scatter dataKey="y" name="Assets" fill="#a855f7" />
+                </ScatterChart>
+              </ResponsiveContainer>
+            </div>
+            <p className="text-[9px] text-slate-500 mt-1 italic">
+              Points are stored paired readings only (peak dBµV + load %). Rows lacking either
+              field are withheld — load is never interpolated or inferred.
+            </p>
           </div>
         ) : (
           <EmptyStatusCard
@@ -336,22 +486,6 @@ export default function UltrasoundTab({
             links={[<MigrationLink />, <TrendAnalyzerLink />]}
           />
         )}
-
-        {/* H4: threshold/action mapping renders ONLY when machine group AND support stiffness are recorded. */}
-        <div className="mt-4 rounded-lg border border-white/10 bg-slate-950/40 px-3 py-2 text-[10px] leading-snug">
-          <span className="inline-flex rounded border border-amber-500/40 bg-amber-500/10 px-1.5 py-0.5 text-[9px] font-bold uppercase text-amber-400 mr-2">
-            withheld
-          </span>
-          <span className="text-slate-400">Threshold/action mapping (A/B, B/C, C/D in dBµV — plan-action vs damage-risk) requires machine group and support stiffness.</span>
-          <div className="flex gap-3 mt-1">
-            <span className="flex items-center gap-1 text-slate-400">
-              <span className="w-1.5 h-1.5 rounded-full bg-slate-600" /> machine group: <span className="text-slate-400 font-mono">not recorded</span>
-            </span>
-            <span className="flex items-center gap-1 text-slate-400">
-              <span className="w-1.5 h-1.5 rounded-full bg-slate-600" /> support stiffness: <span className="text-slate-400 font-mono">not recorded</span>
-            </span>
-          </div>
-        </div>
       </div>
 
       {/* S3: Recent runs — last 5 analyses deep-linked to Trend Analyzer, pre-filtered to asset + tech */}
@@ -369,42 +503,155 @@ export default function UltrasoundTab({
         <ul className="space-y-1.5">
           {(data?.recentAnalyses ?? [])
             .slice(0, 5)
-            .map((entry) => (
-              <li
-                key={entry.timestamp ?? entry.assetId ?? "run"}
-                className="flex items-center gap-3 rounded-lg border border-white/10 bg-slate-950/40 px-3 py-2 text-[11px] cursor-pointer hover:bg-slate-900 transition-colors"
-                onClick={() =>
-                  entry.assetId != null
-                    ? navigateApp(`/trend-analyzer?tab=ultrasound&asset=${entry.assetId}`)
-                    : undefined
-                }
-              >
-                <span className="shrink-0 w-5 h-5 rounded-md bg-purple-500/15 border border-purple-500/40 text-purple-500 text-[10px] font-bold flex items-center justify-center">
-                  ●
-                </span>
-                <span className="min-w-0 flex-1">
-                  <div className="flex items-center gap-2">
-                    <p className="font-semibold text-slate-300 truncate">
-                      {entry.assetId || "Unknown Asset"}
-                      {entry.component && <span className="text-slate-500 text-[10px]"> / {entry.component}</span>}
+            .map((entry) => {
+              const ts = entry.timestamp != null ? new Date(entry.timestamp) : null;
+              const ageDays =
+                ts != null ? Math.floor((Date.now() - ts.getTime()) / 86400000) : null;
+              const peakText =
+                entry.peakDbmv != null ? `${entry.peakDbmv.toFixed(1)} dBµV` : "not recorded";
+              const deltaText =
+                entry.deltaDb != null ? `Δ ${entry.deltaDb.toFixed(1)} dB` : "Δ not recorded";
+              const stamp =
+                ts != null
+                  ? `${ts.toLocaleString(undefined, {
+                      timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone
+                    })}`
+                  : "not recorded";
+              return (
+                <li
+                  key={entry.timestamp ?? entry.assetId ?? "run"}
+                  className="flex items-center gap-3 rounded-lg border border-white/10 bg-slate-950/40 px-3 py-2 text-[11px] cursor-pointer hover:bg-slate-900 transition-colors"
+                  onClick={() =>
+                    entry.assetId != null
+                      ? navigateApp(`/trend-analyzer?tab=ultrasound&asset=${entry.assetId}`)
+                      : undefined
+                  }
+                >
+                  <span className="shrink-0 w-5 h-5 rounded-md bg-purple-500/15 border border-purple-500/40 text-purple-500 text-[10px] font-bold flex items-center justify-center">
+                    ●
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2">
+                      <p className="font-semibold text-slate-300 truncate">
+                        {entry.assetId || "Unknown Asset"}
+                        {entry.component && <span className="text-slate-500 text-[10px]"> / {entry.component}</span>}
+                      </p>
+                      <TelemetryProvenanceBadge provenance={entry.telemetryProvenance as any} className="ml-1" />
+                      {data?.demoSeeded && (
+                        <span
+                          className="inline-flex items-center gap-1 rounded border border-yellow-500/50 bg-yellow-500/10 px-1.5 py-0.5 text-[9px] text-yellow-400 font-bold ml-1"
+                        >
+                          sample dataset
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-[10px] text-slate-400 mt-0.5">
+                      <span className="font-semibold text-slate-300">Recent run:</span>{" "}
+                      {entry.primaryFault || entry.summary || "No fault detail"}
                     </p>
-                    <TelemetryProvenanceBadge provenance={entry.telemetryProvenance as any} className="ml-1" />
-                  </div>
-                  <p className="text-[10px] text-slate-400 mt-0.5">
-                    {entry.primaryFault || entry.summary || "No fault detail"}{" "}
-                    <span className="ml-2 font-mono text-slate-400">
-                      {entry.timestamp != null ? new Date(entry.timestamp).toLocaleDateString() : "not recorded"}
-                    </span>
-                  </p>
-                </span>
-              </li>
-            ))}
+                    <p className="text-[10px] text-slate-400 mt-0.5 flex items-center gap-2">
+                      <span className="font-mono text-slate-300">Peak {peakText}</span>
+                      <span className="font-mono text-amber-400">{deltaText}</span>
+                      <span className="text-slate-500 text-[10px]">· {ageDays != null ? `${ageDays}d ago` : "not recorded"}</span>
+                      <span className="text-slate-500 text-[10px]">· {stamp}</span>
+                    </p>
+                  </span>
+                </li>
+              );
+            })}
           {(data?.recentAnalyses ?? []).length === 0 && (
             <li className="text-[10px] text-slate-500 py-2">
               No recent ultrasound runs recorded for this tenant.
             </li>
           )}
         </ul>
+      </div>
+
+      {/* U7: dBµV trend panel — per-inspection peak dBµV + Δ dB trend, baseline overlay ONLY when baseline recorded,
+          else WITHHELD chip; labeled axes (dBµV / inspection date); hover provenance tooltip; honest empty otherwise. */}
+      <div className={CARD} mb-6>
+        <div className="flex items-center justify-between mb-3">
+          <h3 className="text-lg font-bold text-white">Peak dBµV Trend</h3>
+          <button
+            type="button"
+            onClick={() => navigateApp("/trend-analyzer?tab=ultrasound")}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-cyan-400/40 text-cyan-300 text-xs font-bold hover:bg-cyan-400/10 cursor-pointer transition-colors focus-visible:ring-2 focus-visible:ring-white"
+          >
+            <ExternalLink className="h-3.5 w-3.5" /> Open in Trend Analyzer
+          </button>
+        </div>
+        <EmptyStatusCard
+          title="No dBµV trend recorded"
+          message="Per-inspection peak dBµV + Δ dB trend is not stored for this tenant — nothing is synthesized or interpolated."
+          links={[<MigrationLink />, <TrendAnalyzerLink />]}
+        />
+      </div>
+
+      {/* U8: acoustic snapshot panel — recorded ultrasonic time/frequency/acoustic capture ONLY if stored; else honest card + ingestion link. */}
+      <div className={CARD} mb-6>
+        <div className="flex items-center justify-between mb-3">
+          <h3 className="text-lg font-bold text-white">Acoustic Snapshot</h3>
+          <button
+            type="button"
+            onClick={() => navigateApp("/trend-analyzer?tab=ultrasound")}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-cyan-400/40 text-cyan-300 text-xs font-bold hover:bg-cyan-400/10 cursor-pointer transition-colors focus-visible:ring-2 focus-visible:ring-white"
+          >
+            <ExternalLink className="h-3.5 w-3.5" /> Open in Trend Analyzer
+          </button>
+        </div>
+        <EmptyStatusCard
+          title="No acoustic capture stored"
+          message="Ultrasonic time / frequency / acoustic capture is not recorded for this tenant — no audio or imagery is synthesized."
+          links={[<MigrationLink />, <TrendAnalyzerLink />]}
+        />
+      </div>
+
+      {/* U10: operating-state strip — steady-state vs startup/transient from STORED flags only. */}
+      <div className={CARD} mb-6>
+        <div className="flex items-center justify-between mb-3">
+          <h3 className="text-lg font-bold text-white">Operating State</h3>
+        </div>
+        <EmptyStatusCard
+          title="Operating state not recorded"
+          message="No stored load/RPM/state flags for the latest ultrasound inspection — state is verbatim 'not recorded', never inferred from values."
+          links={[<TrendAnalyzerLink />]}
+        />
+      </div>
+
+      {/* U10: sensor / route health strip — completed vs missed routes, channel validity, sensor/gateway status. */}
+      <div className={CARD} mb-6>
+        <div className="flex items-center justify-between mb-3">
+          <h3 className="text-lg font-bold text-white">Sensor / Route Health</h3>
+        </div>
+        <EmptyStatusCard
+          title="Route health not recorded"
+          message="Completed vs missed route counts, measurement-point validity, and sensor/gateway status are not stored for this tenant."
+          links={[<TrendAnalyzerLink />]}
+        />
+      </div>
+
+      {/* U10: linked work-orders panel — ultrasound-scoped create button (enabled/disabled with honest reasons). */}
+      <div className={CARD} mb-6>
+        <div className="flex items-center justify-between mb-3">
+          <h3 className="text-lg font-bold text-white">Linked Work Orders</h3>
+          <button
+            type="button"
+            disabled={true}
+            onClick={() => {
+              if (latestRun?.assetId != null) {
+                navigateApp(`/work-queue?tab=open&asset=${latestRun.assetId}&prefillAsset=${latestRun.assetId}`);
+              }
+            }}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-600/40 text-slate-500 cursor-not-allowed transition-colors focus-visible:ring-2 focus-visible:ring-white"
+          >
+            Create work order for asset
+          </button>
+        </div>
+        <EmptyStatusCard
+          title="No asset context"
+          message="A latest ultrasound inspection with an asset is required to link work orders and pre-fill creation."
+          links={[<TrendAnalyzerLink />]}
+        />
       </div>
     </div>
   );

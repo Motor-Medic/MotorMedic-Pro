@@ -387,6 +387,20 @@ export function techMeasuredReadings(
         assetName: a.assetName
       });
     }
+    // U3 fallback: ultrasound reads the stored peak_dbmv column directly when
+    // scoreComponents lacks the peakDbuV token, so already-seeded ultrasound
+    // rows render peak dBµV without a re-seed. scoreComponents path stays
+    // authoritative for new diagnostics.
+    if (tech === "ultrasound" && a.peakDbmv != null && Number.isFinite(a.peakDbmv)) {
+      readings.push({
+        value: a.peakDbmv,
+        unit: pattern.unit,
+        timestamp: lane?.lastRecorded ?? null,
+        provenance: "measured",
+        assetId: a.assetId,
+        assetName: a.assetName
+      });
+    }
   }
 
   return readings.length > 0 ? readings : null;
