@@ -849,6 +849,83 @@ Surface: `?tab=thermography` Health Dashboard tab (`src/components/dashboard/The
 
 ### Notes (Pass 14B)
 - `npx tsc --noEmit` exit 0. Targeted vitest `dashboardTabs.test.tsx` green. Full suite 167 files / 1864 tests passed, 0 failures (baseline 1851; +13 cumulative). No decrease, no new failures.
-- 4 files edited: `src/components/dashboard/ThermographyTab.tsx`, `src/components/Dashboard.tsx`, `server.ts`, `src/components/dashboard/dashboardTabs.test.tsx` (=4 edits, <=6 bound). No new npm dependency. No `.env`/secret values read. No commit.
+
+---
+
+## Pass 15A decisions (verdict log) — thermography seed truth + selector fallback + row data path
+
+Surface: `?tab=thermography` (ThermographyTab) + dashboardSelectors + DashboardPayload + server `computeAssetHealthScore` + demo seed. Proved from source; no ISO 20816 / vibration mm/s / BPFO-BPFI on the thermal tab; tenant-scoped via session-bound `data` prop; role gating and security middleware untouched.
+
+| # | Decision | File:line | Reason |
+|---|----------|-----------|--------|
+| 15A-1 | K2 seed truth: thermography inserts now use thermal fault signatures (hotspot / connection / phase-imbalanced load / insulation degradation via `thermalFaultFor`), never BPFO/BPFI/2X; telemetry carries `deltaT`, `unit: "ΔT °C"`, `hotspot_count`, `referenceTemp`, `ambientTemp`, `seed_marker` + `telemetry_provenance: "sample dataset"`; typed casts, multiplier == placeholder count, idempotent, dev-only `guardTarget`. | `scripts/seedLocalDemo.ts` (`thermalFaultFor`, thermography telemetry block) | K2 — seed content truth; no vibration/mm/s in thermography rows. |
+| 15A-2 | K2 seed test: extended `seedLocalDemoInserts.test.ts` to assert thermography rows carry thermal signatures (no BPFO/BPFI/2X), no mm/s units, `hotspot_count` + reference/ambient context, `unit: "ΔT °C"`. | `src/lib/seedLocalDemoInserts.test.ts` | K2 — seed content truth assertions. |
+| 15A-3 | K3 selector fallback: `techMeasuredReadings` reads scoreComponents `deltaT` first, falls back to the raw `delta_t` column (`asset.deltaT`) when the token is absent; scoreComponents path stays authoritative for new diagnostics. | `src/lib/dashboardSelectors.ts:354-393` | K3 — already-seeded rows render without re-seed. |
+| 15A-4 | K3/K4 infra: `AssetHealthScore.deltaT` + `recentAnalyses.deltaT` exposed on `DashboardPayload`; server populates both from the stored `delta_t` column (`computeAssetHealthScore`, recent-analyses mapping). | `src/components/Dashboard.tsx`, `server.ts:9557-9711, 10383-10400` | K3/K4 — column data reachable by selectors and recent-runs rows. |
+| 15A-5 | K4 row data path: worst-assets table shows `deltaT` + explicit "ΔT °C" unit (or verbatim "not recorded"); recent-runs rows show value + "ΔT °C" unit, relative age + absolute timestamp with time-zone name, per-row "sample dataset" chip (demo only), thermal fault signature (`primaryFault`). | `src/components/dashboard/ThermographyTab.tsx` | K4 — honest row data + chips. |
+| 15A-6 | Tests: K3 selector-fallback unit tests (scoreComponents path + column-fallback path + `hasMeasuredTelemetry` via fallback). | `src/lib/dashboardSelectors.test.ts` | K3 — both paths tested. |
+
+### Per-button verdict table (Pass 15A)
+
+| Control | File:line | PURPOSE verdict | WIRING verdict | ACTION taken |
+|---|-----------|-----------------|----------------|--------------|
+| Worst-assets ΔT column | `ThermographyTab.tsx:236-238` | KEEP (worst assets by ΔT) | Shows `deltaT.toFixed(1) + " ΔT °C"` or "not recorded"; fed by scoreComponents `deltaT` with column fallback | Unit label added; K3 fallback wired |
+| Recent-runs rows | `ThermographyTab.tsx:recent-analyses map` | KEEP | value + "ΔT °C", relative age + absolute timestamp tz, sample dataset chip, fault signature | Enhanced (15A-5) |
+| Open in Trend Analyzer | `ThermographyTab.tsx` | KEEP | Deep-links `/trend-analyzer?tab=thermography` (+ `&asset=`) | Click-proof tested (unchanged) |
+| Automated Data Migration | `ThermographyTab.tsx` | KEEP (host binding) | Navigates `/ai-data-migration` | Kept (unchanged) |
+
+### Security gate (six questions) — Pass 15A
+
+1. Touches tenant-owned data? → Reads only the tenant-scoped `data` prop; `/api/dashboard` binds `tenant_id` from the verified session only; thermography queries add `AND analysis_type = 'thermography' + tenant_id = $1`. Seed writes stay demo-company-scoped (`tenant_id = $1`). Negative coverage: existing tenant-isolation locks unchanged.
+2. Adds a route? → No new routes.
+3. Touches secrets/config? → None. No `.env`/secret values read or printed.
+4. Paid-provider call? → None.
+5. Destructive SQL? → None added; seed DELETE is tenant-scoped + marker-scoped (dev-only script).
+6. Test count decrease? → No (1864 → 1870; +6 new tests). No decrease, no new failures.
+
+### Notes (Pass 15A)
+- `npx tsc --noEmit` exit 0. Targeted vitest `dashboardSelectors.test.ts` + `seedLocalDemoInserts.test.ts` + `dashboardTabs.test.tsx` green. Full suite 167 files / 1870 tests passed, 0 failures (baseline 1864; +6). No decrease, no new failures.
+- 7 files edited: `scripts/seedLocalDemo.ts`, `src/lib/seedLocalDemoInserts.test.ts`, `src/components/Dashboard.tsx`, `server.ts`, `src/lib/dashboardSelectors.ts`, `src/components/dashboard/ThermographyTab.tsx`, `src/lib/dashboardSelectors.test.ts`. No new npm dependency. No `.env`/secret values read. No commit.
 - All edits are source fixes; no tests weakened or deleted.
-- Honesty doctrine: no default score substituted; reference ΔT / radiometric fields withheld as null/"not recorded" when absent; seeded rows carry `telemetry_provenance: "sample dataset"` (verbatim).
+- Honesty doctrine: seeded rows carry `telemetry_provenance: "sample dataset"` (verbatim); ΔT withheld verbatim as "not recorded"/null when absent; no default score substituted; no inferred state.
+
+---
+
+## Pass 15B decisions (verdict log) — thermography label unity + K5/K6/K7 panels + K8 tests
+
+Surface: `?tab=thermography` (ThermographyTab) + DashboardPayload + dashboardSelectors. Proved from source; no ISO 20816 / vibration mm/s / BPFO-BPFI on the thermal tab; tenant-scoped via session-bound `data` prop; role gating and security middleware untouched.
+
+| # | Decision | File:line | Reason |
+|---|----------|-----------|--------|
+| 15B-1 | K1 band-label unity: bar segment labels now use the SAME band names as the four cards (Normal / Monitor / Alarm / Danger) instead of zone keys (A/B/C/D); ΔT criteria distribution renders with band labels matching cards exactly; zero "ISO 20816" on the tab. | `ThermographyTab.tsx:154-175` | K1 — bar/card label equality. |
+| 15B-2 | K5 hotspot summary strip: active hotspot count + peak ΔT vs reference via thermographyHotspotCount / thermographyPeakDeltaT (stored ΔT readings only); reference ΔT withheld as "not recorded" (never a stored field); verbatim honest empty ("No active hotspots recorded") when absent; never inferred. | `ThermographyTab.tsx:hotspot strip` + `dashboardSelectors.ts:440-456` | K5 — stored-fields-only hotspot strip. |
+| 15B-3 | K6 ΔT trend panel: per-inspection ΔT °C trend (LineChart) with labeled axes (ΔT °C / Inspection date); criteria-class boundary lines withheld when not recorded + WITHHELD chip; hover provenance row shows run id + timestamp (time-zone) + sample dataset; compact honest empty card ("No ΔT trend recorded") otherwise. | `ThermographyTab.tsx:K6 panel` | K6 — stored trend only, honest empty. |
+| 15B-4 | K7 camera/palette metadata strip: camera model, palette, level/span (absent fields → "not recorded", never inferred from colors/substrate) + inspection timestamp from stored run timestamp, beside the radiometric strip. | `ThermographyTab.tsx:radiometric strip` | K7 — stored fields only, verbatim not recorded. |
+| 15B-5 | K8 tests: label unity (bar/card band names, zero ISO 20816), tech-isolation (no mm/s RMS / BPFO / BPFI / 2X on tab), units + chips + relative age + absolute timestamp tz on recent-runs rows, hotspot/trend/camera empty-state integrity for non-demo tenants, click-proof drill-through + create-work-order; recharts mocked as established. | `src/components/dashboard/dashboardTabs.test.tsx:Pass 15B describe` | K8 — full coverage. |
+
+### Per-button verdict table (Pass 15B)
+
+| Control | File:line | PURPOSE verdict | WIRING verdict | ACTION taken |
+|---|-----------|-----------------|----------------|--------------|
+| Bar segment labels | `ThermographyTab.tsx:164-168` | KEEP (criteria distribution) | Now shows band name (Normal/Monitor/Alarm/Danger) matching the four cards exactly | Label unified (15B-1) |
+| Four criteria cards | `ThermographyTab.tsx:178-191` | KEEP | Band names Normal/Monitor/Alarm/Danger; unchanged | Verified equality (15B-1) |
+| Hotspot Summary strip | `ThermographyTab.tsx:K5 strip` | KEEP (new) | hotspotCount + peak ΔT + reference "not recorded" + provenance chip; honest empty when 0 | Added (15B-2) |
+| ΔT °C Trend panel | `ThermographyTab.tsx:K6 panel` | KEEP (new) | LineChart ΔT °C vs inspection date; boundary lines withheld; provenance rows; honest empty | Added (15B-3) |
+| Camera/palette metadata | `ThermographyTab.tsx:radiometric strip` | KEEP (new) | Camera model / palette / level-span "not recorded"; inspection timestamp stored | Added (15B-4) |
+| Open in Trend Analyzer | `ThermographyTab.tsx` | KEEP | Deep-links `/trend-analyzer?tab=thermography` (+ `&asset=`) | Click-proof tested |
+| Automated Data Migration | `ThermographyTab.tsx` | KEEP (host binding) | Navigates `/ai-data-migration` | Kept |
+
+### Security gate (six questions) — Pass 15B
+
+1. Touches tenant-owned data? → Reads only the tenant-scoped `data` prop; `/api/dashboard` binds `tenant_id` from the verified session only; thermography queries add `AND analysis_type = 'thermography' + tenant_id = $1`. Negative coverage: existing tenant-isolation locks unchanged.
+2. Adds a route? → No new routes.
+3. Touches secrets/config? → None. No `.env`/secret values read or printed.
+4. Paid-provider call? → None.
+5. Destructive SQL? → None.
+6. Test count decrease? → No (1870 → 1874; +4 new K8 tests). No decrease, no new failures.
+
+### Notes (Pass 15B)
+- `npx tsc --noEmit` exit 0. Targeted vitest `dashboardTabs.test.tsx` green (58 tests, incl. 4 new K8). Full suite 167 files / 1874 tests passed, 0 failures (baseline 1864; +10 cumulative). No decrease, no new failures.
+- 3 files edited: `src/components/dashboard/ThermographyTab.tsx`, `src/components/dashboard/dashboardTabs.test.tsx`. (=2 files; K5/K6/K7 all in ThermographyTab.tsx, K8 tests in dashboardTabs.test.tsx.) No new npm dependency. No `.env`/secret values read. No commit.
+- All edits are source fixes; no tests weakened or deleted.
+- Honesty doctrine: no default score substituted; reference ΔT / camera / palette / level-span / trend withheld verbatim as "not recorded"/null when absent; seeded rows carry `telemetry_provenance: "sample dataset"` (verbatim); nothing inferred from colors or substrate.

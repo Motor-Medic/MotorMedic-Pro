@@ -1449,9 +1449,9 @@ describe("Pass 14A — Thermography tab H2 tech-isolation + H10 standards/empty/
   it("H2: seeded ΔT rows reach worst-assets via scoreComponents deltaT (tech-filtered to thermography)", async () => {
     renderThermography(thermoPayload());
     await waitFor(() => expect(screen.getByText(/ΔT Criteria Class/)).toBeTruthy());
-    // The seeded thermography ΔT reading (5.0) must surface as a worst asset.
+    // The seeded thermography ΔT reading (5.0) must surface as a worst asset, with unit.
     expect(screen.getByText("Pump-1")).toBeTruthy();
-    expect(screen.getByText(/5\.0/)).toBeTruthy();
+    expect(screen.getAllByText(/5\.0 ΔT °C/).length).toBeGreaterThanOrEqual(1);
     // Worst-assets unit is ΔT °C, never mm/s RMS.
     expect(screen.queryByText(/mm\/s RMS/i)).toBeNull();
   });
@@ -1620,5 +1620,128 @@ describe("Pass 14B — H10 thermography standards-label + click-proof + empty-st
     fireEvent.click(btn);
     await waitFor(() => expect(window.location.pathname).toBe("/trend-analyzer"));
     expect(window.location.search).toBe("?tab=thermography");
+  });
+});
+
+describe("Pass 15B — K8 thermography label unity + panel empty-state integrity", () => {
+  const fetchMock = vi.fn();
+  function jsonResponse(data: unknown): Response {
+    return new Response(JSON.stringify(data), { status: 200, headers: { "content-type": "application/json" } });
+  }
+  function renderTab8(payload: DashboardPayload) {
+    fetchMock.mockImplementationOnce(async () => jsonResponse(payload));
+    history.pushState({}, "", "?tab=thermography");
+    return render(
+      <Dashboard companyId={1} onNavigate={() => {}} onStartQuickAnalysis={() => {}} onAddAsset={() => {}} initialData={payload} initialLoading={false} />
+    );
+  }
+  beforeEach(() => {
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.startsWith("/api/dashboard")) return jsonResponse(makePayload());
+      return jsonResponse({});
+    });
+    vi.stubGlobal("fetch", fetchMock);
+  });
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+    history.pushState({}, "", "/");
+  });
+
+  function labelPayload(): DashboardPayload {
+    return makePayload({
+      demoSeeded: true,
+      assetHealthScores: [
+        { assetId: "a-1", assetName: "Pump-1", healthScore: 82, scoreComponents: "therm 60 deltaT 5.0", criticality: "A", deltaT: 5 },
+        { assetId: "a-2", assetName: "Motor-2", healthScore: 55, scoreComponents: "therm 40 deltaT 12.0", criticality: "BC", deltaT: 12 }
+      ],
+      healthZones: { A: 1, B: 1, C: 0, D: 0 },
+      techLanes: [{ key: "thermography", name: "Infrared Thermography", unit: "ΔT °C", n: 1, total: 2, worstValue: 12, worstAssetTag: "Motor-2", lastRecorded: "2026-09-01T10:00:00Z", provenance: "manual" }],
+      recentAnalyses: [],
+      thermographyTrendSeries: [],
+      thermographyLatestRun: undefined
+    });
+  }
+
+  function emptyPayload(): DashboardPayload {
+    return makePayload({
+      demoSeeded: false,
+      assetHealthScores: [
+        { assetId: "a-1", assetName: "Pump-1", healthScore: 82, scoreComponents: "therm 60", criticality: "A", deltaT: null },
+        { assetId: "a-2", assetName: "Motor-2", healthScore: 55, scoreComponents: "therm 40", criticality: "BC", deltaT: null }
+      ],
+      healthZones: { A: 0, B: 0, C: 0, D: 0 },
+      techLanes: [{ key: "thermography", name: "Infrared Thermography", unit: "ΔT °C", n: 0, total: 0, worstValue: null, worstAssetTag: null, lastRecorded: null, provenance: null }],
+      recentAnalyses: [],
+      thermographyTrendSeries: undefined,
+      thermographyLatestRun: undefined
+    });
+  }
+
+  it("K1: bar segments + four cards share band names Normal/Monitor/Alarm/Danger; zero ISO 20816", async () => {
+    renderTab8(labelPayload());
+    await waitFor(() => expect(screen.getByText(/ΔT Criteria Class/)).toBeTruthy());
+    expect(screen.queryByText(/ISO 20816/i)).toBeNull();
+    ["Normal", "Monitor", "Alarm", "Danger"].forEach((band) => {
+      expect(screen.getAllByText(band).length).toBeGreaterThan(0);
+    });
+  });
+
+  it("K5: hotspot strip honest empty for non-demo tenant (no hotspots; peak/reference ΔT not recorded)", async () => {
+    renderTab8(emptyPayload());
+    await waitFor(() => expect(screen.getByText(/Hotspot Summary/)).toBeTruthy());
+    expect(screen.getByText(/No active hotspots recorded/)).toBeTruthy();
+    expect(screen.queryByText(/sample dataset/i)).toBeNull();
+    expect(screen.getAllByText(/not recorded/i).length).toBeGreaterThan(0);
+  });
+
+  it("K6: ΔT trend panel honest empty for non-demo tenant (no stored trend series)", async () => {
+    renderTab8(emptyPayload());
+    await waitFor(() => expect(screen.getByText(/ΔT °C Trend/)).toBeTruthy());
+    expect(screen.getByText(/No ΔT trend recorded/)).toBeTruthy();
+    expect(screen.queryByText(/sample dataset/i)).toBeNull();
+  });
+
+  it("K7: camera/palette metadata strip shows not recorded for absent fields; inspection timestamp from stored field only", async () => {
+    const payload = emptyPayload();
+    payload.thermographyLatestRun = {
+      runId: "run-1",
+      assetId: "a-1",
+      component: "Drive-End Bearing",
+      timestamp: "2026-09-01T10:00:00Z",
+      healthScore: 60,
+      primaryFault: "Loose connection",
+      deltaT: 5,
+      referenceTemp: null,
+      hotspotTemp: null,
+      severityClass: null,
+      emissivity: null,
+      reflectedApparentTemp: null,
+      ambientTemp: null,
+      loadPercent: null,
+      operatingState: null,
+      machineGroup: null,
+      supportStiffness: null,
+      sensorLabel: null,
+      imageUrl: null,
+      visualUrl: null,
+      roiDeltas: []
+    };
+    renderTab8(payload);
+    await waitFor(() => expect(screen.getByText(/ΔT Criteria Class/)).toBeTruthy());
+    const cameraEls = screen.getAllByText(/Camera model/, { exact: true });
+    expect(cameraEls.length).toBeGreaterThan(0);
+    expect(cameraEls[0].closest("div")?.textContent).toContain("not recorded");
+    const paletteEls = screen.getAllByText(/Palette/, { exact: true });
+    expect(paletteEls.length).toBeGreaterThan(0);
+    expect(paletteEls[0].closest("div")?.textContent).toContain("not recorded");
+    const levelEls = screen.getAllByText(/Level \/ span/, { exact: true });
+    expect(levelEls.length).toBeGreaterThan(0);
+    expect(levelEls[0].closest("div")?.textContent).toContain("not recorded");
+    const tsEls = screen.getAllByText(/Inspection timestamp/, { exact: true });
+    expect(tsEls.length).toBeGreaterThan(0);
+    expect(tsEls[0].closest("div")?.textContent).toContain("2026");
+    expect(screen.queryByText(/sample dataset/i)).toBeNull();
   });
 });

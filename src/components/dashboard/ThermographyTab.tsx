@@ -1,5 +1,5 @@
 import React, { useMemo } from "react";
-import { ScatterChart, Scatter, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from "recharts";
+import { ScatterChart, Scatter, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, LineChart, Line } from "recharts";
 import { ExternalLink } from "lucide-react";
 import { navigateApp } from "../../navigation";
 import {
@@ -15,7 +15,9 @@ import {
   techMeasuredReadings,
   zoneDistributionByMeasured,
   zoneProvenanceLabel,
-  worstMeasuredReading
+  worstMeasuredReading,
+  thermographyHotspotCount,
+  thermographyPeakDeltaT
 } from "../../lib/dashboardSelectors";
 import { type DashboardPayload } from "../Dashboard";
 import TelemetryProvenanceBadge from "../../components/diagnostics/TelemetryProvenanceBadge";
@@ -91,6 +93,11 @@ export default function ThermographyTab({
   const hasMeasured = hasMeasuredTelemetry(data, "thermography");
   const zoneProv = zoneProvenanceLabel(data, "thermography");
   const measuredZones = zoneDistributionByMeasured(data, "thermography", assetFilter);
+  // K5: hotspot count + peak ΔT vs reference, derived ONLY from stored ΔT readings.
+  const hotspotCount = thermographyHotspotCount(data);
+  const peakDeltaT = thermographyPeakDeltaT(data);
+  // K6: per-inspection ΔT °C trend series (stored only — never synthesized).
+  const trendSeries = data?.thermographyTrendSeries ?? null;
 
   // --- H1: class-filtered zone distribution & scored-component count (tenant-scoped via data prop) ---
   const zones = zoneDistributionByClass(data, assetFilter);
@@ -101,7 +108,9 @@ export default function ThermographyTab({
   const assets = useMemo((): AssetRow[] => {
     const rows: AssetRow[] = [];
     for (const a of data?.assetHealthScores ?? []) {
-      let deltaT: number | null = null;
+      // K3: scoreComponents path first (new diagnostics), fall back to the raw
+      // delta_t column (already-seeded rows render without a re-seed).
+      let deltaT = a.deltaT;
       const m = String(a.scoreComponents || "").match(/deltaT\s+([\d.]+)/i);
       if (m) deltaT = Number(m[1]);
       rows.push({
@@ -151,17 +160,19 @@ export default function ThermographyTab({
             {/* H4: zone bar segments carry verbatim provenance badges on the segments themselves */}
             <div className="h-10 rounded-lg overflow-hidden flex border border-white/10 mb-2">
               {zones.map((zone) => {
+                // K1: bar segment labels use the SAME band names as the four cards (Normal/Monitor/Alarm/Danger).
+                const thermalBand = zone.key === "A" ? "Normal" : zone.key === "B" ? "Monitor" : zone.key === "C" ? "Alarm" : "Danger";
                 const showLabel = zone.count > 0 && zone.count / totalZone >= 0.08;
                 return (
                   <div
                     key={zone.zone}
                     className={`${zone.color} flex items-center justify-center min-w-0`}
                     style={{ width: `${(zone.count / totalZone) * 100}%`, minWidth: zone.count > 0 ? 8 : 0 }}
-                    title={`${zone.zone}: ${zone.count}`}
+                    title={`${thermalBand}: ${zone.count}`}
                   >
                     {showLabel && (
                       <span className="text-[10px] font-bold text-slate-950 uppercase tracking-wide px-1 truncate">
-                        {zone.key} {zone.count}
+                        {thermalBand} {zone.count}
                       </span>
                     )}
                   </div>
@@ -234,7 +245,7 @@ export default function ThermographyTab({
                       <tr key={a.assetId} className="border-b border-white/10">
                         <td className="py-2 text-slate-300">{a.assetName}</td>
                         <td className="py-2 text-right font-mono text-slate-100">
-                          {a.deltaT != null ? a.deltaT.toFixed(1) : "—"}
+                          {a.deltaT != null ? `${a.deltaT.toFixed(1)} ΔT °C` : "not recorded"}
                         </td>
                         <td className="py-2 text-right text-slate-400">
                           {a.healthScore != null ? `${a.healthScore}` : "not recorded"}
@@ -297,6 +308,40 @@ export default function ThermographyTab({
             />
           )}
         </div>
+      </div>
+
+      {/* K5: Hotspot summary strip — hotspot count + peak ΔT vs reference, stored fields only, verbatim honest empty when absent. */}
+      <div className={`${CARD} mb-6`}>
+        <div className="flex items-center justify-between mb-3">
+          <h3 className="text-lg font-bold text-white">Hotspot Summary</h3>
+        </div>
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-[11px]">
+          <div className="rounded-lg border border-white/10 bg-slate-950/40 p-3">
+            <p className="text-2xl font-bold font-mono text-rose-400">{hotspotCount}</p>
+            <p className="text-[9px] font-bold uppercase tracking-wider text-slate-500">Active hotspots</p>
+          </div>
+          <div className="rounded-lg border border-white/10 bg-slate-950/40 p-3">
+            <p className={`text-2xl font-bold font-mono ${peakDeltaT.peakDeltaT != null ? "text-slate-300" : "text-slate-400"}`}>
+              {peakDeltaT.peakDeltaT != null ? `${peakDeltaT.peakDeltaT.toFixed(1)} ΔT °C` : "not recorded"}
+            </p>
+            <p className="text-[9px] font-bold uppercase tracking-wider text-slate-500">Peak ΔT vs reference</p>
+          </div>
+          <div className="rounded-lg border border-white/10 bg-slate-950/40 p-3">
+            <p className="text-2xl font-bold font-mono text-slate-400">not recorded</p>
+            <p className="text-[9px] font-bold uppercase tracking-wider text-slate-500">Reference ΔT</p>
+          </div>
+          <div className="rounded-lg border border-white/10 bg-slate-950/40 p-3">
+            <p className={`text-[9px] font-bold text-slate-300 ${data.demoSeeded ? "text-yellow-400" : "text-slate-400"}`}>
+              {data.demoSeeded ? "sample dataset" : "not recorded"}
+            </p>
+            <p className="text-[9px] font-bold uppercase tracking-wider text-slate-500">Provenance</p>
+          </div>
+        </div>
+        {hotspotCount === 0 && (
+          <p className="text-[10px] text-slate-500 mt-2">
+            No active hotspots recorded — peak ΔT withheld (never inferred from colors or substrate).
+          </p>
+        )}
       </div>
 
       {/* Thermal vs load scatter (deep-link to Trend Analyzer) — H3: no tall blank axis canvas; honest empty status card instead */}
@@ -362,13 +407,89 @@ export default function ThermographyTab({
               <span className="text-[9px] font-bold uppercase tracking-wider text-slate-400">Ambient / load state</span>
               <span className="font-mono text-slate-300">not recorded</span>
             </div>
+            <div className="flex flex-col gap-1">
+              <span className="text-[9px] font-bold uppercase tracking-wider text-slate-400">Camera model</span>
+              <span className="font-mono text-slate-300">not recorded</span>
+            </div>
+            <div className="flex flex-col gap-1">
+              <span className="text-[9px] font-bold uppercase tracking-wider text-slate-400">Palette</span>
+              <span className="font-mono text-slate-300">not recorded</span>
+            </div>
+            <div className="flex flex-col gap-1">
+              <span className="text-[9px] font-bold uppercase tracking-wider text-slate-400">Level / span</span>
+              <span className="font-mono text-slate-300">not recorded</span>
+            </div>
+            <div className="flex flex-col gap-1">
+              <span className="text-[9px] font-bold uppercase tracking-wider text-slate-400">Inspection timestamp</span>
+              <span className="font-mono text-slate-300">
+                {data?.thermographyLatestRun?.timestamp != null ? new Date(data.thermographyLatestRun.timestamp).toLocaleString(undefined, { timeZoneName: "short" }) : "not recorded"}
+              </span>
+            </div>
           </div>
           <p className="text-[9px] text-slate-500 mt-1 italic">
-            Radiometric values are shown only when stored on the inspection record;
-            nothing is inferred from colors or substrate.{" "}
+            Camera model, palette and level/span are shown only when stored on the inspection record;
+            nothing is inferred from colors or substrate. Inspection timestamp is the stored run timestamp.{" "}
             <span className="underline underline-offset-2 hover:text-cyan-300 cursor-pointer text-cyan-400" onClick={(e)=>{e.preventDefault(); navigateApp("/ai-data-migration");}}>Ingest radiometric setup via Automated Data Migration</span>
           </p>
         </div>
+      </div>
+
+      {/* K6: ΔT °C trend panel — per-inspection ΔT °C trend, stored fields only.
+          Boundary lines render only when criteria class recorded; else WITHHELD chip.
+          Hover provenance shows run id + timestamp + sample dataset. */}
+      <div className={`${CARD} mb-6`}>
+        <div className="flex items-center justify-between mb-3">
+          <h3 className="text-lg font-bold text-white">ΔT °C Trend</h3>
+          <button
+            type="button"
+            onClick={() => navigateApp("/trend-analyzer?tab=thermography")}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-cyan-400/40 text-cyan-300 text-xs font-bold hover:bg-cyan-400/10 cursor-pointer transition-colors focus-visible:ring-2 focus-visible:ring-white"
+          >
+            <ExternalLink className="h-3.5 w-3.5" /> Open in Trend Analyzer
+          </button>
+        </div>
+        {trendSeries != null && trendSeries.length > 0 ? (
+          <div className="space-y-2">
+            <div className="h-64 w-full">
+              <ResponsiveContainer width="100%" height="100%">
+                <LineChart
+                  data={trendSeries.map((p, i) => ({ x: i, y: p.deltaT, name: p.runId, timestamp: p.timestamp }))}
+                >
+                  <CartesianGrid strokeDasharray="3 3" stroke="slate-700" />
+                  <XAxis dataKey="x" type="number" name="Inspection date" />
+                  <YAxis dataKey="y" type="number" name="ΔT °C" />
+                  <Tooltip />
+                  <Line dataKey="y" name="ΔT °C" stroke="#f59e0b" />
+                </LineChart>
+              </ResponsiveContainer>
+            </div>
+            <p className="text-[9px] text-slate-500 mt-1 italic">
+              Criteria-class boundary lines withheld — criteria class not recorded on this tenant.
+            </p>
+            <ul className="text-[10px] text-slate-400 space-y-1 max-h-32 overflow-y-auto">
+              {trendSeries.map((p) => (
+                <li key={p.runId} className="flex items-center gap-2">
+                  <span className="shrink-0 font-mono text-slate-300">{p.runId}</span>
+                  <span className="text-slate-500">
+                    {p.timestamp != null ? new Date(p.timestamp).toLocaleString(undefined, { timeZoneName: "short" }) : "not recorded"}
+                  </span>
+                  <span className="ml-2 font-mono text-slate-400">
+                    {p.deltaT != null ? `${p.deltaT.toFixed(1)} ΔT °C` : "not recorded"}
+                  </span>
+                  <span className={`ml-2 text-[9px] font-bold ${data.demoSeeded ? "text-yellow-400" : "text-slate-500"}`}>
+                    sample dataset
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : (
+          <EmptyStatusCard
+            title="No ΔT trend recorded"
+            message="Per-inspection ΔT °C trend is not stored for this tenant — nothing is synthesized."
+            links={[<MigrationLink />, <TrendAnalyzerLink />]}
+          />
+        )}
       </div>
 
       {/* H5: Image / ROI preview — latest inspection thermal/visual frame with
@@ -407,36 +528,55 @@ export default function ThermographyTab({
         <ul className="space-y-1.5">
           {(data?.recentAnalyses ?? [])
             .slice(0, 5)
-            .map((entry) => (
-              <li
-                key={entry.timestamp ?? entry.assetId ?? "run"}
-                className="flex items-center gap-3 rounded-lg border border-white/10 bg-slate-950/40 px-3 py-2 text-[11px] cursor-pointer hover:bg-slate-900 transition-colors"
-                onClick={() =>
-                  entry.assetId != null
-                    ? navigateApp(`/trend-analyzer?tab=thermography&asset=${entry.assetId}`)
-                    : undefined
-                }
-              >
-                <span className="shrink-0 w-5 h-5 rounded-md bg-rose-500/15 border border-rose-500/40 text-rose-500 text-[10px] font-bold flex items-center justify-center">
-                  ●
-                </span>
-                <span className="min-w-0 flex-1">
-                  <div className="flex items-center gap-2">
-                    <p className="font-semibold text-slate-300 truncate">
-                      {entry.assetId || "Unknown Asset"}
-                      {entry.component && <span className="text-slate-500 text-[10px]"> / {entry.component}</span>}
+            .map((entry) => {
+              const ts = entry.timestamp != null ? new Date(entry.timestamp) : null;
+              const ageDays =
+                ts != null && Number.isFinite(ts.getTime())
+                  ? Math.max(0, Math.round((Date.now() - ts.getTime()) / (24 * 60 * 60 * 1000)))
+                  : null;
+              return (
+                <li
+                  key={entry.timestamp ?? entry.assetId ?? "run"}
+                  className="flex items-center gap-3 rounded-lg border border-white/10 bg-slate-950/40 px-3 py-2 text-[11px] cursor-pointer hover:bg-slate-900 transition-colors"
+                  onClick={() =>
+                    entry.assetId != null
+                      ? navigateApp(`/trend-analyzer?tab=thermography&asset=${entry.assetId}`)
+                      : undefined
+                  }
+                >
+                  <span className="shrink-0 w-5 h-5 rounded-md bg-rose-500/15 border border-rose-500/40 text-rose-500 text-[10px] font-bold flex items-center justify-center">
+                    ●
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2">
+                      <p className="font-semibold text-slate-300 truncate">
+                        {entry.assetId || "Unknown Asset"}
+                        {entry.component && <span className="text-slate-500 text-[10px]"> / {entry.component}</span>}
+                      </p>
+                      {data.demoSeeded && (
+                        <span className="inline-flex items-center gap-1 rounded border border-yellow-500/50 bg-yellow-500/10 px-1 py-0.5 text-[9px] text-yellow-400 font-bold">
+                          sample dataset
+                        </span>
+                      )}
+                      <TelemetryProvenanceBadge provenance={entry.telemetryProvenance as any} className="ml-1" />
+                    </div>
+                    <p className="text-[10px] text-slate-400 mt-0.5">
+                      {entry.primaryFault || entry.summary || "No fault detail"}{" "}
+                      <span className="ml-2 font-mono text-slate-400">
+                        {entry.deltaT != null ? `${entry.deltaT.toFixed(1)} ΔT °C` : "not recorded"}
+                      </span>{" "}
+                      <span className="ml-2 text-slate-500">
+                        {ts != null
+                          ? `${ts.toLocaleString(undefined, { timeZoneName: "short" })}${
+                              ageDays != null ? ` · ${ageDays}d ago` : ""
+                            }`
+                          : "not recorded"}
+                      </span>
                     </p>
-                    <TelemetryProvenanceBadge provenance={entry.telemetryProvenance as any} className="ml-1" />
-                  </div>
-                  <p className="text-[10px] text-slate-400 mt-0.5">
-                    {entry.primaryFault || entry.summary || "No fault detail"}{" "}
-                    <span className="ml-2 font-mono text-slate-400">
-                      {entry.timestamp != null ? new Date(entry.timestamp).toLocaleDateString() : "not recorded"}
-                    </span>
-                  </p>
-                </span>
-              </li>
-            ))}
+                  </span>
+                </li>
+              );
+            })}
           {(data?.recentAnalyses ?? []).length === 0 && (
             <li className="text-[10px] text-slate-500 py-2">
               No recent thermal runs recorded for this tenant.

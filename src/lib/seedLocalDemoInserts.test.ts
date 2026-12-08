@@ -264,4 +264,32 @@ describe("seedLocalDemo multi-row INSERT integrity (F1 / F4)", () => {
     const columnsBlock = extractColumnsBlock(multiTech);
     expect(columnsBlock).toContain('"delta_t"');
   });
+
+  // --- K2: seed content truth — thermography rows carry thermal (not vibration) signatures ---
+  it("seeded thermography telemetry carries thermal fault signatures, never vibration signatures", () => {
+    // The thermography telemetry block is inside insertMultiTechAnalysisResults.
+    const thermoIdx = multiTech.indexOf('analysisType: "thermography"');
+    expect(thermoIdx).not.toBe(-1);
+    const blockEnd = multiTech.indexOf("tenantId: companyId", thermoIdx);
+    const thermoBlock = multiTech.slice(thermoIdx, blockEnd + "tenantId: companyId".length);
+    expect(thermoBlock).toContain("thermalFaultFor");
+    expect(thermoBlock).not.toMatch(/BPFO|BPFI|2X/);
+  });
+
+  it("seeded thermography telemetry never uses mm/s units (ΔT °C only)", () => {
+    const thermoIdx = multiTech.indexOf('analysisType: "thermography"');
+    expect(thermoIdx).not.toBe(-1);
+    const blockEnd = multiTech.indexOf("tenantId: companyId", thermoIdx);
+    const thermoBlock = multiTech.slice(thermoIdx, blockEnd + "tenantId: companyId".length);
+    expect(thermoBlock).not.toMatch(/[Mm]m\/s/);
+    expect(thermoBlock).not.toMatch(/\bm\/s\b/);
+    // thermography telemetry carries unit: "ΔT °C"
+    expect(thermoBlock).toContain('unit: "ΔT °C"');
+  });
+
+  it("seeded thermography telemetry carries hotspot_count + reference/ambient context", () => {
+    expect(multiTech).toContain("hotspot_count");
+    expect(multiTech).toContain("referenceTemp");
+    expect(multiTech).toContain("ambientTemp");
+  });
 });

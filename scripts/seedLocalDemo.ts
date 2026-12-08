@@ -298,6 +298,14 @@ function faultFor(spec: AssetSpec, t: number): string {
   return "No significant fault";
 }
 
+/** Thermal fault signatures — never vibration (BPFO/BPFI/2X/mm/s). */
+function thermalFaultFor(t: number): string {
+  if (t > 0.7) return "Hotspot";
+  if (t > 0.45) return "Connection";
+  if (t > 0.2) return "Phase-imbalanced load";
+  return "Insulation degradation";
+}
+
 function round(value: number, digits = 4): number {
   const factor = 10 ** digits;
   return Math.round(value * factor) / factor;
@@ -1091,15 +1099,16 @@ async function insertMultiTechAnalysisResults(
         Date.now() - daysAgoForDay(day) * 24 * 60 * 60 * 1000
       ).toISOString();
 
-      // Thermography — ΔT °C hotspot
+      // Thermography — ΔT °C hotspot (thermal fault signatures only — never BPFO/BPFI/2X/mm/s)
       const deltaT = round(1 + 24 * t + deterministicNoise(day + assetIndex * 7) * 3);
+      const hotspotCount = deltaT > 15 ? 1 : 0;
       rows.push({
         assetId,
         analysisType: "thermography",
         daysAgo: daysAgoForDay(day),
         healthScore: health,
         severity: severityForHealth(health),
-        primaryFault: fault,
+        primaryFault: thermalFaultFor(t),
         deltaT,
         peakDbmv: null,
         baselineDbmv: null,
@@ -1110,6 +1119,9 @@ async function insertMultiTechAnalysisResults(
           telemetry_provenance: "sample dataset",
           deltaT,
           unit: "ΔT °C",
+          hotspot_count: hotspotCount,
+          referenceTemp: round(40 + deterministicNoise(day + assetIndex) * 2, 1),
+          ambientTemp: round(25 + deterministicNoise(day + assetIndex * 3) * 2, 1),
           rpm: spec.rpm,
           component: spec.component,
           analysisType: "thermography",

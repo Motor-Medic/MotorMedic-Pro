@@ -18,6 +18,8 @@ interface AssetHealthScore {
   healthScore: number | null;
   scoreComponents: string;
   criticality: string | null;
+  /** Raw stored delta_t °C column (fallback when scoreComponents lacks the deltaT token). */
+  deltaT?: number | null;
 }
 
 interface FleetAggregates {
@@ -87,6 +89,8 @@ export type DashboardPayload = {
     summary: string | null;
     timestamp: string | null;
     telemetryProvenance: TelemetryProvenance | null;
+    /** Stored delta_t °C for thermography runs (null when not recorded). */
+    deltaT?: number | null;
   }>;
   correlationData: unknown[];
   error?: string;

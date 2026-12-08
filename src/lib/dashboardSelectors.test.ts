@@ -6,11 +6,12 @@ import {
   scoredComponentCountByClass,
   notClassifiableCount,
   hasMeasuredTelemetry,
-  zoneProvenanceLabel
+  zoneProvenanceLabel,
+  techMeasuredReadings
 } from "./dashboardSelectors";
 import type { DashboardPayload } from "../components/Dashboard";
 
-function payload(assets: Array<{ assetId: string; assetName: string; healthScore: number | null; scoreComponents: string; criticality: string | null }>): DashboardPayload {
+function payload(assets: Array<{ assetId: string; assetName: string; healthScore: number | null; scoreComponents: string; criticality: string | null; deltaT?: number | null }>): DashboardPayload {
   return {
     plantName: "Test Plant",
     assetCount: assets.length,
@@ -149,5 +150,42 @@ describe("dashboardSelectors — class is registry metadata, never health score"
       expect(hasMeasuredTelemetry(data, "vibration")).toBe(false);
       expect(zoneProvenanceLabel(data, "vibration")).toBe("default score");
     });
+  });
+});
+
+describe("K3 — thermography selector fallback to the raw delta_t column", () => {
+  it("techMeasuredReadings reads deltaT from scoreComponents when present (new diagnostics path)", () => {
+    const data = payload([
+      { assetId: "a-1", assetName: "Pump-1", healthScore: 82, scoreComponents: "therm 60 deltaT 5.0", criticality: "A" }
+    ]);
+    const readings = techMeasuredReadings(data, "thermography");
+    expect(readings).not.toBeNull();
+    expect(readings!.length).toBe(1);
+    expect(readings![0].value).toBe(5);
+    expect(readings![0].unit).toBe("ΔT °C");
+    expect(readings![0].provenance).toBe("measured");
+    expect(readings![0].assetName).toBe("Pump-1");
+  });
+
+  it("techMeasuredReadings falls back to the delta_t column when scoreComponents lacks the deltaT token (already-seeded rows)", () => {
+    const data = payload([
+      { assetId: "a-1", assetName: "Pump-1", healthScore: 82, scoreComponents: "therm 60", criticality: "A", deltaT: 7.5 },
+      { assetId: "a-2", assetName: "Motor-2", healthScore: 90, scoreComponents: "therm 85", criticality: "A", deltaT: null }
+    ]);
+    const readings = techMeasuredReadings(data, "thermography");
+    expect(readings).not.toBeNull();
+    expect(readings!.length).toBe(1);
+    expect(readings![0].value).toBe(7.5);
+    expect(readings![0].unit).toBe("ΔT °C");
+    expect(readings![0].assetId).toBe("a-1");
+    // a-2 carries no deltaT anywhere → not reported (never zero-filled).
+    expect(readings!.some((r) => r.assetId === "a-2")).toBe(false);
+  });
+
+  it("hasMeasuredTelemetry is true via the delta_t column fallback when scoreComponents lacks deltaT", () => {
+    const data = payload([
+      { assetId: "a-1", assetName: "Pump-1", healthScore: 82, scoreComponents: "therm 60", criticality: "A", deltaT: 7.5 }
+    ]);
+    expect(hasMeasuredTelemetry(data, "thermography")).toBe(true);
   });
 });

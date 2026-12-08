@@ -9558,11 +9558,13 @@ async function computeAssetHealthScore(
   assetId: string,
   pool: any,
   companyId?: number
-): Promise<{ score: number | null; components: string }> {
-  if (!pool) return { score: null, components: "No database connection" };
+): Promise<{ score: number | null; components: string; deltaT: number | null }> {
+  if (!pool) return { score: null, components: "No database connection", deltaT: null };
 
   const scores: number[] = [];
   const components: string[] = [];
+  /** Raw stored delta_t °C (fallback when scoreComponents lacks the deltaT token). */
+  let deltaT: number | null = null;
 
   // Fetch latest analysis per technology for this asset
   // Vibration analysis (from analysis_results where analysis_type='vibration' or default)
@@ -9646,7 +9648,7 @@ async function computeAssetHealthScore(
       // real thermography ΔT readings instead of treating the tech as empty.
       // Seeded ΔT rows never reached worst-assets before because scoreComponents
       // only ever carried `therm <score>` — a selector/field tech-filter mismatch.
-      const deltaT = thermoRes.rows[0].delta_t != null ? Number(thermoRes.rows[0].delta_t) : null;
+      deltaT = thermoRes.rows[0].delta_t != null ? Number(thermoRes.rows[0].delta_t) : null;
       if (Number.isFinite(deltaT)) {
         components.push(`deltaT ${Math.round(deltaT * 100) / 100}`);
       }
@@ -9702,12 +9704,12 @@ async function computeAssetHealthScore(
   }
 
   if (scores.length === 0) {
-    return { score: null, components: "No diagnostic readings available" };
+    return { score: null, components: "No diagnostic readings available", deltaT: null };
   }
 
   // Equal weighting across available technologies
   const avgScore = Math.round(scores.reduce((a, b) => a + b, 0) / scores.length);
-  return { score: avgScore, components: components.join(" + ") };
+  return { score: avgScore, components: components.join(" + "), deltaT };
 }
 
 /**
@@ -10003,20 +10005,21 @@ app.get("/api/dashboard", async (req, res) => {
     }
 
     // Compute per-asset health scores
-    const assetHealthScores: Array<{ assetId: string; assetName: string; healthScore: number | null; scoreComponents: string; criticality: string | null }> = [];
+    const assetHealthScores: Array<{ assetId: string; assetName: string; healthScore: number | null; scoreComponents: string; criticality: string | null; deltaT: number | null }> = [];
     // Registry class source: asset id -> stored criticality (class is registry metadata, never health score).
     const assetCriticality = new Map<string, string | null>();
     for (const asset of allAssets) {
       assetCriticality.set(String(asset.id), asset.criticality != null ? String(asset.criticality) : null);
     }
     for (const asset of allAssets) {
-      const { score, components } = await computeAssetHealthScore(asset.id, pool, companyId);
+      const { score, components, deltaT } = await computeAssetHealthScore(asset.id, pool, companyId);
       assetHealthScores.push({
         assetId: asset.id,
         assetName: asset.name || asset.tag || asset.id,
         healthScore: score,
         scoreComponents: components,
-        criticality: assetCriticality.get(String(asset.id)) ?? null
+        criticality: assetCriticality.get(String(asset.id)) ?? null,
+        deltaT
       });
     }
 
@@ -10381,7 +10384,7 @@ app.get("/api/dashboard", async (req, res) => {
     let aiBriefing: string | null = null;
     try {
       const recentRes = await pool.query(
-        `SELECT asset_id, component, health_score, primary_fault, severity, summary, timestamp, telemetry_data
+        `SELECT asset_id, component, health_score, primary_fault, severity, summary, timestamp, telemetry_data, delta_t
          FROM analysis_results
          WHERE tenant_id = $1
          ORDER BY timestamp DESC NULLS LAST
@@ -10396,7 +10399,8 @@ app.get("/api/dashboard", async (req, res) => {
         severity: r.severity != null ? String(r.severity) : null,
         summary: r.summary != null ? String(r.summary) : null,
         timestamp: r.timestamp,
-        telemetryProvenance: readTelemetryProvenance(r.telemetry_data)
+        telemetryProvenance: readTelemetryProvenance(r.telemetry_data),
+        deltaT: r.delta_t != null ? Number(r.delta_t) : null
       }));
 
       if (recentAnalyses.length > 0) {

@@ -372,6 +372,20 @@ export function techMeasuredReadings(
         assetId: a.assetId,
         assetName: a.assetName
       });
+      continue;
+    }
+    // K3 fallback: read the raw delta_t column directly when scoreComponents
+    // lacks the deltaT token, so already-seeded rows render without a re-seed.
+    // scoreComponents path stays authoritative for new diagnostics.
+    if (tech === "thermography" && a.deltaT != null && Number.isFinite(a.deltaT)) {
+      readings.push({
+        value: a.deltaT,
+        unit: pattern.unit,
+        timestamp: lane?.lastRecorded ?? null,
+        provenance: "measured",
+        assetId: a.assetId,
+        assetName: a.assetName
+      });
     }
   }
 
