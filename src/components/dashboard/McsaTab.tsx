@@ -159,7 +159,13 @@ export default function McsaTab({
   // only MCA runs so the latest run + run list are MCA-only (same root cause
   // fixed for ultrasound in 17A). analysis_type travels in the tenant-scoped
   // payload and is never forged from the caller.
-  const mcaRuns = (data?.recentAnalyses ?? []).filter((r) => r.analysis_type === "mca");
+  // Z1: consume the server-supplied per-tech MCA recent list (mcaRecentRuns) so
+  // MCA runs are never starved out by newer rows of other technologies in the
+  // shared recent-analyses payload. Falls back to filtering the shared
+  // recent-analyses payload (also tenant-scoped) when the per-tech list is
+  // absent; analysis_type travels server-side, never forged from the caller.
+  const mcaRuns =
+    data?.mcaRecentRuns ?? (data?.recentAnalyses ?? []).filter((r) => r.analysis_type === "mca");
   const latestMcaRun = mcaRuns.length > 0 ? mcaRuns[0] : null;
   // f_pp / f_s spectrum markers render only from recorded rpm + pole count.
   const hasKinematic = latestMcaRun != null && latestMcaRun.rpm != null && latestMcaRun.poles != null;
@@ -866,21 +872,40 @@ export default function McsaTab({
         <ul className="space-y-1.5">
           {mcaRuns.slice(0, 5).map((entry) => {
             const ts = entry.timestamp != null ? new Date(entry.timestamp) : null;
-            const stamp =
-              ts != null
-                ? ts.toLocaleString(undefined, { timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone })
+            const relativeAge =
+              ts != null && Number.isFinite(ts.getTime())
+                ? `${Math.max(0, Math.round((Date.now() - ts.getTime()) / 3600000))}h ago`
+                : "not recorded";
+            const absTs =
+              ts != null && Number.isFinite(ts.getTime())
+                ? ts.toLocaleString(undefined, {
+                    year: "numeric",
+                    month: "short",
+                    day: "numeric",
+                    hour: "2-digit",
+                    minute: "2-digit",
+                    timeZoneName: "short"
+                  })
                 : "not recorded";
             const sidebandText =
               entry.sidebandDb != null ? `${entry.sidebandDb.toFixed(1)} sideband dB` : "sideband dB not recorded";
             return (
               <li
                 key={entry.timestamp ?? entry.assetId ?? "run"}
-                className="flex items-center gap-3 rounded-lg border border-white/10 bg-slate-950/40 px-3 py-2 text-[11px] cursor-pointer hover:bg-slate-900 transition-colors"
+                className="flex items-center gap-3 rounded-lg border border-white/10 bg-slate-950/40 px-3 py-2 text-[11px] cursor-pointer hover:bg-slate-900 transition-colors focus-visible:ring-2 focus-visible:ring-white outline-none"
+                tabIndex={0}
                 onClick={() =>
                   entry.assetId != null
                     ? navigateApp(`/trend-analyzer?tab=mca&asset=${entry.assetId}`)
                     : undefined
                 }
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    entry.assetId != null &&
+                      navigateApp(`/trend-analyzer?tab=mca&asset=${entry.assetId}`);
+                  }
+                }}
               >
                 <span className="shrink-0 w-5 h-5 rounded-md bg-red-500/15 border border-red-500/40 text-red-500 text-[10px] font-bold flex items-center justify-center">
                   ●
@@ -892,19 +917,28 @@ export default function McsaTab({
                       {entry.component && <span className="text-slate-500 text-[10px]"> / {entry.component}</span>}
                     </p>
                     <TelemetryProvenanceBadge provenance={entry.telemetryProvenance as any} className="ml-1" />
+                    {demo && (
+                      <span className="inline-flex items-center gap-1 rounded border border-yellow-500/50 bg-yellow-500/10 px-1 py-0.5 text-[9px] text-yellow-400 font-bold">
+                        sample dataset
+                      </span>
+                    )}
                   </div>
                   <p className="text-[10px] text-slate-400 mt-0.5 font-mono">{sidebandText}</p>
                   <p className="text-[10px] text-slate-400 mt-0.5 flex items-center gap-2">
                     {entry.primaryFault || entry.summary || "No fault detail"}
-                    <span className="text-slate-500 text-[10px]">· {stamp}</span>
+                    <span className="text-slate-500 text-[10px]">· {relativeAge} · {absTs}</span>
                   </p>
                 </span>
               </li>
             );
           })}
           {mcaRuns.length === 0 && (
-            <li className="text-[10px] text-slate-500 py-2">
-              No recent MCA runs recorded for this tenant.
+            <li className="text-[10px] text-slate-500 py-2 flex items-center gap-2">
+              <span className="inline-flex rounded border border-white/20 bg-slate-800/50 px-1.5 py-0.5 text-[9px] font-bold uppercase text-slate-400">
+                not recorded
+              </span>
+              <span>No recent MCA runs recorded for this tenant.</span>{" "}
+              <MigrationLink />
             </li>
           )}
         </ul>

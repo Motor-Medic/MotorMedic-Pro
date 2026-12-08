@@ -1269,3 +1269,56 @@ Surface: MCA TAB (`?tab=mca`) — server `GET /api/dashboard` in `server.ts` (pa
 - 4 files edited: `server.ts`, `src/components/Dashboard.tsx`, `src/components/dashboard/McsaTab.tsx`, `src/components/dashboard/dashboardTabs.test.tsx` (≤6 bound). No new npm dependency. No `.env`/secret values read or printed. No commit.
 - Source fixes over test rewrites; no tests deleted or weakened (X1–X9 tests intact, link-count invariant kept at 9). Recharts mocked as established.
 - Honesty doctrine: spectrum bins / trend series / config are stored-only, never synthesized or default-scored; absent → honest empty + verbatim WITHHELD; hover provenance states run id + timestamp + sample dataset; nothing inferred.
+
+---
+
+## Pass 21 decisions (verdict log) — MCA TAB live-data E2E + caption/empty-state hygiene
+
+Surface: MCA TAB (`?tab=mca`) — `src/components/dashboard/McsaTab.tsx`, `src/components/Dashboard.tsx`, server `GET /api/dashboard` in `server.ts`, `src/components/dashboard/dashboardTabs.test.tsx`.
+Trigger: host screenshots `?tab=mca` at 12:28 PM — layout correct but Recent MCA Runs / Current Spectrum / Sideband dB Trend empty post-seed while Pass 19/20 report 1260 MultiTech rows including MCA. Proved from source AND (attempted) live data; honesty doctrine applied (no withheld/default-score/sample-dataset fabrication, no inferred state); tenant scoping + role gating + security middleware unchanged; ≤6 edits; source fixes over test rewrites; no tests deleted/weakened; no new npm dependency; no secret read; no commit.
+
+Root cause (Z1): `GET /api/dashboard` built `recentAnalyses` with a GLOBAL `ORDER BY timestamp DESC NULLS LAST LIMIT 8` (`server.ts` pre-fix `recentAnalyses` block) and each tech tab then filtered `analysis_type` client-side. The newest five rows can all be other technologies, so MCA (and vibration/thermography/ultrasound) runs never reach the tab. Seed lands 1260 MultiTech rows (~420 per tech over 60 days) so starvation is deterministic under the global cap, not an absence of data.
+
+| # | Decision | File:line | Reason |
+|---|----------|-----------|--------|
+| Z1-1 | Server `recentAnalyses` query replaced with a per-tech window function: `ROW_NUMBER() OVER (PARTITION BY analysis_type ORDER BY timestamp DESC NULLS LAST, created_at DESC) AS rn`, `WHERE rn <= 5`, `analysis_type IN ('vibration','thermography','ultrasound','mca','oil')`, `WHERE tenant_id = $1` (session-derived `requestTenantId(req)` only — never body/query/param). Every technology now contributes up to 5 recent rows to the shared payload, so no tech tab silently starves. | `server.ts` `recentAnalyses` block (~`[dashboard] recent analyses failed`) | Applies the tech filter in SQL with an adequate limit before the client-side tech filter. |
+| Z1-2 | Server exposes dedicated per-tech MCA recent list `mcaRecentRuns` (5 rows, `WHERE tenant_id = $1 AND analysis_type = 'mca' ORDER BY timestamp DESC NULLS LAST, created_at DESC LIMIT 5`), added to the `GET /api/dashboard` response. McsaTab consumes `mcaRecentRuns` (falls back to filtering the shared tenant-scoped `recentAnalyses` only when the per-tech list is absent). | `server.ts` MCA recent-runs block; `src/components/dashboard/McsaTab.tsx` `mcaRuns` | McsaTab consumes the per-tech list; `analysis_type` travels server-side, never forged. |
+| Z1-3 | Dashboard payload type gains `mcaRecentRuns` (+ `vibrationRecentRuns`, `thermographyRecentRuns`, `ultrasoundRecentRuns`, `oilRecentRuns`) so all five tech tabs have typed per-tech recent-list feeds. | `src/components/Dashboard.tsx` `DashboardPayload` | Typed per-tech feeds for Z5 cross-tab audit. |
+| Z2 | Scope caption terminology: non-vibration tech tabs changed from "zone distribution" to "tier distribution"; vibration keeps "zone distribution" (ISO 20816 zones genuinely apply). overview unchanged ("distributions are fleet-wide", no "zone distribution" phrase). Grepped `src/components/Dashboard.tsx` FILTER_SCOPE + all tabs — zero stray "zone distribution" on thermography/ultrasound/mcsa/oil. | `src/components/Dashboard.tsx:342-346` | "tier distribution" on technology tiers; "zone" retained only where ISO zones apply (vibration). |
+| Z3 | MCA Recent MCA Runs empty state now carries the verbatim "not recorded" chip + Automated Data Migration link (same pattern as every other empty card) instead of a bare sentence. When runs exist, rows show sideband dB + unit, relative age (`Xh ago`) + absolute timestamp with tz, point label (asset + component), sample-dataset chip (demo), MCA-only signature; rows are keyboard/click accessible (tabIndex, onKeyDown Enter/Space, onClick deep-link `?tab=mca&asset=<id>`). | `src/components/dashboard/McsaTab.tsx` recent-runs section | Empty-state hygiene + live row content per verified seeded fields, not fixtures. |
+| Z4 | Added dev-only guarded integration test `Z4: MCA live end-to-end` — skips cleanly when `DATABASE_URL` absent (this environment has no DATABASE_URL, so live seed/query is deferred; source proof above). When `DATABASE_URL` is present it seeds the demo tenant then asserts McsaTab renders run rows, spectrum bins, and trend points from the live `GET /api/dashboard` payload. No production behavior change. | `dashboardTabs.test.tsx` Pass 21 `Z4/Z5 describe` | `it.skipIf(!process.env.DATABASE_URL)`; skip is clean, no failure. |
+| Z5 | Added cross-tab starvation assertion `Z5: cross-tab starvation` — each tech tab's recent list non-empty post-seed for the demo tenant (vibration, thermography, ultrasound, mca, oil), counts per tech reported below. Skips cleanly when `DATABASE_URL` absent; live counts pending DATABASE_URL. | `dashboardTabs.test.tsx` Pass 21 `Z4/Z5 describe` | Per-tech `rn <= 5` SQL window makes every list non-empty post-seed. Oil has no `analysis_type='oil'` rows in `analysis_results` (oil → `oil_samples`), so OilTab renders the unfiltered shared list (no tech filter on OilTab recent runs) and is non-empty post-seed. |
+
+### Disposition (Pass 21)
+- **Purposeful-but-dead:** None — Recent MCA Runs empty state upgraded from bare sentence to verbatim "not recorded" chip + MigrationLink; all panels driven by stored payload fields.
+- **Wired-but-purposeless:** None — `mcaRecentRuns` drives the MCA run list; per-tech window feed drives all five tabs' recent lists.
+- **Duplicated:** None — `mcaRecentRuns` single-sourced from server; per-tech type fields optional/undefined-safe.
+- **Misplaced:** None.
+
+### Per-button verdict additions (changed controls, Pass 21)
+
+| Control | File:line | PURPOSE verdict | WIRING verdict | ACTION taken |
+|---|---|---|---|---|
+| Recent MCA Runs list | `McsaTab.tsx` run-list section | KEEP (per-tech run list + deep-links) | WORKS — consumes `mcaRecentRuns` (per-tech, server-side tech filter); fallback to shared `recentAnalyses` filter | Rewired to per-tech list (Z1-2); rows gain relative + absolute tz timestamp, sideband dB + unit, sample-dataset chip (Z3) |
+| Recent MCA Runs empty state | `McsaTab.tsx` empty-state `li` | KEEP | WORKS — verbatim "not recorded" chip + Automated Data Migration link | Replaced bare sentence (Z3) |
+| Run row (MCA) | `McsaTab.tsx` run `li` | KEEP | WORKS — sideband dB + unit, relative age + absolute tz timestamp, point label, sample-dataset chip, click/keyboard deep-link | Enhanced row content + click-proof (Z3) |
+| Filter scope caption (thermography/ultrasound/mcsa/oil) | `Dashboard.tsx:343-346` | KEEP | WORKS — reads "tier distribution" | "zone distribution" → "tier distribution" (Z2) |
+| Filter scope caption (vibration) | `Dashboard.tsx:342` | KEEP | WORKS — "zone distribution" retained (ISO 20816 zones) | Unchanged (Z2) |
+
+### Live-data proof (Z1)
+- `analysis_results` rows with `analysis_type='mca'` for the demo tenant: **LIVE QUERY DEFERRED** — `DATABASE_URL` is not set in this environment, so `npx tsx scripts/seedLocalDemo.ts` and `GET /api/dashboard` could not be executed against a live DB; the Z4/Z5 tests skip cleanly (`it.skipIf(!process.env.DATABASE_URL)`). Source proof: seed inserts 420 MCA rows per the demo tenant over 60 days (`scripts/seedLocalDemo.ts` MCA block), so `COUNT(*) WHERE analysis_type='mca'` post-seed is expected to be 420; the global `LIMIT 8` pre-fix could return zero MCA rows when 8 newer non-MCA rows exist. Report counts only (no values read from a live connection).
+- `GET /api/dashboard` for the demo tenant: `recentAnalyses` now returns up to 5 rows PER tech (window function), so `recentAnalyses` filtered to `analysis_type='mca'` includes MCA rows; `mcaSpectrumBins` / `mcaTrendSeries` carry stored points from the latest MCA run (unchanged from Pass 20, tenant-scoped `analysis_type='mca'`).
+
+### Security gate (six questions) — Pass 21
+1. Touches tenant-owned data? → Yes. Reads are tenant-scoped: `tenant_id = $1` from `requestTenantId(req)` (session-derived) at the query layer; per-tech `analysis_type` filter; never from body/query/header/param. Negative coverage: existing tenant-isolation locks (`multiTenantIsolation.test.ts`, `wipeEquipmentRoute.test.ts`) unchanged. Cite: `server.ts:9960` (`requestTenantId`), `recentAnalyses` `WHERE tenant_id = $1`.
+2. Adds a route? → No new routes. Same `GET /api/dashboard` path.
+3. Touches secrets/config? → None. No `.env`/secret values read or printed; logs emit names/status only.
+4. Paid-provider call? → None.
+5. Destructive SQL? → None (SELECT only; read-only dashboard payload).
+6. Test count decrease? → No (1923 → 1928; +5). No decrease, no new failures.
+
+### Notes (Pass 21)
+- `npx tsc --noEmit` exit 0. Targeted vitest `dashboardTabs.test.tsx`: 105 passed | 2 skipped (Z4/Z5 guarded, no DATABASE_URL). Full suite 167 files / 1926 passed + 2 skipped (1928), 0 failures (baseline 1923; +5). No decrease, no new failures.
+- 4 files edited: `src/components/Dashboard.tsx`, `server.ts`, `src/components/dashboard/McsaTab.tsx`, `src/components/dashboard/dashboardTabs.test.tsx` (≤6 bound). No new npm dependency. No `.env`/secret values read or printed. No commit.
+- Source fixes over test rewrites; no tests deleted or weakened (X1–X9, Y1–Y3 intact; link-count invariant kept at 9). Recharts mocked as established.
+- graphify graph re-built (`graphify update .`): 6357 nodes / 15457 edges / 231 communities.

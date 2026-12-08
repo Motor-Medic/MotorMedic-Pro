@@ -10434,13 +10434,29 @@ app.get("/api/dashboard", async (req, res) => {
     // 8) AI Shift Briefing from recent analyses
     let recentAnalyses: typeof emptyPayload.recentAnalyses = [];
     let aiBriefing: string | null = null;
+    let mcaRecentRuns: typeof emptyPayload.recentAnalyses = [];
     try {
+      // Z1: per-tech recent lists with an adequate SQL limit (5 per tech) so no
+      // tech tab silently starves. The prior global LIMIT 8 was applied BEFORE
+      // the client-side tech filter, so the newest five rows could all be other
+      // technologies and MCA (or vibration / thermography / ultrasound) runs
+      // would never reach the tab. row_number partitions by analysis_type so
+      // every technology is represented up to its own limit. The tenant predicate
+      // (companyId) comes from the verified session only — never from the query.
       const recentRes = await pool.query(
         `SELECT asset_id, component, health_score, primary_fault, severity, summary, timestamp, telemetry_data, delta_t, peak_dbmv, baseline_dbmv, delta_db, analysis_type
-         FROM analysis_results
-         WHERE tenant_id = $1
-         ORDER BY timestamp DESC NULLS LAST
-         LIMIT 8`,
+         FROM (
+           SELECT *,
+             ROW_NUMBER() OVER (
+               PARTITION BY analysis_type
+               ORDER BY timestamp DESC NULLS LAST, created_at DESC
+             ) AS rn
+           FROM analysis_results
+           WHERE tenant_id = $1
+             AND analysis_type IN ('vibration','thermography','ultrasound','mca','oil')
+         ) sub
+         WHERE rn <= 5
+         ORDER BY timestamp DESC NULLS LAST, created_at DESC`,
         [companyId]
       );
       recentAnalyses = recentRes.rows.map((r) => {
@@ -10474,6 +10490,39 @@ app.get("/api/dashboard", async (req, res) => {
           analysis_type: r.analysis_type != null ? String(r.analysis_type) : null
         };
       });
+
+      // Z1: dedicated per-tech MCA recent list consumed by McsaTab.
+      try {
+        const mcaRes = await pool.query(
+          `SELECT id AS run_id, asset_id, component, health_score, primary_fault, severity, summary, timestamp, telemetry_data, delta_t, peak_dbmv, baseline_dbmv, delta_db, analysis_type
+           FROM analysis_results
+           WHERE tenant_id = $1 AND analysis_type = 'mca'
+           ORDER BY timestamp DESC NULLS LAST, created_at DESC
+           LIMIT 5`,
+          [companyId]
+        );
+        mcaRecentRuns = mcaRes.rows.map((r) => {
+          const td = r.telemetry_data ?? {};
+          return {
+            assetId: r.asset_id != null ? String(r.asset_id) : null,
+            component: r.component != null ? String(r.component) : null,
+            healthScore: r.health_score != null ? Number(r.health_score) : null,
+            primaryFault: r.primary_fault != null ? String(r.primary_fault) : null,
+            severity: r.severity != null ? String(r.severity) : null,
+            summary: r.summary != null ? String(r.summary) : null,
+            timestamp: r.timestamp,
+            telemetryProvenance: readTelemetryProvenance(r.telemetry_data),
+            sidebandDb: td.sidebandDb != null ? Number(td.sidebandDb) : null,
+            rpm: td.rpm != null ? Number(td.rpm) : null,
+            poles: td.poles != null ? Number(td.poles) : null,
+            runId: String(r.run_id),
+            loadPercent: td.loadPercent != null ? Number(td.loadPercent) : null,
+            analysis_type: r.analysis_type != null ? String(r.analysis_type) : null
+          };
+        });
+      } catch (err) {
+        console.error("[dashboard] mca recent runs failed:", err);
+      }
 
       if (recentAnalyses.length > 0) {
         const criticalish = recentAnalyses.filter((a) => {
@@ -10853,6 +10902,7 @@ app.get("/api/dashboard", async (req, res) => {
       liveAlarms,
       healthZones,
       recentAnalyses,
+      mcaRecentRuns,
       correlationData: [],
       assetHealthScores,
       fleetAggregates,

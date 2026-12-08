@@ -264,6 +264,59 @@ export type DashboardPayload = {
   mcaPdPhaseWindow?: string | null;       // PD phase-window summary
   mcaPdPulseHeight?: string | null;       // PD pulse-height summary
 
+  /** Z1: per-tech recent-run lists (server applies the tech filter in SQL with
+   *  an adequate limit so no tech tab silently starves). Tenant-scoped. */
+  mcaRecentRuns?: Array<{
+    assetId: string | null;
+    component: string | null;
+    healthScore: number | null;
+    primaryFault: string | null;
+    severity: string | null;
+    summary: string | null;
+    timestamp: string | null;
+    telemetryProvenance: TelemetryProvenance | null;
+    sidebandDb?: number | null;
+    rpm?: number | null;
+    poles?: number | null;
+    runId?: string | null;
+    loadPercent?: number | null;
+    analysis_type?: string | null;
+  }>;
+  vibrationRecentRuns?: Array<{
+    assetId: string | null;
+    component: string | null;
+    timestamp: string | null;
+    telemetryProvenance: TelemetryProvenance | null;
+    primaryFault: string | null;
+    summary: string | null;
+  }>;
+  thermographyRecentRuns?: Array<{
+    assetId: string | null;
+    component: string | null;
+    timestamp: string | null;
+    telemetryProvenance: TelemetryProvenance | null;
+    primaryFault: string | null;
+    summary: string | null;
+    deltaT?: number | null;
+  }>;
+  ultrasoundRecentRuns?: Array<{
+    assetId: string | null;
+    component: string | null;
+    timestamp: string | null;
+    telemetryProvenance: TelemetryProvenance | null;
+    primaryFault: string | null;
+    summary: string | null;
+    peakDbmv?: number | null;
+  }>;
+  oilRecentRuns?: Array<{
+    assetId: string | null;
+    component: string | null;
+    timestamp: string | null;
+    telemetryProvenance: TelemetryProvenance | null;
+    primaryFault: string | null;
+    summary: string | null;
+  }>;
+
   /** H8/H4: latest stored thermography inspection record. Stored only — never
    *  inferred. Absent → honest empty card / verbatim "not recorded". */
   thermographyLatestRun?: {
@@ -340,10 +393,10 @@ const FILTER_OPTIONS: { value: AssetFilter; label: string }[] = [
 const FILTER_SCOPE: Record<DashboardTab, string> = {
   overview: "Scope: filters bad actors & alarms by class. Tech lanes, coverage & distributions are fleet-wide.",
   vibration: "Scope: filters worst-assets table, zone distribution & scored-component count by class (mm/s RMS). Tech lanes & fleet KPIs stay fleet-wide.",
-  thermography: "Scope: filters worst-assets table, zone distribution & scored-component count by class (ΔT °C). Tech lanes & fleet KPIs stay fleet-wide.",
-  ultrasound: "Scope: filters worst-assets table, zone distribution & scored-component count by class (dBµV). Tech lanes & fleet KPIs stay fleet-wide.",
-  mcsa: "Scope: filters worst-assets table, zone distribution & scored-component count by class (sideband dB). Tech lanes & fleet KPIs stay fleet-wide.",
-  oil: "Scope: filters worst-assets table, zone distribution & scored-component count by class (wear ppm). Tech lanes & fleet KPIs stay fleet-wide."
+  thermography: "Scope: filters worst-assets table, tier distribution & scored-component count by class (ΔT °C). Tech lanes & fleet KPIs stay fleet-wide.",
+  ultrasound: "Scope: filters worst-assets table, tier distribution & scored-component count by class (dBµV). Tech lanes & fleet KPIs stay fleet-wide.",
+  mcsa: "Scope: filters worst-assets table, tier distribution & scored-component count by class (sideband dB). Tech lanes & fleet KPIs stay fleet-wide.",
+  oil: "Scope: filters worst-assets table, tier distribution & scored-component count by class (wear ppm). Tech lanes & fleet KPIs stay fleet-wide."
 };
 
 /* L3 — Trend Analyzer technology-card icon colors, applied in both tab states. */
