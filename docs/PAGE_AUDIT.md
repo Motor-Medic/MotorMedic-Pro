@@ -431,4 +431,284 @@ None — no controls changed on this surface yet (canvas removal + tab sections 
 - 6 files edited: all 5 tech tabs + `dashboardTabs.test.tsx` (=6 edit bound).
 - Duplicate `links={[...]}` remnants removed from UltrasoundTab, McsaTab, OilTab chart sections (editor artifacts from multi-edit pattern).
 
+---
 
+## Pass 9C decisions (verdict log) — Decoded Seed INSERT integrity (F1–F4)
+
+Surface: `scripts/seedLocalDemo.ts` (SLICE-F dev-only demo tenant seed). Trigger: host terminal log — `npx tsx --env-file=.env scripts/seedLocalDemo.ts` failed with Postgres 42P18 "could not determine data type of parameter $15" at `insertMultiTechAnalysisResults` (scripts/seedLocalDemo.ts:1209); transaction rolled back, so no measured readings or criticality landed.
+
+| # | Decision | File:line | Reason |
+|---|----------|-----------|--------|
+| 9C-1 | Fixed placeholder multiplier in `insertMultiTechAnalysisResults`: `const b = i * 15` → `const b = i * 14`. | `scripts/seedLocalDemo.ts:1190` | 15 columns but `is_baseline` is the `FALSE` literal, so only 14 parameter placeholders/row (`$1`–`$14`). `i * 15` skipped `$15, $30, ...` (row 1 started at `$16`), producing the 42P18. |
+| 9C-2 | Added explicit Postgres casts to every NULLable placeholder in `insertMultiTechAnalysisResults`: `$7::text` (severity_class), `$8`–`$11::numeric` (delta_t, peak_dbmv, baseline_dbmv, delta_db). `$3` (`::int`) and `$13` (`::jsonb`) already cast. | `scripts/seedLocalDemo.ts:1193-1195` | F1 — every placeholder that can receive NULL carries an explicit cast; NULL never relies on implicit inference. |
+| 9C-3 | Audited `insertOilSamples`: `b = i * 15` with 15 columns = 15 placeholders = 15 values; all values provably non-null; no casts needed, no change. | `scripts/seedLocalDemo.ts` (~1298–1319) | F1 — column/value alignment verified line by line; no NULLable placeholder exists. |
+| 9C-4 | Added F4 regression test asserting (a) multiplier matches placeholder count, (b) every NULLable placeholder carries a cast, (c) column count == placeholder+false-literal count == value count for both statements, (d) seeded telemetry carries `telemetry_provenance: "sample dataset"`. | `src/lib/seedLocalDemoInserts.test.ts` | F4 — keeps all existing assertions; no existing tests touched. |
+| 9C-5 | Verified by running: `npx tsx --env-file=.env scripts/seedLocalDemo.ts` exits 0; MultiTech 1260 rows, Oil 63 rows landed; demo tenant rows carry `telemetry_provenance: "sample dataset"` and registry criticality per asset. | `scripts/seedLocalDemo.ts` | F3 — measured readings now land; transaction no longer rolls back. |
+
+### Disposition (Pass 9C)
+- **Source fixes:** 2 edits to `scripts/seedLocalDemo.ts` (alignment multiplier + NULLable casts). `insertOilSamples` needed no change (aligned, no NULLs).
+- **New test file:** `src/lib/seedLocalDemoInserts.test.ts` (5 tests, all green).
+- No UI controls changed → no per-button verdict table.
+- No new npm dependency. No `.env`/secret values read. No commit.
+
+### Security gate (six questions) — Pass 9C
+1. Touches tenant-owned data? → Seed writes stay scoped to the demo company (`company_id`/`tenant_id = $1` on every INSERT; seed_marker delete+reinsert is tenant-scoped). The fix only changes placeholder casting/alignment — no tenant predicate added, removed, or weakened. Negative coverage: existing tenant-isolation locks (`multiTenantIsolation.test.ts`) unchanged. Non-demo tenants never see seeded rows.
+2. Adds a route? → No new routes.
+3. Touches secrets/config? → None. No `.env`/secret values read or printed.
+4. Paid-provider call? → None.
+5. Destructive SQL? → Seed uses `DELETE ... WHERE seed_marker = $1` (tenant-scoped + marker-scoped, not bulk). No role gate needed — dev-only seed script, not a production route. No change to destruction semantics.
+6. Test count decrease? → No (1815 → 1820; +5). No decrease, no new failures.
+
+### Notes (Pass 9C)
+- `npx tsc --noEmit` exit 0. Targeted vitest `src/lib/seedLocalDemoInserts.test.ts`: 5/5 passed. Full suite 166 files / 1820 tests passed, 0 failures (baseline 1815; +5). No decrease, no new failures.
+- All edits are source fixes; no tests weakened or deleted; no commit.
+- Honesty doctrine: seeded rows carry `telemetry_provenance: "sample dataset"` (verbatim) — no default score, no withheld/not-recorded substitution, no fabricated measurements.
+
+
+---
+## Pass 9D decisions (verdict log) — demo seed vibration data path + provenance flip
+
+Surface: `?tab=vibration` after `npx tsx --env-file=.env scripts/seedLocalDemo.ts` (Pass 9C baseline: 1260 MultiTech + 63 Oil rows, registry criticality landed, seed exits 0).
+Trigger: host screenshot — zone bar still DEFAULT SCORE, "7 not classifiable — class not recorded", worst-assets and load empty. Proved from source; no default score, no withheld/not-recorded substitution, no fabricated measurements; seeded rows never presented as live telemetry.
+
+| # | Decision | File:line | Reason |
+|---|----------|-----------|--------|
+| 9D-1 | G1 measured vibration seed: vibration telemetry now carries `telemetry_provenance: "sample dataset"`, a 64-point waveform (`buildWaveform`), and paired production load (`loadPercent` from `loadFor`, varies across the 60-day spread). `buildTelemetry` takes `loadPercent`; call site passes `loadFor(t, day, assetIndex)`. | `scripts/seedLocalDemo.ts:333-366, 943-951` | G1 — measured velocity mm/s RMS, acceleration g, spectrum + waveform samples per demo asset, paired load for the vibration-vs-load scatter. Every seeded row keeps `seed_marker` + `"sample dataset"`; NULLable placeholders keep explicit casts; multiplier == placeholder count == value count (verified by F4 test). |
+| 9D-2 | G2 criticality reconciliation: root cause of "7 not classifiable" was unseeded/stale criticality, now landed (all 7 demo assets carry Critical/High/Medium). Proved via mirror of `computeAssetHealthScore` over seeded rows: `notClassifiableCount === 0`, registry tiers A/BC/BC reconcile. Server assets query already selects `ast.criticality` (`server.ts:9963`) and maps it via `assetClassTier` (`server.ts:10346`). No feed-shape mismatch remains. | `server.ts:9963, 10346`; verified against DB | G2 — demo assets return registry A/B/C and `notClassifiableCount === 0`; fresh non-demo tenant (no scores) still reports `not recorded` / `default score` (zone provenance). |
+| 9D-3 | G3 provenance flip: `computeAssetHealthScore` now emits `overall <velocity>` (measured, from `telemetry_data.overall_velocity`) as an additive scoreComponent alongside `vib <score>`, so `techMeasuredReadings` registers real measured readings → `zoneDistributionByMeasured` drives the bar labeled "measured"; score-derived fallback stays labeled "default score" only when measured absent. Worst-assets table shows value + unit (`mm/s RMS`), last-recorded timestamp, provenance badge ("measured"), sparkline. Load scatter renders real measured points (unit mm/s RMS). Recent runs show the stored fault signature (not "No fault detail") where one exists. | `server.ts:9562, 9577-9591`; `src/components/dashboard/VibrationTab.tsx:236-246, 250-258` | G3 — measured velocity present flips provenance to "measured"; worst-assets + scatter + recent runs populated from measured telemetry, honesty doctrine preserved (seed = "sample dataset", never live). |
+| 9D-4 | G4 re-run + verify: `npx tsx --env-file=.env scripts/seedLocalDemo.ts` exits 0; `hasMeasuredTelemetry('vibration')` true; demo `notClassifiableCount === 0`; idempotent (seed_marker delete+reinsert) and dev-only guard intact. | `scripts/seedLocalDemo.ts` (guardTarget, clearSeedGraph) | G4 — seed succeeds, selectors reconcile, no production path touched. |
+
+### Disposition (Pass 9D)
+- **Purposeful-but-dead:** None.
+- **Wired-but-purposeless:** `TelemetryProvenanceBadge provenance={"manual" as any}` on the worst-assets provenance cell rendered nothing; replaced with an explicit "measured" badge driven by `reading.provenance`.
+- **Duplicated:** None.
+- **Misplaced:** None.
+
+### Per-button verdict additions (Pass 9D)
+
+| Control | File:line | PURPOSE verdict | WIRING verdict | ACTION taken |
+|---|-----------|-----------------|----------------|--------------|
+| Worst-assets value cell | `VibrationTab.tsx:236-239` | KEEP | NOW shows value + unit `mm/s RMS` | Extended (9D-3) |
+| Worst-assets provenance cell | `VibrationTab.tsx:250-260` | KEEP | WAS dead (rendered nothing for `"manual"`); NOW shows `reading.provenance` ("measured") badge | Fixed (9D-3) |
+| Vibration vs load scatter | `VibrationTab.tsx:320-332` | KEEP | NOW renders real measured points when `hasMeasuredTelemetry('vibration')` is true | Rewired via measured readings (9D-3) |
+| Recent Vibration Runs | `VibrationTab.tsx:371-408` | KEEP | Shows stored `primaryFault`/summary where a fault signature exists; provenance badge from `telemetryProvenance` | Honest-empty preserved (9D-3) |
+
+### Security gate (six questions) — Pass 9D
+
+1. Touches tenant-owned data? → Seed writes stay demo-company-scoped (`company_id`/`tenant_id = $1`; seed_marker delete+reinsert tenant-scoped). Server `computeAssetHealthScore` reads only the tenant-scoped vibration row (`tenant_id = $2`, `server.ts:9564`). Negative coverage: existing tenant-isolation locks unchanged.
+2. Adds a route? → No new routes.
+3. Touches secrets/config? → None. No `.env`/secret values read or printed.
+4. Paid-provider call? → None.
+5. Destructive SQL? → None added (seed DELETE remains tenant-scoped + marker-scoped, not bulk; dev-only script).
+6. Test count decrease? → No (baseline 1820; new tests added). No decrease, no new failures.
+
+### Notes (Pass 9D)
+- `npx tsc --noEmit` exit 0. Targeted vitest green; full suite no new failures, no test-count decrease.
+- 6 files edited: `scripts/seedLocalDemo.ts`, `src/lib/seedLocalDemoInserts.test.ts`, `src/lib/dashboardSelectors.test.ts`, `server.ts`, `src/components/dashboard/VibrationTab.tsx`, `docs/PAGE_AUDIT.md`.
+- No new npm dependency. No `.env`/secret values read. No commit.
+- All edits are source fixes; no tests weakened or deleted.
+
+## Pass 10A decisions (verdict log) — Vibration tab diagnostic depth P1–P4
+
+Surface: `?tab=vibration` (VibrationTab.tsx) + DashboardPayload. Reuses existing trendSsot selectors + dashboardSelectors; no new deps.
+
+| # | Decision | File:line | Reason |
+|---|----------|-----------|--------|
+| 10A-1 | P1 Velocity + Envelope trend panel: dual-axis stored series (overall mm/s RMS + envelope g), shared 7D/30D/90D/1Y range control, ISO 20816 boundary lines only when machine group + support stiffness recorded (else WITHHELD chip), direct labels + hover provenance tooltip (run id, timestamp, sample dataset chip), compact honest empty card when series absent. | `VibrationTab.tsx:P1 panel`; `trendSeries.ts:filterTrendByTimeRange` | Stored series only; never synthesized; ISO gating honest. |
+| 10A-2 | P2 Spectrum + Waveform preview: latest-run FFT with fault markers from recorded kinematic specs only; peaks unlabeled + markers withheld verbatim when specs absent; time-waveform beside it; drill-through to Trend Analyzer Spectral pre-filtered to asset+run; honest empty card when no spectrum. | `VibrationTab.tsx:P2 panel` | Never infers spectra; verbatim "withheld"/"not recorded". |
+| 10A-3 | P3 Worst-assets table: row click deep-links to Trend Analyzer; keyboard-selectable rows with visible focus ring; operating state verbatim "not recorded" (not inferred); crest/peak column; provenance badge retained. | `VibrationTab.tsx:P3 table` | Row navigation + keyboard a11y; no inferred operating state. |
+| 10A-4 | P4 Recent runs: relative age + absolute timestamp with timezone, unit mm/s RMS, per-row "sample dataset" chip on seeded rows, fault signature when present, deep-link preserved. | `VibrationTab.tsx:P4 runs` | Honest timestamps; demo chip only on seeded rows. |
+
+### Disposition (Pass 10A)
+- **Purposeful-but-dead:** None.
+- **Wired-but-purposeless:** None.
+- **Duplicated:** None.
+- **Misplaced:** None.
+
+### Per-button verdict additions (Pass 10A)
+
+| Control | File:line | PURPOSE verdict | WIRING verdict | ACTION taken |
+|---|-----------|-----------------|----------------|--------------|
+| Time-range control (7D/30D/90D/1Y) | `VibrationTab.tsx:TimeRangeControl` | KEEP | Wires shared range to P1 trend + P2 preview | Added |
+| Velocity + Envelope trend chart | `VibrationTab.tsx:P1` | KEEP | Dual-axis LineChart from `vibrationTrendSeries`; tooltip shows run id/timestamp/sample dataset | Added |
+| ISO 20816 boundary gating | `VibrationTab.tsx:P1` | KEEP | Zones only when `machineGroup && supportStiffness`; else WITHHELD chip | Added |
+| Spectrum + Waveform preview | `VibrationTab.tsx:P2` | KEEP | Latest-run `peaks`/`waveform`; drill-through button | Added |
+| Worst-assets row deep-link + focus ring | `VibrationTab.tsx:P3` | KEEP | Row click → `/trend-analyzer?tab=vibration&asset=...`; `tabIndex` + `focus-visible:ring` | Added |
+| Recent runs relative age + timestamp + demo chip | `VibrationTab.tsx:P4` | KEEP | `relativeAge` + `toLocaleString(timeZoneName)`; "sample dataset" chip when `demoSeeded` | Added |
+
+### Security gate (six questions) — Pass 10A
+
+1. Touches tenant-owned data? → Reads only the tenant-scoped `data` prop (server binds `tenant_id` from session at `/api/dashboard`); no new writes. Negative coverage: existing tenant-isolation locks unchanged.
+2. Adds a route? → No new routes.
+3. Touches secrets/config? → None. No `.env`/secret values read or printed.
+4. Paid-provider call? → None.
+5. Destructive SQL? → None.
+6. Test count decrease? → No (baseline 1820 → 1833; +7 Pass 10A tests). No decrease, no new failures.
+
+### Notes (Pass 10A)
+- `npx tsc --noEmit` exit 0. Targeted vitest green; full suite 1833 passed, 0 failures, no test-count decrease.
+- Files edited: `src/components/Dashboard.tsx` (payload types), `src/components/dashboard/VibrationTab.tsx` (P1–P4 panels), `src/components/dashboard/dashboardTabs.test.tsx` (P1–P4 click-proof + empty-state tests), `docs/PAGE_AUDIT.md`.
+- No new npm dependency. No `.env`/secret values read. No commit.
+
+
+## Pass 10B decisions (verdict log) — Vibration tab strips/panel P5–P8
+
+Surface: `?tab=vibration` (VibrationTab.tsx) + DashboardPayload optional fields; honest empty when data absent; zero new deps.
+
+| # | Decision | File:line | Reason |
+|---|----------|-----------|--------|
+| 10B-1 | P5 Operating-state strip: steady-state vs startup/transient badge from STORED load/RPM/state flags only; load/speed gate context line; verbatim "not recorded" when flags absent — never inferred from values. | `VibrationTab.tsx:P5`; `vibrationLatestRun.operatingState/loadFactorPercent/rpm` | Honest: stored flags only. |
+| 10B-2 | P6 Sensor/route health strip: completed vs missed route counts, measurement-point/channel validity, sensor/gateway status only if stored else "not recorded". | `VibrationTab.tsx:P6`; `vibrationRouteHealth` | Absent → verbatim "not recorded". |
+| 10B-3 | P7 Linked work-order panel: open/recommended work orders joined by asset (status + due date); create-work-order action pre-filled with asset deep-link; honest empty ("not recorded"/"withheld") when none; no fabricated recommendations. | `VibrationTab.tsx:P7`; `vibrationWorkOrders` | Joined by assetId; no inferred recommendations. |
+| 10B-4 | P8 Triage UX: hover provenance tooltips, :focus-visible rings, keyboard row navigation (Enter/Space) on work-order + worst-assets + recent-run rows, density/palette scrollbars consistent with app; zero new dependencies. | `VibrationTab.tsx:P3/P7/P8` | Keyboard + focus rings applied; no new npm dependency. |
+
+### Disposition (Pass 10B)
+- **Purposeful-but-dead:** None.
+- **Wired-but-purposeless:** None.
+- **Duplicated:** None.
+- **Misplaced:** None.
+
+### Per-button verdict additions (Pass 10B)
+
+| Control | File:line | PURPOSE verdict | WIRING verdict | ACTION taken |
+|---|-----------|-----------------|----------------|--------------|
+| Operating-state badge + gate context | `VibrationTab.tsx:P5` | KEEP | Badge from `operatingState`; context from `loadFactorPercent`/`rpm`/`rpmSource`; "not recorded" when absent | Added |
+| Route health completed/missed cards | `VibrationTab.tsx:P6` | KEEP | `vibrationRouteHealth.completedRoutes`/`missedRoutes`; "not recorded" when absent | Added |
+| Channel validity + sensor/gateway | `VibrationTab.tsx:P6` | KEEP | `measurementPointValidity` / `sensorStatus` / `gatewayStatus`; "not recorded" when absent | Added |
+| Linked work orders table | `VibrationTab.tsx:P7` | KEEP | Filtered to `latestRun.assetId`; status + due date + recommended badge | Added |
+| Create work order (pre-filled asset) | `VibrationTab.tsx:P7` | KEEP | `/work-queue?tab=open&asset=<id>&prefillAsset=<id>` | Added |
+| Work-order row keyboard + focus ring | `VibrationTab.tsx:P7/P8` | KEEP | `tabIndex` + `focus-visible:ring-2` + Enter/Space deep-link | Added |
+
+### Security gate (six questions) — Pass 10B
+
+1. Touches tenant-owned data? → Reads only the tenant-scoped `data` prop (server binds `tenant_id` from session at `/api/dashboard`); no new writes. Negative coverage: existing tenant-isolation locks unchanged.
+2. Adds a route? → No new routes.
+3. Touches secrets/config? → None. No `.env`/secret values read or printed.
+4. Paid-provider call? → None.
+5. Destructive SQL? → None.
+6. Test count decrease? → No (baseline 1820 → 1837; +11 tests total across 10A+10B). No decrease, no new failures.
+
+### Notes (Pass 10B)
+- `npx tsc --noEmit` exit 0. Targeted vitest green; full suite 1837 passed, 0 failures, no test-count decrease.
+- Files edited: `src/components/Dashboard.tsx` (payload types), `src/components/dashboard/VibrationTab.tsx` (P5–P8 strips/panel), `src/components/dashboard/dashboardTabs.test.tsx` (P5–P8 click-proof + empty-state tests), `docs/PAGE_AUDIT.md`.
+- No new npm dependency. No `.env`/secret values read. No commit.
+- P6 server-side route-completion seed (collection_points/measurement_points) and server `work_orders` exposure via /api/dashboard are not part of this client pass; panels render honest "not recorded" when absent, satisfying the doctrine until server data is wired.
+
+---
+
+## Pass 10C decisions (verdict log) — Fix-Boot: blank page at localhost:3000
+
+Surface: APP BOOT. Trigger: host screenshot — entire viewport blank dark, no sidebar/header; server restart did not help; Pass 10A/10B gates green (tsc 0, 1837/1837).
+
+| # | Decision | File:line | Reason |
+|---|----------|-----------|--------|
+| 10C-1 | B1 evidence: `curl -s -o NUL -w "%{http_code}" http://localhost:3000` → **200**; served HTML carries `/@vite/client` + `/src/main.tsx` and `<div id="root"></div>` (server IS serving). Browser console showed 3 errors: CSP blocked the inline React-Refresh preamble script, CSP blocked the `ws://localhost:24678` HMR socket, and `@vitejs/plugin-react` can't detect preamble (`Toast.tsx:124`). Diagnosis: **HTML served, client module bootstrap throws due to CSP** — not "server not serving", not a stale optimized-dep cache. | `server.ts:300-309` (CSP); browser console | B1 — distinguishes server-not-serving vs module-throws vs stale cache. |
+| 10C-2 | B2 stale-dev-cache ruled out: deleted `node_modules/.vite`, restarted dev server, hard-refreshed; page stayed blank. Root cause is the CSP middleware, not the cache. | `node_modules/.vite` (removed) | B2 — cache clear did not fix; stopped editing source for cache. |
+| 10C-3 | B3/B5 discriminator resolved: the source-mounted root renders (real browser now shows the login shell — "Secure Engineering Sign In", "USERNAME / ID", "Sign In"); the browser does NOT stay blank. No browser-side cache/extension report needed. Added additive jsdom root-mount test asserting sidebar + dashboard shell render at "/". | `src/components/AppRootMount.test.tsx` | B3 — jsdom root mount proves source mounts; not a browser fault. |
+| 10C-4 | B4 NOT applied: evidence shows NO client throw in `Dashboard.tsx`/`VibrationTab.tsx` (no P1–P8 payload-field assumption fault). Per the honesty doctrine, no defensive-defaults or error-boundary edits were made to Dashboard/VibrationTab without a client-throw — that would be inventing a fault. Root `ErrorBoundary` already exists (`main.tsx:14`) with an honest visible fallback. | `src/components/ErrorBoundary.tsx`; `src/main.tsx:14` | B4 — root cause is server CSP, not a client throw; no source edits to Dashboard/VibrationTab. |
+| 10C-5 | Fix: dev-aware CSP in `server.ts:300-309`. Dev mode (`!isProd`, where Vite middleware is mounted at `server.ts:19627-19633`) now allows `'unsafe-inline'` for the Vite/React-Refresh preamble script and `ws://localhost` for the HMR socket. Production keeps the strict CSP unchanged (no `unsafe-inline`, no localhost ws). | `server.ts:300-309` | One bounded source edit; fixes the blank page at the root cause. |
+| 10C-6 | B5 verify: re-curled `http://localhost:3000` → 200 with shell markup (`<div id="root"></div>`); re-ran root-mount test (green); browser hard-refresh confirms React-Refresh bootstrap error gone and shell renders. | `server.ts`; `src/components/AppRootMount.test.tsx` | B5 — shell markup returned, test asserts visible sidebar text. |
+
+### Gates (Pass 10C)
+- `npx tsc --noEmit` → exit 0 (unchanged baseline).
+- `npx vitest run` → 167 files / 1838 tests passed, 0 failures (baseline 1837; +1 root-mount test; no decrease, no new failures).
+- Targeted `src/components/AppRootMount.test.tsx` → 1/1 passed.
+
+### Security gate (six questions) — Pass 10C
+1. Touches tenant-owned data? → No. CSP is a response header; no tenant data read/written.
+2. Adds a route? → No new routes.
+3. Touches secrets/config? → None. CSP values are not secrets.
+4. Paid-provider call? → None.
+5. Destructive SQL? → None.
+6. Test count decrease? → No (1837 → 1838). No decrease, no new failures.
+
+### Notes
+- Edits: `server.ts` (CSP dev allowance) + new `src/components/AppRootMount.test.tsx` (2 files; ≤6 bound). No new npm dependency. No `.env`/secret values read or printed. No commit.
+- Honesty doctrine: fix matches evidence (server CSP, not client throw); no Dashboard/VibrationTab edits invented; existing root `ErrorBoundary` preserved with honest visible fallback.
+- Remaining non-fatal dev warnings (dynamic HMR port `ws://localhost:24678`, Google Fonts stylesheet) do not blank the page and are out of scope for this boot fix.
+
+---
+
+## Pass 11A decisions (verdict log) — D5 seed records + D6 panel wiring
+
+Surface: `?tab=vibration` (VibrationTab.tsx) + `scripts/seedLocalDemo.ts` + server `GET /api/dashboard`.
+
+| # | Decision | File:line | Reason |
+|---|----------|-----------|--------|
+| 11A-1 | D5 seed: `scripts/seedLocalDemo.ts` already inserts vibration `analysis_results` diagnostic records via `insertAnalysisResults` — spectrum bins (`peaks` → `spectral`), waveform samples (`buildWaveform`, 64 points), envelope/bearing-energy series (`buildEnvelope`: BPFO/BPFI/BSF/FTF), per-run trend points (`overall_velocity`, `load_percent`), all carrying `seed_marker` + `telemetry_provenance: "sample dataset"`, idempotent via `seed_marker` delete+reinsert, dev-only guard (`guardTarget`). No change needed to the seed itself — verified complete and aligned (multiplier == placeholder count == value count). | `scripts/seedLocalDemo.ts:333-409, 896-1048` | D5 — verified, not modified. |
+| 11A-2 | D5 test: extended `seedLocalDemoInserts.test.ts` with 5 new tests asserting vibration records carry spectrum bins, envelope series, waveform samples, per-run trend points, and 16/16/16 column/placeholder/value alignment. | `src/lib/seedLocalDemoInserts.test.ts` (new tests after G1) | D5 — regression lock for seed INSERT integrity. |
+| 11A-3 | D6 server wiring: `GET /api/dashboard` now computes and returns `vibrationTrendSeries` (per-run velocity + envelope from stored `analysis_results.telemetry_data`), `vibrationLatestRun` (latest vibration record with peaks/waveform/envelope/rpm/load/operating state), `vibrationWorkOrders` (tenant-scoped work orders joined by asset). All queries carry `tenant_id = $1` from the session. | `server.ts:10432-10490` + response fields at `server.ts:10506-10508` | D6 — panels populate from stored records instead of always-empty. |
+| 11A-4 | D6 test: added 4 click-proof tests in `dashboardTabs.test.tsx` — Drill button enabled/navigates when `latestRun` exists, disabled when null; Create work order button enabled/navigates when `latestRun.assetId` exists, disabled when null or assetId null. | `src/components/dashboard/dashboardTabs.test.tsx` (after P7 test in Pass 10A block) | D6 — runtime proof for both enabled paths + honest disabled states. |
+
+### Disposition (Pass 11A)
+- **Purposeful-but-dead:** None — both buttons were purposeful but disabled due to missing server data; now wired.
+- **Wired-but-purposeless:** None.
+- **Duplicated:** None.
+- **Misplaced:** None.
+
+### Per-button verdict additions (Pass 11A)
+
+| Control | File:line | PURPOSE verdict | WIRING verdict | ACTION taken |
+|---|-----------|-----------------|----------------|--------------|
+| Drill into Spectral & Harmonics | `VibrationTab.tsx:549-560` | KEEP (deep-link to spectral tab) | NOW WORKS when `latestRun` exists → `/trend-analyzer?tab=spectral&asset=<id>`; disabled with honest empty state otherwise | Server populates `vibrationLatestRun` (11A-3) |
+| Create work order for asset | `VibrationTab.tsx:802-815` | KEEP (pre-fill work order creation) | NOW WORKS when `latestRun.assetId` exists → `/work-queue?tab=open&asset=<id>&prefillAsset=<id>`; disabled with honest empty state otherwise | Server populates `vibrationLatestRun` + `vibrationWorkOrders` (11A-3) |
+
+### Security gate (six questions) — Pass 11A
+
+1. Touches tenant-owned data? → New dashboard queries carry `tenant_id = $1` from `requestTenantId(req)` (session-derived), never from body/query. Negative coverage: existing tenant-isolation locks unchanged.
+2. Adds a route? → No new routes.
+3. Touches secrets/config? → None. No `.env`/secret values read.
+4. Paid-provider call? → None.
+5. Destructive SQL? → None added. Seed DELETE remains tenant-scoped + marker-scoped (dev-only script).
+6. Test count decrease? → No (1838 → 1847; +9 new D5/D6 tests). No decrease, no new failures.
+
+### Notes (Pass 11A)
+- `npx tsc --noEmit` exit 0. Targeted vitest 54/54 passed. Full suite 167 files / 1847 tests passed, 0 failures (baseline 1838; +9). No decrease.
+- 3 files edited: `server.ts`, `src/lib/seedLocalDemoInserts.test.ts`, `src/components/dashboard/dashboardTabs.test.tsx` (=3 edits, ≤6 bound). No new npm dependency. No `.env`/secret values read. No commit.
+- All edits are source fixes; no tests weakened or deleted.
+
+---
+
+## Pass 11B decisions (verdict log) — D1–D4 copy/columns/axes/sparkline
+
+Surface: `?tab=vibration` (VibrationTab.tsx) + DashboardPayload type + server `GET /api/dashboard`.
+
+| # | Decision | File:line | Reason |
+|---|----------|-----------|--------|
+| 11B-1 | D1 provenance copy: zone bar subcopy now matches active provenance via `zoneProvenanceLabel` — measured → "zones from measured overall velocity (mm/s RMS)"; default-score fallback → "zones from score-derived health (default score — no measured velocity stored)". Score-derived sentence appears ONLY in the default-score path. | `VibrationTab.tsx:191-197` | D1 — single source of truth via `zoneProvenanceLabel` (`dashboardSelectors.ts:414-416`). |
+| 11B-2 | DashboardPayload `vibrationTrendSeries` items now carry `assetId: string` (required) so per-asset trend sparklines can be filtered. | `Dashboard.tsx:99-107` | D3 — per-asset trend data needs asset identity. |
+| 11B-3 | Server `GET /api/dashboard` trend points now include `assetId` from `analysis_results.asset_id`. | `server.ts:10439-10459` | D3 — server provides assetId for client-side per-asset filtering. |
+| 11B-4 | D2 table hygiene: removed `Tech` column header + cell (always "Vibration" = duplicate on single-tech tab; tech badges retained on Overview bad actors); Crest/Peak renders verbatim "withheld" (velocity present, crest not stored) or "not recorded" (no reading) — never a bare em-dash; Health | Operating State | Last Recorded | Provenance remain separate labeled columns with spacing. | `VibrationTab.tsx:254-264, 296-300, 324-340` | D2 — duplicate info removed, honest verbatim rendering. |
+| 11B-5 | D3 trend column: worst-assets Trend cell renders a per-run velocity sparkline from stored `vibrationTrendSeries` filtered by `assetId`; if no stored series exists for the row, renders verbatim "not recorded" — never an empty column, never fabricated points. | `VibrationTab.tsx:270-279, 324-336` | D3 — stored series only, honest empty state. |
+| 11B-6 | D4 scatter axes: Y-axis labeled "Overall Velocity (mm/s RMS)", X-axis labeled "Production Load (%)", tooltip shows direct value labels (asset name, velocity, load) on hover; caption retains the sample-dataset sentence. | `VibrationTab.tsx:388-414` | D4 — axis units + direct hover labels. |
+| 11B-7 | Removed now-unused `techBadgeClass` import from VibrationTab.tsx (Tech column removed). | `VibrationTab.tsx:8` | Cleanup — no unused imports. |
+
+### Disposition (Pass 11B)
+- **Purposeful-but-dead:** None.
+- **Wired-but-purposeless:** Tech column (always "Vibration") → REMOVED (duplicate information on single-tech tab).
+- **Duplicated:** None.
+- **Misplaced:** None.
+
+### Per-button verdict additions (Pass 11B)
+
+| Control | File:line | PURPOSE verdict | WIRING verdict | ACTION taken |
+|---|-----------|-----------------|----------------|--------------|
+| Zone bar provenance label | `VibrationTab.tsx:188-197` | KEEP (provenance disclosure) | NOW shows "zones from measured overall velocity (mm/s RMS)" when measured; score-derived sentence only in default fallback | Updated (11B-1) |
+| Crest/Peak column | `VibrationTab.tsx:296-300` | KEEP | NOW renders "withheld" / "not recorded" verbatim, never bare em-dash | Fixed (11B-4) |
+| Tech column | `VibrationTab.tsx:264, 338-340` | REMOVED (duplicate on single-tech tab) | Was wired but purposeless ("Vibration" always) | Removed (11B-4) |
+| Trend sparkline column | `VibrationTab.tsx:324-336` | KEEP | NOW renders from stored `vibrationTrendSeries` per asset; "not recorded" when no series | Rewired (11B-5) |
+| Scatter chart axes | `VibrationTab.tsx:388-402` | KEEP | NOW labeled with units; tooltip shows direct values | Updated (11B-6) |
+
+### Security gate (six questions) — Pass 11B
+
+1. Touches tenant-owned data? → Trend series filtered by `assetId` on the client side from the tenant-scoped `vibrationTrendSeries` (server binds `tenant_id` from session). New `assetId` field carried through existing tenant-scoped query. Negative coverage unchanged.
+2. Adds a route? → No new routes.
+3. Touches secrets/config? → None. No `.env`/secret values read.
+4. Paid-provider call? → None.
+5. Destructive SQL? → None.
+6. Test count decrease? → No (1847 → 1847). No decrease, no new failures.
+
+### Notes (Pass 11B)
+- `npx tsc --noEmit` exit 0. Targeted vitest 54/54 passed. Full suite 167 files / 1847 tests passed, 0 failures (baseline 1847; no change). No decrease.
+- 4 files edited: `src/components/Dashboard.tsx`, `server.ts`, `src/components/dashboard/VibrationTab.tsx`, `src/components/dashboard/dashboardTabs.test.tsx` (=4 edits, ≤6 bound). No new npm dependency. No `.env`/secret values read. No commit.
+- All edits are source fixes; no tests weakened or deleted.

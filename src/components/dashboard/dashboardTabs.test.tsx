@@ -677,6 +677,10 @@ describe("Pass 9B — click-proof + empty-state (S1/S3/S4)", () => {
       recentAnalyses: [
         { assetId: "a-1", component: "Drive-End Bearing", healthScore: 82, primaryFault: "Outer-race bearing defect", severity: "HIGH", summary: "Bearing wear detected", timestamp: "2026-09-01T10:00:00Z", telemetryProvenance: "default" },
         { assetId: "a-1", component: "Drive-End Bearing", healthScore: 78, primaryFault: "Early-stage bearing wear", severity: "MEDIUM", summary: "Elevated 1X amplitude", timestamp: "2026-08-15T10:00:00Z", telemetryProvenance: "default" }
+      ],
+      vibrationTrendSeries: [
+        { runId: "run-1", assetId: "a-1", timestamp: "2026-09-01T10:00:00Z", overallVelocityMmS: 8.0, envelopeEnergyG: 0.12 },
+        { runId: "run-2", assetId: "a-1", timestamp: "2026-08-15T10:00:00Z", overallVelocityMmS: 7.5, envelopeEnergyG: 0.10 }
       ]
     });
   }
@@ -768,5 +772,399 @@ describe("Pass 9B — click-proof + empty-state (S1/S3/S4)", () => {
     expect(screen.queryByText(/sample dataset/i)).toBeNull();
     // No seeded measurement values appear.
     expect(screen.queryByText(/8\.0/)).toBeNull();
+  });
+});
+
+describe("Pass 10A — P1-P4 vibration tab panels", () => {
+  const fetchMock = vi.fn();
+
+  function jsonResponse(data: unknown): Response {
+    return new Response(JSON.stringify(data), {
+      status: 200,
+      headers: { "content-type": "application/json" }
+    });
+  }
+
+  function renderVibration(payload: DashboardPayload) {
+    fetchMock.mockImplementationOnce(async () => jsonResponse(payload));
+    history.pushState({}, "", "?tab=vibration");
+    return render(
+      <Dashboard
+        companyId={1}
+        onNavigate={() => {}}
+        onStartQuickAnalysis={() => {}}
+        onAddAsset={() => {}}
+        initialData={payload}
+        initialLoading={false}
+      />
+    );
+  }
+
+  beforeEach(() => {
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.startsWith("/api/dashboard")) {
+        return jsonResponse(makePayload());
+      }
+      return jsonResponse({});
+    });
+    vi.stubGlobal("fetch", fetchMock);
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+    history.pushState({}, "", "/");
+  });
+
+  function trendPayload(): DashboardPayload {
+    return makePayload({
+      demoSeeded: true,
+      assetHealthScores: [
+        { assetId: "a-1", assetName: "Pump-1", healthScore: 82, scoreComponents: "overall 8.0", criticality: "A" }
+      ],
+      healthZones: { A: 0, B: 0, C: 0, D: 0 },
+      techLanes: [
+        { key: "vibration", name: "Vibration Analysis", unit: "mm/s RMS", n: 1, total: 1, worstValue: 82, worstAssetTag: "TAG-P101A", lastRecorded: "2026-09-01T10:00:00Z", provenance: "manual" }
+      ],
+      vibrationTrendSeries: [
+        { runId: "run-1", assetId: "a-1", timestamp: "2026-12-01T10:00:00Z", overallVelocityMmS: 2.5, envelopeEnergyG: 0.12 },
+        { runId: "run-2", assetId: "a-1", timestamp: "2026-12-02T10:00:00Z", overallVelocityMmS: 3.1, envelopeEnergyG: 0.18 }
+      ],
+      vibrationLatestRun: {
+        runId: "run-2",
+        assetId: "a-1",
+        component: "Drive-End Bearing",
+        timestamp: "2026-12-02T10:00:00Z",
+        overallVelocityMmS: 3.1,
+        envelopeEnergyG: 0.18,
+        crestFactor: 4.2,
+        operatingState: "steady",
+        loadFactorPercent: 85,
+        rpm: 1780,
+        rpmSource: "measured",
+        machineGroup: "II",
+        supportStiffness: "rigid",
+        sensorLabel: "DE-Bearing-01",
+        bearingLabel: "6308",
+        peaks: [
+          { frequency: 29.67, amplitude: 1.2, label: "1X" },
+          { frequency: 59.33, amplitude: 0.8, label: "2X" },
+          { frequency: 120.5, amplitude: 0.4, label: "BPFO" }
+        ],
+        waveform: [
+          { time: 0, amplitude: 0.5 },
+          { time: 1, amplitude: 1.2 },
+          { time: 2, amplitude: 0.3 }
+        ]
+      },
+      recentAnalyses: [
+        { assetId: "a-1", component: "Drive-End Bearing", healthScore: 82, primaryFault: "Outer-race bearing defect", severity: "HIGH", summary: "Bearing wear detected", timestamp: "2026-12-02T10:00:00Z", telemetryProvenance: "default" }
+      ]
+    });
+  }
+
+  it("P1: renders dual-axis velocity + envelope trend from stored series with ISO zones when machine group + support stiffness recorded", async () => {
+    renderVibration(trendPayload());
+    await waitFor(() => expect(screen.getByText(/Velocity \+ Envelope Trend/)).toBeTruthy());
+    expect(screen.getByText(/ISO 20816 zones/)).toBeTruthy();
+  });
+
+  it("P1: ISO boundary lines withheld chip when machine group / support stiffness absent", async () => {
+    const payload = trendPayload();
+    payload.vibrationLatestRun = { ...payload.vibrationLatestRun!, machineGroup: null, supportStiffness: null };
+    renderVibration(payload);
+    await waitFor(() => expect(screen.getByText(/Velocity \+ Envelope Trend/)).toBeTruthy());
+    expect(screen.queryAllByText(/withheld/).length).toBeGreaterThan(0);
+  });
+
+  it("P1: compact honest empty card when no trend series stored", async () => {
+    const payload = trendPayload();
+    payload.vibrationTrendSeries = [];
+    renderVibration(payload);
+    await waitFor(() => expect(screen.getByText(/Velocity \+ Envelope Trend/)).toBeTruthy());
+    expect(screen.getByText(/No velocity \+ envelope trend stored/)).toBeTruthy();
+    expect(screen.getAllByText(/not recorded/i).length).toBeGreaterThan(0);
+  });
+
+  it("P2: renders latest-run spectrum + waveform preview with drill-through", async () => {
+    renderVibration(trendPayload());
+    await waitFor(() => expect(screen.getByText(/Spectrum \(FFT\)/)).toBeTruthy());
+    expect(screen.getByText(/Time Waveform/)).toBeTruthy();
+    fireEvent.click(screen.getByText(/Drill into Spectral & Harmonics/));
+    await waitFor(() => expect(window.location.pathname).toBe("/trend-analyzer"));
+    expect(window.location.search).toContain("tab=spectral");
+    expect(window.location.search).toContain("asset=a-1");
+  });
+
+  it("P2: honest empty card when no latest run stored", async () => {
+    const payload = trendPayload();
+    payload.vibrationLatestRun = null;
+    renderVibration(payload);
+    await waitFor(() => expect(screen.getByText(/No latest vibration run stored/)).toBeTruthy());
+  });
+
+  it("P3: worst-assets row click deep-links to Trend Analyzer; keyboard row has focus ring", async () => {
+    renderVibration(trendPayload());
+    await waitFor(() => expect(screen.getByText(/Pump-1/)).toBeTruthy());
+    fireEvent.click(screen.getByText("Pump-1"));
+    await waitFor(() => expect(window.location.pathname).toBe("/trend-analyzer"));
+    expect(window.location.search).toContain("tab=vibration");
+    expect(window.location.search).toContain("asset=a-1");
+    // Operating state rendered verbatim "not recorded" when not stored per asset.
+    expect(screen.getAllByText(/not recorded/i).length).toBeGreaterThan(0);
+  });
+
+  it("P4: recent runs render relative age + absolute timestamp + sample dataset chip", async () => {
+    renderVibration(trendPayload());
+    await waitFor(() => expect(screen.getByText(/Recent Vibration Runs/)).toBeTruthy());
+    expect(screen.getByText(/Outer-race bearing defect/)).toBeTruthy();
+    expect(screen.getByText(/h ago/)).toBeTruthy();
+    expect(screen.queryAllByText(/\d{4}/).length).toBeGreaterThan(0); // absolute timestamp year
+    expect(screen.queryAllByText(/sample dataset/).length).toBeGreaterThan(0);
+  });
+
+  it("P5: operating-state badge from STORED flags only; context line; 'not recorded' when flags absent", async () => {
+    renderVibration(trendPayload());
+    await waitFor(() => expect(screen.getAllByText(/Operating State/).length).toBeGreaterThan(0));
+    expect(screen.queryAllByText(/steady|startup|transient/i).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/Load:/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/Speed:/).length).toBeGreaterThan(0);
+
+    // Flags absent -> verbatim "not recorded", never inferred.
+    cleanup();
+    const noFlags = trendPayload();
+    noFlags.vibrationLatestRun = {
+      ...noFlags.vibrationLatestRun!,
+      operatingState: null,
+      loadFactorPercent: null,
+      rpm: null
+    };
+    renderVibration(noFlags);
+    await waitFor(() => expect(screen.getAllByText(/Operating State/).length).toBeGreaterThan(0));
+    expect(screen.getByText(/Operating state not recorded/)).toBeTruthy();
+    expect(screen.getAllByText(/not recorded/i).length).toBeGreaterThan(0);
+  });
+
+  it("P6: sensor/route health strip — completed vs missed routes, channel validity, sensor/gateway; 'not recorded' when absent", async () => {
+    // build a payload with routeHealth via makePayload override instead
+    const payload = makePayload({
+      demoSeeded: true,
+      assetHealthScores: [
+        { assetId: "a-1", assetName: "Pump-1", healthScore: 82, scoreComponents: "overall 8.0", criticality: "A" }
+      ],
+      healthZones: { A: 0, B: 0, C: 0, D: 0 },
+      vibrationRouteHealth: {
+        completedRoutes: 12,
+        missedRoutes: 2,
+        measurementPointValidity: "all channels valid",
+        sensorStatus: "online",
+        gatewayStatus: "online"
+      }
+    } as any);
+    fetchMock.mockImplementationOnce(async () => jsonResponse(payload));
+    history.pushState({}, "", "?tab=vibration");
+    render(
+      <Dashboard
+        companyId={1}
+        onNavigate={() => {}}
+        onStartQuickAnalysis={() => {}}
+        onAddAsset={() => {}}
+        initialData={payload}
+        initialLoading={false}
+      />
+    );
+    await waitFor(() => expect(screen.getByText(/Sensor \/ Route Health/)).toBeTruthy());
+    expect(screen.getByText(/12/)).toBeTruthy();
+    expect(screen.getAllByText(/all channels valid/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/online/).length).toBeGreaterThan(0);
+
+    // Absent -> verbatim "not recorded".
+    cleanup();
+    const empty = makePayload({ demoSeeded: true } as any);
+    fetchMock.mockImplementationOnce(async () => jsonResponse(empty));
+    history.pushState({}, "", "?tab=vibration");
+    render(
+      <Dashboard
+        companyId={1}
+        onNavigate={() => {}}
+        onStartQuickAnalysis={() => {}}
+        onAddAsset={() => {}}
+        initialData={empty}
+        initialLoading={false}
+      />
+    );
+    await waitFor(() => expect(screen.getByText(/Sensor \/ Route Health/)).toBeTruthy());
+    expect(screen.getByText(/Route health not recorded/)).toBeTruthy();
+    expect(screen.getAllByText(/not recorded/i).length).toBeGreaterThan(0);
+  });
+
+  it("P7: linked work orders joined by asset; create work order pre-filled with asset; honest empty when none", async () => {
+    const p = makePayload({
+      demoSeeded: true,
+      assetHealthScores: [
+        { assetId: "a-1", assetName: "Pump-1", healthScore: 82, scoreComponents: "overall 8.0", criticality: "A" }
+      ],
+      healthZones: { A: 0, B: 0, C: 0, D: 0 },
+      vibrationLatestRun: {
+        runId: "run-2",
+        assetId: "a-1",
+        component: "Drive-End Bearing",
+        timestamp: "2026-12-02T10:00:00Z",
+        overallVelocityMmS: 3.1,
+        envelopeEnergyG: 0.18,
+        crestFactor: 4.2,
+        operatingState: "steady",
+        loadFactorPercent: 85,
+        rpm: 1780,
+        rpmSource: "measured",
+        machineGroup: "II",
+        supportStiffness: "rigid",
+        sensorLabel: "DE-Bearing-01",
+        bearingLabel: "6308",
+        peaks: [],
+        waveform: []
+      },
+      vibrationWorkOrders: [
+        { workOrderId: "WO-101", assetId: "a-1", status: "Open", dueDate: "2026-12-10", recommended: true },
+        { workOrderId: "WO-102", assetId: "a-1", status: "Scheduled", dueDate: null, recommended: false }
+      ]
+    } as any);
+    fetchMock.mockImplementationOnce(async () => jsonResponse(p));
+    history.pushState({}, "", "?tab=vibration");
+    render(
+      <Dashboard
+        companyId={1}
+        onNavigate={() => {}}
+        onStartQuickAnalysis={() => {}}
+        onAddAsset={() => {}}
+        initialData={p}
+        initialLoading={false}
+      />
+    );
+    await waitFor(() => expect(screen.getByText(/Linked Work Orders/)).toBeTruthy());
+    expect(screen.getByText(/WO-101/)).toBeTruthy();
+    expect(screen.getByText("Open", { exact: true })).toBeTruthy();
+    expect(screen.getByText(/recommended/)).toBeTruthy();
+    // Create work order pre-filled with asset -> deep-link.
+    fireEvent.click(screen.getByText(/Create work order for asset/));
+    await waitFor(() => expect(window.location.pathname).toBe("/work-queue"));
+    expect(window.location.search).toContain("asset=a-1");
+    expect(window.location.search).toContain("prefillAsset=a-1");
+
+    // Honest empty when no work orders stored.
+    cleanup();
+    const noWo = trendPayload();
+    noWo.vibrationLatestRun = { ...noWo.vibrationLatestRun!, assetId: "a-1" };
+    renderVibration(noWo);
+    await waitFor(() => expect(screen.getByText(/Linked Work Orders/)).toBeTruthy());
+    expect(screen.getByText(/No linked work orders/)).toBeTruthy();
+    expect(screen.queryAllByText(/no fabricated recommendations/i).length).toBeGreaterThan(0);
+  });
+
+  // --- D6: click-proof tests for the two previously-disabled buttons ---
+  it("D6: Drill into Spectral & Harmonics enabled when latestRun exists; click navigates to spectral tab", async () => {
+    renderVibration(trendPayload());
+    await waitFor(() => expect(screen.getByText(/Latest Run — Spectrum/)).toBeTruthy());
+
+    const drillBtn = screen.getByText(/Drill into Spectral & Harmonics/);
+    expect((drillBtn as HTMLButtonElement).disabled).toBe(false);
+
+    fireEvent.click(drillBtn);
+    await waitFor(() => expect(window.location.pathname).toBe("/trend-analyzer"));
+    expect(window.location.search).toContain("tab=spectral");
+    expect(window.location.search).toContain("asset=a-1");
+  });
+
+  it("D6: Drill into Spectral & Harmonics disabled when no latest run stored", async () => {
+    const payload = trendPayload();
+    payload.vibrationLatestRun = null;
+    renderVibration(payload);
+    await waitFor(() => expect(screen.getByText(/Latest Run — Spectrum/)).toBeTruthy());
+
+    expect((screen.getByText(/Drill into Spectral & Harmonics/) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("D6: Create work order for asset enabled when latestRun has assetId; click navigates to work queue", async () => {
+    renderVibration(trendPayload());
+    await waitFor(() => expect(screen.getByText(/Linked Work Orders/)).toBeTruthy());
+
+    const woBtn = screen.getByText(/Create work order for asset/);
+    expect((woBtn as HTMLButtonElement).disabled).toBe(false);
+
+    fireEvent.click(woBtn);
+    await waitFor(() => expect(window.location.pathname).toBe("/work-queue"));
+    expect(window.location.search).toContain("asset=a-1");
+    expect(window.location.search).toContain("prefillAsset=a-1");
+  });
+
+  it("D6: Create work order for asset disabled when no latest run or no assetId", async () => {
+    // No latest run at all.
+    const noRun = trendPayload();
+    noRun.vibrationLatestRun = null;
+    renderVibration(noRun);
+    await waitFor(() => expect(screen.getByText(/Linked Work Orders/)).toBeTruthy());
+    expect((screen.getByText(/Create work order for asset/) as HTMLButtonElement).disabled).toBe(true);
+
+    // Latest run but null assetId.
+    cleanup();
+    const noAsset = trendPayload();
+    noAsset.vibrationLatestRun = { ...noAsset.vibrationLatestRun!, assetId: null };
+    renderVibration(noAsset);
+    await waitFor(() => expect(screen.getByText(/Linked Work Orders/)).toBeTruthy());
+    expect((screen.getByText(/Create work order for asset/) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("P8: triage UX — focus rings + keyboard row navigation on work-order rows; no new deps", async () => {
+    const p = makePayload({
+      demoSeeded: true,
+      assetHealthScores: [
+        { assetId: "a-1", assetName: "Pump-1", healthScore: 82, scoreComponents: "overall 8.0", criticality: "A" }
+      ],
+      healthZones: { A: 0, B: 0, C: 0, D: 0 },
+      vibrationLatestRun: {
+        runId: "run-2",
+        assetId: "a-1",
+        component: "Drive-End Bearing",
+        timestamp: "2026-12-02T10:00:00Z",
+        overallVelocityMmS: 3.1,
+        envelopeEnergyG: 0.18,
+        crestFactor: 4.2,
+        operatingState: "steady",
+        loadFactorPercent: 85,
+        rpm: 1780,
+        rpmSource: "measured",
+        machineGroup: "II",
+        supportStiffness: "rigid",
+        sensorLabel: "DE-Bearing-01",
+        bearingLabel: "6308",
+        peaks: [],
+        waveform: []
+      },
+      vibrationWorkOrders: [{ workOrderId: "WO-101", assetId: "a-1", status: "Open", dueDate: "2026-12-10", recommended: true }]
+    } as any);
+    fetchMock.mockImplementationOnce(async () => jsonResponse(p));
+    history.pushState({}, "", "?tab=vibration");
+    render(
+      <Dashboard
+        companyId={1}
+        onNavigate={() => {}}
+        onStartQuickAnalysis={() => {}}
+        onAddAsset={() => {}}
+        initialData={p}
+        initialLoading={false}
+      />
+    );
+    await waitFor(() => expect(screen.getByText(/WO-101/)).toBeTruthy());
+    // Focus ring present on keyboard-selectable row.
+    const row = screen.getByText("WO-101").closest("tr");
+    expect(row).toBeTruthy();
+    row!.focus();
+    expect(document.activeElement).toBe(row);
+    // Keyboard Enter activates row deep-link.
+    fireEvent.keyDown(row!, { key: "Enter" });
+    await waitFor(() => expect(window.location.pathname).toBe("/trend-analyzer"));
+    expect(window.location.search).toContain("tab=vibration");
+    expect(window.location.search).toContain("asset=a-1");
   });
 });

@@ -93,6 +93,63 @@ export type DashboardPayload = {
   assetHealthScores: AssetHealthScore[];
   fleetAggregates: FleetAggregates;
   demoSeeded?: boolean;
+  /** Stored per-run vibration trend points (velocity + envelope energy) for the
+   * Velocity + Envelope trend panel (P1) and per-asset trend sparklines (D3).
+   * Stored only — never synthesized.
+   * Absent → compact honest empty card; never a fabricated series. */
+  vibrationTrendSeries?: Array<{
+    runId: string;
+    assetId: string;
+    timestamp: string | null;
+    overallVelocityMmS: number | null;
+    envelopeEnergyG: number | null;
+  }>;
+  /** Latest stored vibration diagnostic record for the spectrum + waveform
+   * preview (P2) and worst-asset operating-state detail (P3/P5). Stored only.
+   * Absent → honest empty card / verbatim "not recorded"; never inferred. */
+  vibrationLatestRun?: {
+    runId: string;
+    assetId: string | null;
+    component: string | null;
+    timestamp: string | null;
+    overallVelocityMmS: number | null;
+    envelopeEnergyG: number | null;
+    crestFactor: number | null;
+    operatingState: string | null;
+    loadFactorPercent: number | null;
+    rpm: number | null;
+    rpmSource: string | null;
+    machineGroup: string | null;
+    supportStiffness: string | null;
+    sensorLabel: string | null;
+    bearingLabel: string | null;
+    peaks: Array<{ frequency: number; amplitude: number | null; label: string | null }>;
+    waveform: Array<{ time: number; amplitude: number }>;
+  };
+  /** P5 operating-state strip source (stored flags only). */
+  vibrationOperatingState?: {
+    operatingState: string | null;
+    loadFactorPercent: number | null;
+    rpm: number | null;
+    rpmSource: string | null;
+    loadGateContext: string | null;
+  };
+  /** P6 sensor/route health strip source. Absent → verbatim "not recorded". */
+  vibrationRouteHealth?: {
+    completedRoutes: number | null;
+    missedRoutes: number | null;
+    measurementPointValidity: string | null;
+    sensorStatus: string | null;
+    gatewayStatus: string | null;
+  };
+  /** P7 linked work orders joined by asset. Absent → honest empty. */
+  vibrationWorkOrders?: Array<{
+    workOrderId: string;
+    assetId: string;
+    status: string;
+    dueDate: string | null;
+    recommended: boolean;
+  }>;
 };
 
 const CARD = "bg-slate-900/50 border border-white/10 rounded-xl p-6";

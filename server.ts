@@ -297,12 +297,21 @@ app.use(express.json({
 /* SEC-4 — security headers on every response                           */
 /* ------------------------------------------------------------------ */
 const isProd = process.env.NODE_ENV === "production";
+const isDev = !isProd;
+// Dev-mode allowance (server.ts:19627-19633 mounts Vite middleware only in dev):
+// Vite injects an inline React-Refresh preamble script and opens a ws HMR socket
+// to a localhost port. Both are required for the dev client to bootstrap; without
+// them the server serves HTML but the browser boots to a blank page (CSP blocks
+// the inline script and the HMR websocket). Production keeps the strict CSP
+// (no unsafe-inline, no localhost ws) — this change relaxes dev only.
+const scriptSrcDev = isDev ? " 'unsafe-inline'" : "";
+const connectSrcDev = isDev ? " ws://localhost" : "";
 const csp =
   "default-src 'self'; " +
-  "script-src 'self' https://challenges.cloudflare.com; " +
+  "script-src 'self'" + scriptSrcDev + " https://challenges.cloudflare.com; " +
   "style-src 'self' 'unsafe-inline'; " +
   "img-src 'self' data: blob:; " +
-  "connect-src 'self' https://challenges.cloudflare.com; " +
+  "connect-src 'self'" + connectSrcDev + " https://challenges.cloudflare.com; " +
   "frame-src https://challenges.cloudflare.com; " +
   "object-src 'none'; " +
   "base-uri 'self'; " +
@@ -9559,7 +9568,7 @@ async function computeAssetHealthScore(
   // Vibration analysis (from analysis_results where analysis_type='vibration' or default)
   try {
     const vibRes = await pool.query(
-      `SELECT health_score, severity, primary_fault
+      `SELECT health_score, severity, primary_fault, telemetry_data
        FROM analysis_results
        WHERE LOWER(TRIM(asset_id)) = LOWER(TRIM($1))
          AND tenant_id = $2
@@ -9573,6 +9582,17 @@ async function computeAssetHealthScore(
       if (score != null) {
         scores.push(score);
         components.push(`vib ${score}`);
+      }
+      // Measured overall velocity (mm/s RMS) from stored telemetry, emitted as
+      // a separate scoreComponent so the dashboard's measured-vs-derived
+      // selectors can register real measured readings (not derived defaults).
+      // `vib <score>` above is kept for fleet tech contributions; this is additive.
+      const vibTd = vibRes.rows[0].telemetry_data;
+      if (vibTd && vibTd.overall_velocity != null) {
+        const overallVel = Number(vibTd.overall_velocity);
+        if (Number.isFinite(overallVel)) {
+          components.push(`overall ${Math.round(overallVel * 100) / 100}`);
+        }
       }
     }
   } catch (err) {
@@ -10410,6 +10430,141 @@ app.get("/api/dashboard", async (req, res) => {
       console.error("[dashboard] recent analyses failed:", err);
     }
 
+    // --- D6: vibration trend series — per-run velocity + envelope from stored analysis_results ---
+    let vibrationTrendSeries: Array<{
+      runId: string;
+      assetId: string;
+      timestamp: string | null;
+      overallVelocityMmS: number | null;
+      envelopeEnergyG: number | null;
+    }> | undefined;
+    try {
+      const trendRes = await pool.query(
+        `SELECT id AS run_id, asset_id, timestamp, telemetry_data
+         FROM analysis_results
+         WHERE tenant_id = $1
+           AND (analysis_type = 'vibration' OR analysis_type IS NULL OR analysis_type = '')
+           AND telemetry_data ? 'overall_velocity'
+         ORDER BY timestamp ASC NULLS LAST, created_at ASC`,
+        [companyId]
+      );
+      vibrationTrendSeries = trendRes.rows.map((row: any) => {
+        const td = row.telemetry_data && typeof row.telemetry_data === "object" ? row.telemetry_data : {};
+        const vtr = td.vibration_trend_record && typeof td.vibration_trend_record === "object" ? td.vibration_trend_record : {};
+        const enveloping = Array.isArray(vtr.enveloping) ? vtr.enveloping : [];
+        const envAmp = enveloping.length > 0 && enveloping[0]?.amplitude != null ? Number(enveloping[0].amplitude) : null;
+        return {
+          runId: String(row.run_id),
+          assetId: row.asset_id != null ? String(row.asset_id) : "",
+          timestamp: row.timestamp != null ? new Date(row.timestamp).toISOString() : null,
+          overallVelocityMmS: td.overall_velocity != null ? Number(td.overall_velocity) : null,
+          envelopeEnergyG: envAmp != null && Number.isFinite(envAmp) ? envAmp : null
+        };
+      });
+    } catch (err) {
+      console.error("[dashboard] vibration trend series failed:", err);
+    }
+
+    // --- D6: latest vibration run — spectrum + waveform + envelope for P2 panel ---
+    type VibrationLatestRun = {
+      runId: string;
+      assetId: string | null;
+      component: string | null;
+      timestamp: string | null;
+      overallVelocityMmS: number | null;
+      envelopeEnergyG: number | null;
+      crestFactor: number | null;
+      operatingState: string | null;
+      loadFactorPercent: number | null;
+      rpm: number | null;
+      rpmSource: string | null;
+      machineGroup: string | null;
+      supportStiffness: string | null;
+      sensorLabel: string | null;
+      bearingLabel: string | null;
+      peaks: Array<{ frequency: number | null; amplitude: number | null; label: string | null }>;
+      waveform: Array<{ time: number; amplitude: number }>;
+    };
+    let vibrationLatestRun: VibrationLatestRun | undefined;
+    try {
+      const latestRes = await pool.query(
+        `SELECT id, asset_id, component, timestamp, health_score, primary_fault, severity,
+                telemetry_data, peaks
+         FROM analysis_results
+         WHERE tenant_id = $1
+           AND (analysis_type = 'vibration' OR analysis_type IS NULL OR analysis_type = '')
+         ORDER BY timestamp DESC NULLS LAST, created_at DESC
+         LIMIT 1`,
+        [companyId]
+      );
+      if (latestRes.rows.length > 0) {
+        const row = latestRes.rows[0];
+        const td = row.telemetry_data && typeof row.telemetry_data === "object" ? row.telemetry_data : {};
+        const vtr = td.vibration_trend_record && typeof td.vibration_trend_record === "object" ? td.vibration_trend_record : {};
+        const peaksSrc = Array.isArray(row.peaks) ? row.peaks : Array.isArray(vtr.spectral) ? vtr.spectral : [];
+        const waveformSrc = Array.isArray(vtr.waveform) ? vtr.waveform : [];
+        const envelopingSrc = Array.isArray(vtr.enveloping) ? vtr.enveloping : [];
+        const envAmp = envelopingSrc.length > 0 && envelopingSrc[0]?.amplitude != null ? Number(envelopingSrc[0].amplitude) : null;
+        const vel = td.overall_velocity != null ? Number(td.overall_velocity) : null;
+        const acc = td.overall_acceleration != null ? Number(td.overall_acceleration) : null;
+        vibrationLatestRun = {
+          runId: String(row.id),
+          assetId: row.asset_id != null ? String(row.asset_id) : null,
+          component: row.component != null ? String(row.component) : null,
+          timestamp: row.timestamp != null ? new Date(row.timestamp).toISOString() : null,
+          overallVelocityMmS: vel != null && Number.isFinite(vel) ? vel : null,
+          envelopeEnergyG: envAmp != null && Number.isFinite(envAmp) ? envAmp : null,
+          crestFactor: vel != null && acc != null && vel > 0 ? acc / vel : null,
+          operatingState: td.context?.operatingState ?? null,
+          loadFactorPercent: td.context?.loadFactorPercent ?? null,
+          rpm: td.rpm ?? td.context?.motorSpeedRPM ?? null,
+          rpmSource: td.rpm_source ?? null,
+          machineGroup: td.context?.machineGroup ?? null,
+          supportStiffness: td.context?.supportStiffness ?? null,
+          sensorLabel: td.context?.sensorLabel ?? null,
+          bearingLabel: td.context?.bearingLabel ?? null,
+          peaks: peaksSrc.map((p: any) => ({
+            frequency: p.frequency != null ? Number(p.frequency) : null,
+            amplitude: p.amplitude != null ? Number(p.amplitude) : null,
+            label: p.label != null ? String(p.label) : null
+          })),
+          waveform: waveformSrc.map((w: any, i: number) => ({
+            time: w.time != null ? Number(w.time) : i,
+            amplitude: w.amplitude != null ? Number(w.amplitude) : 0
+          }))
+        };
+      }
+    } catch (err) {
+      console.error("[dashboard] vibration latest run failed:", err);
+    }
+
+    // --- D6: linked work orders — tenant-scoped, joined by asset ---
+    let vibrationWorkOrders: Array<{
+      workOrderId: string;
+      assetId: string;
+      status: string;
+      dueDate: string | null;
+      recommended: boolean;
+    }> | undefined;
+    try {
+      const woRes = await pool.query(
+        `SELECT id AS work_order_id, asset_id, title, status, scheduled_at AS due_date
+         FROM work_orders
+         WHERE tenant_id = $1
+         ORDER BY created_at DESC`,
+        [companyId]
+      );
+      vibrationWorkOrders = woRes.rows.map((row: any) => ({
+        workOrderId: String(row.work_order_id),
+        assetId: row.asset_id != null ? String(row.asset_id) : "",
+        status: String(row.status || "scheduled"),
+        dueDate: row.due_date != null ? new Date(row.due_date).toISOString() : null,
+        recommended: false
+      }));
+    } catch (err) {
+      console.error("[dashboard] vibration work orders failed:", err);
+    }
+
     return res.json({
       plantName,
       assetCount,
@@ -10430,7 +10585,10 @@ app.get("/api/dashboard", async (req, res) => {
       correlationData: [],
       assetHealthScores,
       fleetAggregates,
-      demoSeeded: isDemoSeeded
+      demoSeeded: isDemoSeeded,
+      vibrationTrendSeries,
+      vibrationLatestRun,
+      vibrationWorkOrders
     });
   } catch (error: any) {
     console.error("❌ GET /api/dashboard failed:", error);

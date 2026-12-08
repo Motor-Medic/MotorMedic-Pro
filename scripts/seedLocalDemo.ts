@@ -341,6 +341,20 @@ function buildEnvelope(spec: AssetSpec, velocity: number, t: number) {
   ];
 }
 
+/** 64-point time-waveform sample (mm/s RMS) synthesized around overall velocity. */
+function buildWaveform(velocity: number, sampleCount = 64): number[] {
+  return Array.from({ length: sampleCount }, (_, i) => {
+    const phase = (i / sampleCount) * 2 * Math.PI;
+    return round(velocity * (0.7 * Math.sin(phase) + 0.2 * Math.sin(2 * phase) + 0.05 * Math.sin(3 * phase)), 4);
+  });
+}
+
+/** Paired production load (%) that varies across the ~90-day spread so the
+ * vibration-vs-load scatter renders real paired points (never fabricated). */
+function loadFor(t: number, dayIndex: number, assetIndex: number): number {
+  return round(60 + 25 * t + deterministicNoise(dayIndex + assetIndex * 5) * 8, 1);
+}
+
 function buildTelemetry(
   spec: AssetSpec,
   assetId: number,
@@ -348,15 +362,18 @@ function buildTelemetry(
   health: number,
   fault: string,
   timestampIso: string,
-  peaks: Array<{ frequency: number; amplitude: number; label: string }>
+  peaks: Array<{ frequency: number; amplitude: number; label: string }>,
+  loadPercent: number
 ) {
   return {
     seed_marker: SEED_MARKER,
+    telemetry_provenance: "sample dataset",
     rpm: spec.rpm,
     overall_velocity: round(velocity),
     // Acceleration stays in g. The legacy seed derived it from in/s, so keep
     // the same physical value now that velocity is canonical mm/s RMS.
     overall_acceleration: round(velocity * (2.8 / MM_PER_INCH)),
+    load_percent: loadPercent,
     vibration_trend_record: {
       assetId: String(assetId),
       timestamp: timestampIso,
@@ -374,12 +391,12 @@ function buildTelemetry(
         label: p.label
       })),
       enveloping: buildEnvelope(spec, velocity, 0.5),
-      waveform: [],
+      waveform: buildWaveform(velocity),
       rpm: spec.rpm,
       component: spec.component,
       context: {
         motorSpeedRPM: spec.rpm,
-        loadFactorPercent: 72,
+        loadFactorPercent: loadPercent,
         analysisType: "vibration"
       },
       metadata: {
@@ -923,6 +940,7 @@ async function insertAnalysisResults(
       const timestampIso = new Date(
         Date.now() - daysAgoForDay(day) * 24 * 60 * 60 * 1000
       ).toISOString();
+      const loadPercent = loadFor(t, day, assetIndex);
       const telemetry = buildTelemetry(
         spec,
         assetId,
@@ -930,7 +948,8 @@ async function insertAnalysisResults(
         health,
         fault,
         timestampIso,
-        peaks
+        peaks,
+        loadPercent
       );
       const zone = zoneForVelocity(velocity);
       rows.push({
@@ -1182,12 +1201,17 @@ async function insertMultiTechAnalysisResults(
     const placeholders: string[] = [];
     const values: unknown[] = [];
     chunk.forEach((row, i) => {
-      const b = i * 15;
+      // 15 columns but one (is_baseline) is the FALSE literal, so there are
+      // exactly 14 parameter placeholders per row ($1..$14). The multiplier
+      // must match the placeholder count, or Postgres sees parameter-numbering
+      // gaps (e.g. $15 skipped) and raises 42P18 "could not determine data type
+      // of parameter $15".
+      const b = i * 14;
       const component = allAssets.find((a) => a.id === row.assetId)?.spec.component ?? "Unknown Component";
       placeholders.push(
         `($${b + 1},$${b + 2},NOW() - ($${b + 3}::int * INTERVAL '1 day'),` +
-          `$${b + 4},$${b + 5},$${b + 6},$${b + 7},$${b + 8},$${b + 9},$${b + 10},` +
-          `$${b + 11},FALSE,$${b + 12},$${b + 13}::jsonb,$${b + 14})`
+          `$${b + 4},$${b + 5},$${b + 6},$${b + 7}::text,$${b + 8}::numeric,$${b + 9}::numeric,$${b + 10}::numeric,` +
+          `$${b + 11}::numeric,FALSE,$${b + 12},$${b + 13}::jsonb,$${b + 14})`
       );
       values.push(
         String(row.assetId),

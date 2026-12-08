@@ -4,7 +4,9 @@ import {
   filteredAssetsByClass,
   zoneDistributionByClass,
   scoredComponentCountByClass,
-  notClassifiableCount
+  notClassifiableCount,
+  hasMeasuredTelemetry,
+  zoneProvenanceLabel
 } from "./dashboardSelectors";
 import type { DashboardPayload } from "../components/Dashboard";
 
@@ -111,6 +113,41 @@ describe("dashboardSelectors — class is registry metadata, never health score"
       // Class-filtered distribution excludes the not-recorded asset.
       const zones = zoneDistributionByClass(data, "Class A");
       expect(zones.find((z) => z.key === "A")!.count).toBe(1);
+    });
+  });
+
+  describe("G2 — demo seed criticality reconciliation", () => {
+    it("demo assets reconcile to registry class tiers; notClassifiableCount === 0", () => {
+      // All 7 seeded demo assets carry registry criticality (Critical/High/Medium).
+      const data = payload([
+        { assetId: "a-1", assetName: "P-101A", healthScore: 47, scoreComponents: "overall 11.85", criticality: "Critical" },
+        { assetId: "a-2", assetName: "P-101B", healthScore: 94, scoreComponents: "overall 2.94", criticality: "High" },
+        { assetId: "a-3", assetName: "M-201A", healthScore: 69, scoreComponents: "overall 5.62", criticality: "High" },
+        { assetId: "a-4", assetName: "G-301", healthScore: 84, scoreComponents: "overall 2.23", criticality: "Medium" },
+        { assetId: "a-5", assetName: "P-204A", healthScore: 69, scoreComponents: "overall 4.32", criticality: "Critical" },
+        { assetId: "a-6", assetName: "P-501B", healthScore: 83, scoreComponents: "overall 2.02", criticality: "Medium" },
+        { assetId: "a-7", assetName: "C-401", healthScore: 95, scoreComponents: "overall 3.64", criticality: "High" }
+      ]);
+
+      expect(assetClassTier("Critical")).toBe("A");
+      expect(assetClassTier("High")).toBe("BC");
+      expect(assetClassTier("Medium")).toBe("BC");
+      // Registry class present on every scored asset → nothing not classifiable.
+      expect(notClassifiableCount(data)).toBe(0);
+      // Class-filtered views reconcile against the registry, not health score.
+      expect(filteredAssetsByClass(data, "Class A").map((a) => a.assetId)).toEqual(["a-1", "a-5"]);
+      expect(filteredAssetsByClass(data, "Class B/C").map((a) => a.assetId)).toEqual(["a-2", "a-3", "a-4", "a-6", "a-7"]);
+      expect(scoredComponentCountByClass(data, "All")).toBe(7);
+    });
+
+    it("fresh non-demo tenant reports not recorded (no seeded class/telemetry leak)", () => {
+      const data = payload([
+        { assetId: "a-1", assetName: "Pump-1", healthScore: null, scoreComponents: "", criticality: null }
+      ]);
+      // No scored asset carries a recorded class, and no measured telemetry exists.
+      expect(notClassifiableCount(data)).toBe(0);
+      expect(hasMeasuredTelemetry(data, "vibration")).toBe(false);
+      expect(zoneProvenanceLabel(data, "vibration")).toBe("default score");
     });
   });
 });

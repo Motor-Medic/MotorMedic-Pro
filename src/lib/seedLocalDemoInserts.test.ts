@@ -1,0 +1,249 @@
+/**
+ * F4 regression test — multi-row INSERT placeholder integrity for
+ * scripts/seedLocalDemo.ts.
+ *
+ * Locks the two multi-row INSERT builders (insertMultiTechAnalysisResults and
+ * insertOilSamples) against the class of bug that produced Postgres 42P18
+ * "could not determine data type of parameter $15": a mismatch between the
+ * per-row placeholder multiplier and the actual placeholder count, and NULLable
+ * placeholders without an explicit cast.
+ *
+ * Reads the seed script as source text (it is not executed here; main() is
+ * guarded by `if (!process.env.VITEST)`).
+ */
+import { describe, it, expect } from "vitest";
+import fs from "node:fs";
+import { fileURLToPath } from "node:url";
+
+const ROOT = fileURLToPath(new URL("../..", import.meta.url));
+const SOURCE = fs.readFileSync(`${ROOT}/scripts/seedLocalDemo.ts`, "utf8");
+
+function blockBetween(source: string, startMarker: string, endMarker?: string): string {
+  const start = source.indexOf(startMarker);
+  if (start === -1) throw new Error(`missing start marker: ${startMarker}`);
+  const end = endMarker ? source.indexOf(endMarker, start + startMarker.length) : source.length;
+  if (end === -1) throw new Error(`missing end marker: ${endMarker}`);
+  return source.slice(start, end);
+}
+
+/** Slice a balanced bracket group starting at the index of the opening bracket. */
+function sliceBalancedGroup(source: string, openIndex: number): string {
+  const openChar = source[openIndex];
+  const closeChar = { "(": ")", "[": "]", "{": "}" }[openChar];
+  if (!closeChar) throw new Error(`not an opening bracket: ${openChar}`);
+  let depth = 0;
+  for (let i = openIndex; i < source.length; i++) {
+    const c = source[i];
+    if (c === openChar) depth++;
+    else if (c === closeChar) { depth--; if (depth === 0) return source.slice(openIndex, i + 1); }
+    else if (c === "`") {
+      const close = source.indexOf("`", i + 1);
+      if (close === -1) throw new Error("unterminated template literal");
+      i = close;
+    } else if (c === "'" || c === '"') {
+      const quote = c;
+      i++;
+      while (i < source.length && source[i] !== quote) {
+        if (source[i] === "\\") i++;
+        i++;
+      }
+      if (i >= source.length) throw new Error("unterminated string");
+    }
+  }
+  throw new Error("unbalanced brackets");
+}
+
+/** Split a string on commas that sit at paren/template/string depth 0. */
+function splitTopLevelCommas(s: string): string[] {
+  const parts: string[] = [];
+  let depth = 0;
+  let cur = "";
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (c === "`") {
+      const close = s.indexOf("`", i + 1);
+      if (close === -1) throw new Error("unterminated template literal");
+      cur += s.slice(i, close + 1);
+      i = close;
+      continue;
+    }
+    if (c === "'" || c === '"') {
+      const quote = c;
+      cur += c;
+      i++;
+      while (i < s.length && s[i] !== quote) {
+        cur += s[i];
+        if (s[i] === "\\") { cur += s[++i]; }
+        i++;
+      }
+      if (i >= s.length) throw new Error("unterminated string");
+      cur += quote;
+      continue;
+    }
+    if (c === "(" || c === "[" || c === "{") depth++;
+    else if (c === ")" || c === "]" || c === "}") depth--;
+    if (c === "," && depth === 0) { parts.push(cur); cur = ""; continue; }
+    cur += c;
+  }
+  parts.push(cur);
+  return parts.filter(p => p.trim().length > 0);
+}
+
+/** Extract the balanced array literal block for `const columns = [...]`. */
+function extractColumnsBlock(block: string): string {
+  const keywordIdx = block.indexOf("const columns = [");
+  if (keywordIdx === -1) throw new Error("columns array not found");
+  const bracketIdx = block.indexOf("[", keywordIdx);
+  return sliceBalancedGroup(block, bracketIdx);
+}
+
+/** Count quoted string entries in a columns array block. */
+function countColumnEntries(columnsBlock: string): number {
+  const inner = columnsBlock.slice(columnsBlock.indexOf("[") + 1, columnsBlock.lastIndexOf("]"));
+  return inner.split("\n").filter(line => /^\s*"/.test(line)).length;
+}
+
+/** Count `${b + N}` placeholder references in a placeholder template block. */
+function countPlaceholders(block: string): number {
+  let n = 0;
+  for (const _ of block.matchAll(/\$\{b\s*\+\s*\d+\}/g)) n++;
+  return n;
+}
+
+/** Count value expressions passed to `values.push(...)`. */
+function countPushValues(block: string): number {
+  const idx = block.indexOf("values.push(");
+  if (idx === -1) throw new Error("values.push not found");
+  const group = sliceBalancedGroup(block, idx + "values.push".length); // index of '('
+  const inner = group.slice(1, group.length - 1);
+  return splitTopLevelCommas(inner).length;
+}
+
+describe("seedLocalDemo multi-row INSERT integrity (F1 / F4)", () => {
+  const multiTech = blockBetween(SOURCE, "async function insertMultiTechAnalysisResults", "async function insertOilSamples");
+  const oil = blockBetween(SOURCE, "async function insertOilSamples", "async function insertSurfaces");
+  const vibration = blockBetween(SOURCE, "async function insertAnalysisResults", "async function insertMultiTechAnalysisResults");
+
+  it("insertMultiTechAnalysisResults: placeholder multiplier matches placeholder count (no $15 gap)", () => {
+    // 15 columns but `is_baseline` is the FALSE literal => 14 placeholders/row.
+    expect(multiTech).toContain("const b = i * 14;");
+    expect(countPlaceholders(multiTech)).toBe(14);
+  });
+
+  it("insertMultiTechAnalysisResults: every NULLable placeholder carries an explicit cast", () => {
+    // severity_class ($7), delta_t ($8), peak_dbmv ($9), baseline_dbmv ($10),
+    // delta_db ($11) are all NULLable and must carry ::text / ::numeric.
+    expect(multiTech).toContain("$${b + 7}::text");
+    expect(multiTech).toContain("$${b + 8}::numeric");
+    expect(multiTech).toContain("$${b + 9}::numeric");
+    expect(multiTech).toContain("$${b + 10}::numeric");
+    expect(multiTech).toContain("$${b + 11}::numeric");
+    // $3 (timestamp) and $13 (telemetry_data) already carry ::int / ::jsonb.
+    expect(multiTech).toContain("$${b + 3}::int");
+    expect(multiTech).toContain("$${b + 13}::jsonb");
+  });
+
+  it("insertMultiTechAnalysisResults: column count equals placeholder count plus FALSE literal equals value count", () => {
+    const columnsBlock = extractColumnsBlock(multiTech);
+    const columnCount = countColumnEntries(columnsBlock);
+    const placeholderCount = countPlaceholders(multiTech);
+    const falseLiterals = (multiTech.match(/,FALSE,/g) ?? []).length;
+    const valueCount = countPushValues(multiTech);
+    expect(columnCount).toBe(placeholderCount + falseLiterals);
+    expect(valueCount).toBe(placeholderCount);
+    expect(columnCount).toBe(15);
+    expect(valueCount).toBe(14);
+  });
+
+  it("insertOilSamples: aligned — 15 columns = 15 placeholders = 15 values, no NULLable placeholder without cast", () => {
+    expect(oil).toContain("const b = i * 15;");
+    const columnsBlock = extractColumnsBlock(oil);
+    const columnCount = countColumnEntries(columnsBlock);
+    const placeholderCount = countPlaceholders(oil);
+    const valueCount = countPushValues(oil);
+    expect(columnCount).toBe(placeholderCount);
+    expect(valueCount).toBe(placeholderCount);
+    expect(columnCount).toBe(15);
+    expect(valueCount).toBe(15);
+    // Every value is provably non-null; no placeholder is NULLable without a cast.
+    // Confirm there is no FALSE literal standing in for a NULLable column.
+    expect(oil).not.toContain(",FALSE,");
+  });
+
+  it("seeded telemetry carries telemetry_provenance 'sample dataset' (F3 provenance)", () => {
+    expect(SOURCE).toContain("telemetry_provenance: \"sample dataset\"");
+  });
+
+  it("insertAnalysisResults (vibration): placeholder multiplier matches placeholder count (16/row)", () => {
+    // 16 columns, no FALSE literal => 16 placeholders/row.
+    expect(vibration).toContain("const b = i * 16;");
+    expect(countPlaceholders(vibration)).toBe(16);
+  });
+
+  it("insertAnalysisResults (vibration): column count equals placeholder count equals value count", () => {
+    const columnsBlock = extractColumnsBlock(vibration);
+    const columnCount = countColumnEntries(columnsBlock);
+    const placeholderCount = countPlaceholders(vibration);
+    const valueCount = countPushValues(vibration);
+    expect(columnCount).toBe(placeholderCount);
+    expect(valueCount).toBe(placeholderCount);
+    expect(columnCount).toBe(16);
+    expect(valueCount).toBe(16);
+    // No FALSE literal standing in for a NULLable column.
+    expect(vibration).not.toContain(",FALSE,");
+  });
+
+  it("insertAnalysisResults (vibration): seeds paired load and calls buildTelemetry with loadPercent", () => {
+    expect(vibration).toContain("loadPercent = loadFor(t, day, assetIndex)");
+    expect(vibration).toMatch(/peaks,\s*loadPercent\s*\);/);
+  });
+
+  it("buildTelemetry carries provenance + waveform + paired load (G1)", () => {
+    expect(SOURCE).toContain("telemetry_provenance: \"sample dataset\"");
+    expect(SOURCE).toContain("buildWaveform(velocity)");
+    expect(SOURCE).toContain("load_percent: loadPercent");
+    expect(SOURCE).toContain("loadFactorPercent: loadPercent");
+    expect(SOURCE).toContain("waveform: buildWaveform(velocity)");
+  });
+
+  // --- D5: vibration diagnostic record integrity ---
+  it("insertAnalysisResults: vibration rows carry spectrum bins (peaks) in telemetry", () => {
+    expect(SOURCE).toContain("spectral: peaks.map((p) => (");
+    expect(SOURCE).toContain("frequency: p.frequency,");
+    expect(SOURCE).toContain("amplitude: p.amplitude,");
+    expect(SOURCE).toContain("label: p.label");
+  });
+
+  it("insertAnalysisResults: vibration rows carry envelope / bearing-energy series", () => {
+    expect(SOURCE).toContain("enveloping: buildEnvelope(spec, velocity, 0.5)");
+    expect(SOURCE).toContain("function buildEnvelope(");
+    expect(SOURCE).toContain("BPFO");
+    expect(SOURCE).toContain("BPFI");
+    expect(SOURCE).toContain("BSF");
+    expect(SOURCE).toContain("FTF");
+  });
+
+  it("insertAnalysisResults: vibration rows carry waveform samples", () => {
+    expect(SOURCE).toContain("waveform: buildWaveform(velocity)");
+    expect(SOURCE).toContain("function buildWaveform(");
+    expect(SOURCE).toContain("sampleCount = 64");
+  });
+
+  it("insertAnalysisResults: vibration rows carry per-run trend points (overall_velocity + load_percent)", () => {
+    expect(vibration).toContain("buildTelemetry(");
+    expect(SOURCE).toContain("overall_velocity: round(velocity)");
+    expect(SOURCE).toContain("load_percent: loadPercent");
+    expect(SOURCE).toContain("function loadFor(");
+  });
+
+  it("insertAnalysisResults: vibration multiplier == placeholder count == value count (16/row)", () => {
+    expect(vibration).toContain("const b = i * 16;");
+    expect(countPlaceholders(vibration)).toBe(16);
+    const columnsBlock = extractColumnsBlock(vibration);
+    const columnCount = countColumnEntries(columnsBlock);
+    const valueCount = countPushValues(vibration);
+    expect(columnCount).toBe(16);
+    expect(valueCount).toBe(16);
+    expect(columnCount).toBe(countPlaceholders(vibration));
+  });
+});
