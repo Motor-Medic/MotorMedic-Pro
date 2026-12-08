@@ -10436,7 +10436,7 @@ app.get("/api/dashboard", async (req, res) => {
     let aiBriefing: string | null = null;
     try {
       const recentRes = await pool.query(
-        `SELECT asset_id, component, health_score, primary_fault, severity, summary, timestamp, telemetry_data, delta_t, peak_dbmv, baseline_dbmv, delta_db
+        `SELECT asset_id, component, health_score, primary_fault, severity, summary, timestamp, telemetry_data, delta_t, peak_dbmv, baseline_dbmv, delta_db, analysis_type
          FROM analysis_results
          WHERE tenant_id = $1
          ORDER BY timestamp DESC NULLS LAST
@@ -10460,7 +10460,10 @@ app.get("/api/dashboard", async (req, res) => {
           deltaDb: r.delta_db != null ? Number(r.delta_db) : null,
           // U6 application mode + tuned kHz band from stored telemetry only.
           applicationMode: td.applicationMode != null ? String(td.applicationMode) : null,
-          frequencyKhz: td.frequencyKhz != null ? Number(td.frequencyKhz) : null
+          frequencyKhz: td.frequencyKhz != null ? Number(td.frequencyKhz) : null,
+          // V3: analysis technology of the run, so tech tabs can select their own
+          // runs from the shared tenant-scoped recent-analyses payload.
+          analysis_type: r.analysis_type != null ? String(r.analysis_type) : null
         };
       });
 

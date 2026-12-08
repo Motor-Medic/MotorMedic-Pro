@@ -1783,7 +1783,7 @@ describe("Pass 16B — U11 ultrasound tier-label unity + tech-isolation + panels
       healthZones: { A: 2, B: 0, C: 0, D: 0 },
       techLanes: [{ key: "ultrasound", name: "Ultrasound", unit: "dBµV", n: 1, total: 3, worstValue: 70, worstAssetTag: "Motor-4", lastRecorded: "2026-09-01T10:00:00Z", provenance: "sample dataset" as any }],
       recentAnalyses: [
-        { assetId: "u-1", component: "Drive-End Bearing", healthScore: 82, primaryFault: "Bearing impacting / lubrication deficit", severity: "HIGH", summary: "Bearing impacting scan", timestamp: "2026-09-01T10:00:00Z", telemetryProvenance: "sample dataset" as any, peakDbmv: 55, baselineDbmv: 40, deltaDb: 15, applicationMode: "mechanical", frequencyKhz: 40 }
+        { assetId: "u-1", component: "Drive-End Bearing", healthScore: 82, primaryFault: "Bearing impacting / lubrication deficit", severity: "HIGH", summary: "Bearing impacting scan", timestamp: "2026-09-01T10:00:00Z", telemetryProvenance: "sample dataset" as any, peakDbmv: 55, baselineDbmv: 40, deltaDb: 15, applicationMode: "mechanical", frequencyKhz: 40, analysis_type: "ultrasound" }
       ]
     });
   }
@@ -1883,5 +1883,119 @@ describe("Pass 16B — U11 ultrasound tier-label unity + tech-isolation + panels
     // create work order disabled (no latest run / asset)
     expect(screen.getByText(/Create work order for asset/)).toBeTruthy();
     expect(screen.queryAllByText(/No asset context/).length).toBeGreaterThan(0);
+  });
+
+  describe("Pass 17A — V3 data path + seed signature truth (data tests)", () => {
+    const fetchMock = vi.fn();
+    function jsonResponse(data: unknown): Response {
+      return new Response(JSON.stringify(data), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    function renderTabUs(payload: DashboardPayload) {
+      fetchMock.mockImplementationOnce(async () => jsonResponse(payload));
+      history.pushState({}, "", "?tab=ultrasound");
+      return render(
+        <Dashboard companyId={1} onNavigate={() => {}} onStartQuickAnalysis={() => {}} onAddAsset={() => {}} initialData={payload} initialLoading={false} />
+      );
+    }
+    beforeEach(() => {
+      fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.startsWith("/api/dashboard")) return jsonResponse(makePayload());
+        return jsonResponse({});
+      });
+      vi.stubGlobal("fetch", fetchMock);
+    });
+    afterEach(() => {
+      cleanup();
+      vi.restoreAllMocks();
+      history.pushState({}, "", "/");
+    });
+
+    it("V3: mode/kHz strip + run list consume only ultrasound runs — a newer non-ultrasound row never displaces seeded dBµV values", async () => {
+      const payload = usLabelPayload();
+      payload.recentAnalyses = [
+        {
+          assetId: "v-9",
+          component: "Drive End",
+          healthScore: 50,
+          primaryFault: "Bearing wear",
+          severity: "HIGH",
+          summary: "Vibration overall",
+          timestamp: "2026-09-03T10:00:00Z",
+          telemetryProvenance: "sample dataset" as any,
+          analysis_type: "vibration"
+        },
+        ...payload.recentAnalyses
+      ];
+      renderTabUs(payload);
+      await waitFor(() => expect(screen.getByText(/Application Mode & kHz Band/)).toBeTruthy());
+      // U6: latest ULTRASOUND run (u-1, application_mode mechanical / 40 kHz) wins over the newer vibration row
+      expect(screen.getByText(/mechanical/)).toBeTruthy();
+      expect(screen.getByText(/40 kHz/)).toBeTruthy();
+      // S3: Recent Ultrasound Runs lists ultrasound rows only
+      expect(screen.getByText(/Bearing impacting \/ lubrication deficit/)).toBeTruthy();
+      expect(screen.queryByText(/Vibration overall/)).toBeNull();
+    });
+
+    it("V3: run-row headline is peak dBµV with unit (or verbatim not recorded), with time-zone timestamp and measurement point", async () => {
+      renderTabUs(usLabelPayload());
+      await waitFor(() => expect(screen.getByText(/Recent Ultrasound Runs/)).toBeTruthy());
+      expect(screen.getAllByText(/55\.0 dBµV/).length).toBeGreaterThan(0);
+      expect(document.body.textContent).toContain("u-1 / Drive-End Bearing");
+      // run-row headline: peak dBµV with explicit unit
+      expect(screen.getByText(/^Peak 55\.0 dBµV$/)).toBeTruthy();
+      // absolute timestamp rendered in the local time zone (4-digit year)
+      expect(screen.queryAllByText(/\d{4}/).length).toBeGreaterThan(0);
+    });
+  });
+
+  describe("Pass 17B — V7 UI tests (contrast, links, reconciliation, empty state, click-proof)", () => {
+    it("V2 card contrast: all four tier cards pair a solid tint with dark text — never yellow-on-yellow", async () => {
+      renderTabUs(usLabelPayload());
+      await waitFor(() => expect(screen.getByText(/dBµV baseline-delta tier distribution/)).toBeTruthy());
+      const tierFill: Record<string, string> = { Normal: "bg-green-600", Monitor: "bg-yellow-500", Alarm: "bg-orange-600", Danger: "bg-red-600" };
+      for (const [tier, bg] of Object.entries(tierFill)) {
+        const label = screen.getByText(tier);
+        const card = label.parentElement as HTMLElement;
+        expect(card.className).toContain(bg);
+        expect(card.className).toContain("text-slate-900");
+        // the legacy failure mode: bright same-hue text on the tint
+        expect(card.className).not.toMatch(/text-(yellow|green|orange|red)-400/);
+      }
+    });
+
+    it("V4: one drill-through per card — five header 'Open in Trend Analyzer' buttons, no duplicates inside empty cards", async () => {
+      renderTabUs(usEmptyPayload());
+      await waitFor(() => expect(screen.getByText(/Worst assets \(ultrasound\)/)).toBeTruthy());
+      // buttons by accessible name: 5 header drill-throughs + 3 single links in the header-less
+      // U10 empty cards; the inner duplicates inside the U7/U8/U9 headers' empty cards are gone
+      expect(screen.getAllByRole("button", { name: /Open in Trend Analyzer/ }).length).toBe(8);
+      // empty cards keep Automated Data Migration + verbatim labels only (4 empty cards) + V5 strip header
+      expect(screen.getAllByText(/Automated Data Migration/).length).toBe(5);
+      expect(screen.getAllByText(/not recorded/).length).toBeGreaterThan(0);
+      expect(screen.getAllByText(/withheld/).length).toBeGreaterThan(0);
+    });
+
+    it("V1 reconciliation: bar segment counts sum to the scored-component count; withheld-only tenant shows a labeled bar", async () => {
+      // mixed: u-4 Motor-4 loses baseline + delta → withheld; u-1 (15 Monitor), u-2 (2 Normal) tiered
+      const mPayload = usLabelPayload();
+      mPayload.assetHealthScores![2] = { ...mPayload.assetHealthScores![2], baselineDbmv: null, deltaDb: null };
+      renderTabUs(mPayload);
+      await waitFor(() => expect(screen.getByText(/dBµV baseline-delta tier distribution/)).toBeTruthy());
+      expect(screen.getByText(/3 scored = 2 tiered \+ 1 withheld/)).toBeTruthy();
+      const sum = ["Normal", "Monitor", "Alarm", "Danger", "Withheld"].map((t) => {
+        const re = t === "Withheld" ? /^Withheld: \d+$/ : new RegExp(`^${t}: \\d+$`);
+        return Number(screen.getByTitle(re).title.match(/\d+$/)![0]);
+      });
+      expect(sum.reduce((a, b) => a + b, 0)).toBe(3); // tiered + withheld == scored components
+
+      // withheld-only tenant: one labeled WITHHELD segment, never an empty void
+      const wPayload = usLabelPayload();
+      wPayload.assetHealthScores = wPayload.assetHealthScores!.map((a) => ({ ...a, baselineDbmv: null, deltaDb: null }));
+      renderTabUs(wPayload);
+      await waitFor(() => expect(screen.getByText(/dBµV baseline-delta tier distribution/)).toBeTruthy());
+      expect(screen.getByText(/Withheld 3/)).toBeTruthy();
+      expect(screen.getByText(/3 scored = 0 tiered \+ 3 withheld/)).toBeTruthy();
+    });
   });
 });

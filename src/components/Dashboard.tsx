@@ -107,6 +107,8 @@ export type DashboardPayload = {
     applicationMode?: string | null;
     /** Stored tuned kHz band for ultrasound runs (null when not recorded). */
     frequencyKhz?: number | null;
+    /** Stored analysis technology of the run; lets tech tabs select their own runs from the shared recent-analyses payload. */
+    analysis_type?: string | null;
   }>;
   correlationData: unknown[];
   error?: string;

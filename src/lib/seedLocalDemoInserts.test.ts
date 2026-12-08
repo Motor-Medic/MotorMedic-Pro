@@ -338,4 +338,13 @@ describe("seedLocalDemo multi-row INSERT integrity (F1 / F4)", () => {
     const usBlock = multiTech.slice(usIdx, blockEnd + "tenantId: companyId".length);
     expect(usBlock).not.toMatch(/BPFO|BPFI|2X/);
   });
+
+  // --- V3: seed-side payload truth — ultrasound dBµV columns exist in the INSERT
+  // so the server payload can carry peak_dbmv / baseline_dbmv / delta_db to the tab.
+  it("seed column list carries ultrasound dBµV columns (peak_dbmv / baseline_dbmv / delta_db)", () => {
+    const columnsBlock = extractColumnsBlock(multiTech);
+    expect(columnsBlock).toContain('"peak_dbmv"');
+    expect(columnsBlock).toContain('"baseline_dbmv"');
+    expect(columnsBlock).toContain('"delta_db"');
+  });
 });

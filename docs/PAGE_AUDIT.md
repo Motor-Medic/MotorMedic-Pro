@@ -1018,3 +1018,56 @@ Surface: `?tab=ultrasound` Health Dashboard tab (`src/components/dashboard/Ultra
 - All edits are source fixes; no tests weakened or deleted.
 - Honesty doctrine: peak/baseline/Δ dB rendered verbatim or "not recorded" — never inferred; scoreComponents carries the `peakDbuV` dBµV token (no default score); machine-group/support-stiffness chips (vibration context) removed from the ultrasound tab; no audio/imagery synthesized; load never interpolated.
 - Recharts mocked as established in `dashboardTabs.test.tsx` (ResponsiveContainer/LineChart/Line pass children through; `Label` renders values as text) — no production behavior change.
+
+## Pass 17A decisions (verdict log) — V3 data path + seed signature truth + V7 data tests
+
+Surface: `?tab=ultrasound` Health Dashboard tab (`src/components/dashboard/UltrasoundTab.tsx`) + `DashboardPayload`, server `computeAssetHealthScore` + demo seed. Proved from source: seeded ultrasound `peak_dbmv`/`baseline_dbmv`/`delta_db` are top-level `analysis_results` columns (`scripts/seedLocalDemo.ts:1144-1156`, INSERT mapping `:1249-1252`) and reach the dashboard via `computeAssetHealthScore` (`server.ts:9681-9712`) into `assetHealthScores[*].peakDbmv/baselineDbmv/deltaDb`; `application_mode`/`frequency_khz` live in `telemetry_data` and are mapped at `server.ts:10462-10463`. The defect: `recentAnalyses` (`server.ts:10438-10465`) carried every technology without `analysis_type`, so `UltrasoundTab.tsx:161` consumed `recentAnalyses[0]` regardless of tech — a newer non-ultrasound run displaced the seeded ultrasound run and the U6 strip / run list showed "not recorded". Fixed by carrying `analysis_type` in the payload (`Dashboard.tsx:111`, `server.ts:10439`, `server.ts:10466`) and filtering `ultrasoundRuns` at `UltrasoundTab.tsx:163-165, 574, 630`. Run-row headline stays stored peak dBµV + unit or verbatim "not recorded" (`UltrasoundTab.tsx:512-513`), with local time-zone timestamp and `/component` measurement point (`UltrasoundTab.tsx:537-539, 555-558`); no bare health score in run rows. Seed signatures already ultrasound-only (verified: `seedLocalDemo.ts:1137-1142`, no BPFO/BPFI/2X/mm/s in the ultrasound block); seed test extended with the dBµV column-list assertion.
+
+| Control | file:line | PURPOSE | WIRING proof | ACTION |
+|---|---|---|---|---|
+| `recentAnalyses` payload field | `src/components/Dashboard.tsx:111` | carry analysis technology per run | tenant-scoped `/api/dashboard` binds `tenant_id` from `requestTenantId(req)` (server.ts:10005); every query has `WHERE tenant_id = $1` | ADD `analysis_type?: string | null` |
+| server recentAnalyses SELECT/map | `server.ts:10439, 10466` | payload carries run tech | `tenant_id = $1` predicate at the query layer; no cross-tenant reads | ADD column + map |
+| latest run / run list filter | `src/components/dashboard/UltrasoundTab.tsx:163-165, 574, 630` | U6 strip + run list consume ultrasound runs only | `r.analysis_type === "ultrasound"` on the tenant-scoped payload | FILTER (selector fallback) |
+| seed INSERT columns | `scripts/seedLocalDemo.ts:1249-1252` | `peak_dbmv`/`baseline_dbmv`/`delta_db` columns exist | INSERT column list + explicit `::numeric` casts | VERIFIED (no change) |
+| seed signature truth | `scripts/seedLocalDemo.ts:1137-1142` | ultrasound-only fault signatures | `usFault` const: bearing impacting/lubrication deficit, compressed-air/gas leak, corona/surface/floating discharge; no BPFO/BPFI/2X/mm/s | VERIFIED (no change) |
+
+Security gate (six questions) — Pass 17A:
+1. Touches tenant-owned data? → Reads only the session-bound tenant-scoped `data` prop; all dashboard/ultrasound server queries bind `tenant_id = $1` from `requestTenantId(req)`; negative coverage: existing tenant-isolation locks unchanged.
+2. Adds a route? → No new routes.
+3. Touches secrets/config? → None. No `.env`/secret values read or printed.
+4. Paid-provider call? → None.
+5. Destructive SQL? → None.
+6. Test count decrease? → No (1887 → 1890; +3). No decrease, no new failures.
+
+Notes (Pass 17A):
+- `npx tsc --noEmit` → exit 0. Targeted vitest `dashboardTabs.test.tsx` + `seedLocalDemoInserts.test.ts` + ultrasound harnesses green (110 passed, incl. 3 new V3 data tests). Full suite 167 files / 1890 passed, 0 failures (baseline 1887; +3). No decrease, no new failures.
+- 5 files edited: `src/components/Dashboard.tsx`, `server.ts`, `src/components/dashboard/UltrasoundTab.tsx`, `src/components/dashboard/dashboardTabs.test.tsx`, `src/lib/seedLocalDemoInserts.test.ts`. (=5 edits, <=6 bound.) No new npm dependency. No `.env`/secret values read. No commit.
+- Source fixes over test rewrites; no tests deleted or weakened.
+- Recharts mocked as established in `dashboardTabs.test.tsx`.
+
+## Pass 17B decisions (verdict log) — V1/V2/V4/V5/V6 UI + V7 UI tests
+
+Surface: `?tab=ultrasound` Health Dashboard tab (`src/components/dashboard/UltrasoundTab.tsx`). Host verdicts applied: tier cards, summary strip, mode/kHz strip, trend, acoustic snapshot, load chart, parity panels KEEP. Duplicate inner "Open in Trend Analyzer" links removed from empty cards whose header already carries the button (U7/U8/U9 and worst-assets empty cards keep Automated Data Migration + verbatim labels only); one drill-through per card — 5 header buttons + 3 single links in the header-less U10 panels = 8 total.
+
+| Control | file:line | PURPOSE | WIRING proof | ACTION |
+|---|---|---|---|---|
+| U1 bar WITHHELD segment + reconciling line | `UltrasoundTab.tsx:221-264, 297-300` | neutral-slate WITHHELD segment (direct label + count); "N scored = T tiered + W withheld" | segment widths re-based on tiered + withheld; all-withheld tenant renders one labeled segment, never an empty void | ADD segment + line |
+| Tier card contrast | `UltrasoundTab.tsx:179, 275-289` | solid tint + dark text (green/yellow/orange/red-600 + text-slate-900); ends yellow-on-yellow Monitor | class-tested readable pairing per tier, both card count + label | REPLACE tierColor-derived card markup |
+| Link hygiene | `UltrasoundTab.tsx` (U7/U8/U9/worst-assets empty cards) | one drill-through per card; empty cards keep Automated Data Migration + verbatim labels only | duplicate `TrendAnalyzerLink` removed where the header already carries the button | REMOVE 4 inner duplicates |
+| Application Context strip | `UltrasoundTab.tsx:474-505` | single compact card replacing three would-be separate strips: partial discharge, leak rate/energy cost, crest factor/RMS-vs-peak, lubrication shot/bearing event — stored fields only, verbatim "not recorded", one ingestion link, never inferred from dBµV | all four fields absent from the dashboard payload → verbatim | ADD card |
+| Δ dB boundaries wording | `UltrasoundTab.tsx:216-221` | definitions that apply only when baseline + frequency band recorded; WITHHELD chip otherwise | existing amber withheld chip retained on the boundary line | REWORD line |
+
+Security gate (six questions) — Pass 17B:
+1. Touches tenant-owned data? → UI-only; reads the session-bound tenant-scoped `data` prop; no server or query changes; negative coverage: existing tenant-isolation locks unchanged.
+2. Adds a route? → No new routes.
+3. Touches secrets/config? → None.
+4. Paid-provider call? → None.
+5. Destructive SQL? → None.
+6. Test count decrease? → No (1890 → 1893; +3). No decrease, no new failures.
+
+Notes (Pass 17B):
+- `npx tsc --noEmit` → exit 0. Targeted vitest `dashboardTabs.test.tsx` + `seedLocalDemoInserts.test.ts` green (97 passed, incl. new 17A/17B tests). Full suite 167 files / 1893 passed, 0 failures (baseline 1887; +6 cumulative across 17A+17B). No decrease, no new failures.
+- 3 files edited: `src/components/dashboard/UltrasoundTab.tsx`, `src/components/dashboard/dashboardTabs.test.tsx`, `docs/PAGE_AUDIT.md`. (=3 edits, <=6 bound.) No new npm dependency. No `.env`/secret values read. No commit.
+- Source fixes; no tests deleted or weakened (existing U1 withheld-chip lock untouched — the reconciling line renders only when a withheld population exists).
+- V7 UI tests added: contrast pairing per tier (dark text on solid tint, no same-hue bright text), duplicate-link count (8 trend buttons; MigrationLink ×5), reconciliation sum (segment titles incl. Withheld sum to scored-components), withheld-only tenant shows labeled "Withheld 3" bar, click-proof drill/create (pre-existing U10 lock retained).
+- Recharts mocked as established in `dashboardTabs.test.tsx`.
