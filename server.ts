@@ -10462,9 +10462,12 @@ app.get("/api/dashboard", async (req, res) => {
           applicationMode: td.applicationMode != null ? String(td.applicationMode) : null,
           frequencyKhz: td.frequencyKhz != null ? Number(td.frequencyKhz) : null,
           // MCA run-row fields from stored telemetry only (sideband dB + unit,
-          // rpm, load % at capture). Never inferred; null when not recorded.
+          // rpm, poles, load % at capture). Never inferred; null when not recorded.
+          // Poles + rated/actual rpm gate the f_pp / f_s spectrum markers.
           sidebandDb: td.sidebandDb != null ? Number(td.sidebandDb) : null,
           rpm: td.rpm != null ? Number(td.rpm) : null,
+          poles: td.poles != null ? Number(td.poles) : null,
+          slipHz: td.slipHz != null ? Number(td.slipHz) : null,
           loadPercent: td.loadPercent != null ? Number(td.loadPercent) : null,
           // V3: analysis technology of the run, so tech tabs can select their own
           // runs from the shared tenant-scoped recent-analyses payload.
@@ -10794,6 +10797,45 @@ app.get("/api/dashboard", async (req, res) => {
       console.error("[dashboard] thermography work orders failed:", err);
     }
 
+    // --- W4/W7/W8: MCA spectrum bins, per-test sideband trend, load-gate config ---
+    // Tenant-scoped (companyId from session), analysis_type = 'mca' only. Stored only.
+    let mcaSpectrumBins: Array<{ frequency: number; amplitude: number | null; label: string | null }> | undefined;
+    let mcaTrendSeries: Array<{ runId: string; timestamp: string | null; sidebandDb: number | null; loadPercent: number | null }> | undefined;
+    let mcaConfigRecorded: boolean | undefined;
+    try {
+      const mcaRes = await pool.query(
+        `SELECT id AS run_id, asset_id, timestamp, telemetry_data
+         FROM analysis_results
+         WHERE tenant_id = $1 AND analysis_type = 'mca'
+         ORDER BY timestamp DESC NULLS LAST, created_at DESC`,
+        [companyId]
+      );
+      const mcaRows = mcaRes.rows;
+      if (mcaRows.length > 0) {
+        const latest = mcaRows[0];
+        const td = latest.telemetry_data && typeof latest.telemetry_data === "object" ? latest.telemetry_data : {};
+        const bins = Array.isArray(td.spectrumBins) ? td.spectrumBins : [];
+        mcaSpectrumBins = bins.map((b: any) => ({
+          frequency: b.frequency != null ? Number(b.frequency) : null,
+          amplitude: b.amplitude != null ? Number(b.amplitude) : null,
+          label: b.label != null ? String(b.label) : null
+        }));
+        // W1: baseline/load-gate config present when the latest MCA run carried load %.
+        mcaConfigRecorded = td.loadPercent != null;
+      }
+      mcaTrendSeries = mcaRows.map((row: any) => {
+        const td = row.telemetry_data && typeof row.telemetry_data === "object" ? row.telemetry_data : {};
+        return {
+          runId: String(row.run_id),
+          timestamp: row.timestamp != null ? new Date(row.timestamp).toISOString() : null,
+          sidebandDb: td.sidebandDb != null ? Number(td.sidebandDb) : null,
+          loadPercent: td.loadPercent != null ? Number(td.loadPercent) : null
+        };
+      });
+    } catch (err) {
+      console.error("[dashboard] mca spectrum/trend/config failed:", err);
+    }
+
     return res.json({
       plantName,
       assetCount,
@@ -10820,7 +10862,10 @@ app.get("/api/dashboard", async (req, res) => {
       vibrationWorkOrders,
       thermographyTrendSeries,
       thermographyLatestRun,
-      thermographyWorkOrders
+      thermographyWorkOrders,
+      mcaSpectrumBins,
+      mcaTrendSeries,
+      mcaConfigRecorded
     });
   } catch (error: any) {
     console.error("❌ GET /api/dashboard failed:", error);

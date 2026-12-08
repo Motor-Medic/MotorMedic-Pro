@@ -12,8 +12,10 @@ vi.mock("recharts", async (importOriginal) => {
     ...actual,
     ResponsiveContainer: ({ children }: { children: React.ReactNode }) => children,
     Label: ({ value }: { value: string }) => React.createElement("div", null, String(value)),
-    XAxis: ({ children }: { children: React.ReactNode }) => children,
-    YAxis: ({ children }: { children: React.ReactNode }) => children,
+    XAxis: ({ children, name }: { children: React.ReactNode; name?: string }) =>
+      React.createElement("div", null, name ?? "", children),
+    YAxis: ({ children, name }: { children: React.ReactNode; name?: string }) =>
+      React.createElement("div", null, name ?? "", children),
     ScatterChart: ({ children }: { children: React.ReactNode }) =>
       React.createElement("div", null, children),
     Scatter: () => null,
@@ -2307,8 +2309,34 @@ describe("Pass 19 — MCA tab integrity (X1-X7)", () => {
       healthZones: { A: 1, B: 0, C: 0, D: 0 },
       techLanes: [{ key: "mca", name: "Motor Current (MCA)", unit: "sideband dB", n: 3, total: 3, worstValue: 28, worstAssetTag: "Motor-3", lastRecorded: "2026-09-01T10:00:00Z", provenance: "sample dataset" as any }],
       recentAnalyses: [
-        { assetId: "m-1", component: "Drive-End Bearing", healthScore: 82, primaryFault: "Rotor bar degradation", severity: "HIGH", summary: "MCA scan", timestamp: "2026-09-01T10:00:00Z", telemetryProvenance: "sample dataset" as any, sidebandDb: 12.5, analysis_type: "mca" },
-        { assetId: "m-3", component: "Inboard Bearing", healthScore: 30, primaryFault: "Winding unbalance", severity: "CRITICAL", summary: "MCA scan", timestamp: "2026-09-02T11:00:00Z", telemetryProvenance: "sample dataset" as any, sidebandDb: 28.0, analysis_type: "mca" }
+        { assetId: "m-1", component: "Drive-End Bearing", healthScore: 82, primaryFault: "Rotor bar degradation", severity: "HIGH", summary: "MCA scan", timestamp: "2026-09-01T10:00:00Z", telemetryProvenance: "sample dataset" as any, sidebandDb: 12.5, rpm: 1780, poles: 4, runId: "m-1-run-1", analysis_type: "mca" },
+        { assetId: "m-3", component: "Inboard Bearing", healthScore: 30, primaryFault: "Winding unbalance", severity: "CRITICAL", summary: "MCA scan", timestamp: "2026-09-02T11:00:00Z", telemetryProvenance: "sample dataset" as any, sidebandDb: 28.0, rpm: 1180, poles: 4, runId: "m-3-run-2", analysis_type: "mca" }
+      ]
+    });
+  }
+
+  function mcaPayloadWithBins(): DashboardPayload {
+    return makePayload({
+      demoSeeded: true,
+      mcaConfigRecorded: true,
+      mcaSpectrumBins: [
+        { frequency: 29.67, amplitude: 7.5, label: "1X" },
+        { frequency: 59.33, amplitude: 3.75, label: "f_pp" }
+      ],
+      mcaTrendSeries: [
+        { runId: "m-1-run-1", timestamp: "2026-09-01T10:00:00Z", sidebandDb: 12.5, loadPercent: 80 },
+        { runId: "m-3-run-2", timestamp: "2026-09-02T11:00:00Z", sidebandDb: 28.0, loadPercent: 60 }
+      ],
+      assetHealthScores: [
+        { assetId: "m-1", assetName: "Motor-1", healthScore: 82, scoreComponents: "mca 70 sidebandDb 12.5", criticality: "A", sidebandDb: 12.5, rpm: 1780, loadPercent: 80, nameplateKw: 7.5, nameplateHp: 10, nameplateRpm: 1780, nameplateVolts: 480, nameplateAmps: 9, nameplatePoles: 4 },
+        { assetId: "m-2", assetName: "Motor-2", healthScore: 55, scoreComponents: "mca 40 sidebandDb 5.0", criticality: "BC", sidebandDb: 5.0 },
+        { assetId: "m-3", assetName: "Motor-3", healthScore: 30, scoreComponents: "mca 25 sidebandDb 28.0", criticality: "A", sidebandDb: 28.0, rpm: 1180, loadPercent: 60 }
+      ],
+      healthZones: { A: 1, B: 0, C: 0, D: 0 },
+      techLanes: [{ key: "mca", name: "Motor Current (MCA)", unit: "sideband dB", n: 3, total: 3, worstValue: 28, worstAssetTag: "Motor-3", lastRecorded: "2026-09-01T10:00:00Z", provenance: "sample dataset" as any }],
+      recentAnalyses: [
+        { assetId: "m-1", component: "Drive-End Bearing", healthScore: 82, primaryFault: "Rotor bar degradation", severity: "HIGH", summary: "MCA scan", timestamp: "2026-09-01T10:00:00Z", telemetryProvenance: "sample dataset" as any, sidebandDb: 12.5, rpm: 1780, poles: 4, runId: "m-1-run-1", loadPercent: 80, analysis_type: "mca" },
+        { assetId: "m-3", component: "Inboard Bearing", healthScore: 30, primaryFault: "Winding unbalance", severity: "CRITICAL", summary: "MCA scan", timestamp: "2026-09-02T11:00:00Z", telemetryProvenance: "sample dataset" as any, sidebandDb: 28.0, rpm: 1180, poles: 4, runId: "m-3-run-2", loadPercent: 60, analysis_type: "mca" }
       ]
     });
   }
@@ -2442,5 +2470,82 @@ describe("Pass 19 — MCA tab integrity (X1-X7)", () => {
     const card = heading.parentElement!.parentElement! as HTMLElement;
     fireEvent.click(within(card).getByText(/Automated Data Migration/));
     await waitFor(() => expect(window.location.pathname).toBe("/ai-data-migration"));
+  });
+
+  // Y1: post-seed spectrum bins + trend points render for the demo tenant with labeled axes.
+  it("Y1: Current Spectrum renders stored bins with Frequency Hz / Amplitude dB axes; Sideband dB Trend renders series", async () => {
+    renderTabMca(mcaPayloadWithBins());
+    await waitFor(() => expect(screen.getByText(/Current Spectrum/)).toBeTruthy());
+    await waitFor(() => expect(screen.getByText(/Frequency \(Hz\)/)).toBeTruthy());
+    await waitFor(() => expect(screen.getByText(/Amplitude \(dB\)/)).toBeTruthy());
+    await waitFor(() => expect(screen.getByText(/Sideband dB Trend/)).toBeTruthy());
+    expect(screen.getByText(/load-gated boundary lines/)).toBeTruthy();
+    // series present -> not the honest empty card
+    expect(screen.queryByText(/No sideband dB trend recorded/)).toBeNull();
+  });
+
+  // Y1: marker path — f_pp / f_s markers rendered ONLY when rpm + pole count recorded.
+  it("Y1: markers labeled when rpm + pole count recorded", async () => {
+    renderTabMca(mcaPayloadWithBins());
+    await waitFor(() => expect(screen.getByText(/Current Spectrum/)).toBeTruthy());
+    expect(screen.getByText(/rpm \+ pole count recorded/)).toBeTruthy();
+    expect(screen.queryByText(/peaks unlabeled/)).toBeNull();
+  });
+
+  it("Y1: WITHHELD chip + unlabeled peaks when rpm + pole count not recorded", async () => {
+    const p = mcaPayloadWithBins();
+    p.assetHealthScores = p.assetHealthScores!.map((a) => ({ ...a, rpm: null, nameplatePoles: null }));
+    p.recentAnalyses = [
+      {
+        ...p.recentAnalyses![0],
+        rpm: null,
+        poles: null,
+        analysis_type: "mca"
+      }
+    ];
+    renderTabMca(p);
+    await waitFor(() => expect(screen.getByText(/Current Spectrum/)).toBeTruthy());
+    expect(screen.getAllByText(/withheld/).length).toBeGreaterThan(0);
+    expect(screen.getByText(/peaks unlabeled/)).toBeTruthy();
+    expect(screen.queryByText(/rpm \+ pole count recorded/)).toBeNull();
+  });
+
+  // Y2: load-gated boundary lines only when mcaConfigRecorded, else WITHHELD.
+  it("Y2: Sideband dB Trend boundary lines only when mcaConfigRecorded; WITHHELD otherwise", async () => {
+    renderTabMca(mcaPayloadWithBins());
+    await waitFor(() => expect(screen.getByText(/Sideband dB Trend/)).toBeTruthy());
+    expect(screen.getByText(/load-gated boundary lines/)).toBeTruthy();
+
+    const p = mcaPayloadWithBins();
+    p.mcaConfigRecorded = false;
+    renderTabMca(p);
+    await waitFor(() => expect(screen.getByText(/Sideband dB Trend/)).toBeTruthy());
+    expect(screen.getAllByText(/withheld/).length).toBeGreaterThan(0);
+    expect(screen.getByText(/boundary lines withheld/)).toBeTruthy();
+  });
+
+  // Y3: non-demo tenant empty-state integrity — no sample dataset chip, honest empty cards.
+  it("Y3: non-demo tenant empty state — no sample dataset chip, no fabricated series", async () => {
+    renderTabMca(mcaEmptyPayload());
+    await waitFor(() => expect(screen.getByText(/Current Spectrum/)).toBeTruthy());
+    await waitFor(() => expect(screen.getByText(/Sideband dB Trend/)).toBeTruthy());
+    expect(screen.getByText(/No current spectrum stored/)).toBeTruthy();
+    expect(screen.getByText(/No sideband dB trend recorded/)).toBeTruthy();
+    expect(screen.queryByText(/sample dataset/i)).toBeNull();
+  });
+
+  // Y3: click-proof — Open in Trend Analyzer drill-through unchanged on spectrum panel.
+  it("Y3: click-proof — Current Spectrum drill-through navigates to /trend-analyzer", async () => {
+    renderTabMca(mcaPayloadWithBins());
+    await waitFor(() => expect(screen.getByText(/Current Spectrum/)).toBeTruthy());
+    fireEvent.click(screen.getAllByText(/Open in Trend Analyzer/)[0]);
+    await waitFor(() => expect(window.location.pathname).toBe("/trend-analyzer"));
+  });
+
+  // Y3: link-count — header drill-through count unchanged on empty payload (X3 invariant).
+  it("Y3: exactly one Open in Trend Analyzer per header card on empty payload", async () => {
+    renderTabMca(mcaEmptyPayload());
+    await waitFor(() => expect(screen.getByText(/Worst assets \(MCA\)/)).toBeTruthy());
+    expect(screen.getAllByText(/Open in Trend Analyzer/).length).toBe(9);
   });
 });

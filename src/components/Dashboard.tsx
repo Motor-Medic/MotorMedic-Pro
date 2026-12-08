@@ -149,6 +149,10 @@ export type DashboardPayload = {
     slipHz?: number | null;
     /** Stored MCA rpm at capture (null when not recorded). */
     rpm?: number | null;
+    /** Stored MCA pole count at capture (null when not recorded); gates f_pp / f_s markers. */
+    poles?: number | null;
+    /** Stored MCA run id for hover provenance (null when not recorded). */
+    runId?: string | null;
     /** Stored MCA load percent at capture (null when not recorded). */
     loadPercent?: number | null;
     /** Stored analysis technology of the run; lets tech tabs select their own runs from the shared recent-analyses payload. */

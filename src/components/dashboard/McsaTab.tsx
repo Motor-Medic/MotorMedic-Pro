@@ -1,5 +1,5 @@
 import React, { useMemo } from "react";
-import { ScatterChart, Scatter, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from "recharts";
+import { ScatterChart, Scatter, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from "recharts";
 import { ExternalLink } from "lucide-react";
 import { navigateApp } from "../../navigation";
 import {
@@ -160,6 +160,19 @@ export default function McsaTab({
   // fixed for ultrasound in 17A). analysis_type travels in the tenant-scoped
   // payload and is never forged from the caller.
   const mcaRuns = (data?.recentAnalyses ?? []).filter((r) => r.analysis_type === "mca");
+  const latestMcaRun = mcaRuns.length > 0 ? mcaRuns[0] : null;
+  // f_pp / f_s spectrum markers render only from recorded rpm + pole count.
+  const hasKinematic = latestMcaRun != null && latestMcaRun.rpm != null && latestMcaRun.poles != null;
+  const mcaRunId = latestMcaRun != null ? String(latestMcaRun.runId ?? latestMcaRun.assetId ?? "") : null;
+  const mcaRunTs = latestMcaRun != null ? latestMcaRun.timestamp : null;
+  const trendData = (data?.mcaTrendSeries ?? []).map((p, i) => ({
+    x: i,
+    ts: p.timestamp,
+    sidebandDb: p.sidebandDb,
+    runId: p.runId ?? null,
+    loadPercent: p.loadPercent
+  }));
+  const configRecorded = data?.mcaConfigRecorded === true;
 
   // W1: sideband dB tier boundaries apply only when baseline/load-gate config recorded.
   const tierBounds = [10, 20, 30] as const;
@@ -455,20 +468,83 @@ export default function McsaTab({
         </p>
         {data?.mcaSpectrumBins && data.mcaSpectrumBins.length > 0 ? (
           <>
+            <div className="mb-2 flex items-center gap-2">
+              {hasKinematic ? (
+                <span className="inline-flex items-center gap-1 rounded border border-green-500/40 bg-green-500/10 px-1.5 py-0.5 text-[9px] font-bold uppercase text-green-400">
+                  f_pp / f_s markers labeled (rpm + pole count recorded)
+                </span>
+              ) : (
+                <>
+                  <span className="inline-flex items-center gap-1 rounded border border-amber-500/40 bg-amber-500/10 px-1.5 py-0.5 text-[9px] font-bold uppercase text-amber-400">
+                    withheld
+                  </span>
+                  <span className="text-[9px] text-slate-400">peaks unlabeled — rpm + pole count not recorded</span>
+                </>
+              )}
+            </div>
             <div className="h-48 w-full">
               <ResponsiveContainer width="100%" height="100%">
-                <ScatterChart data={data.mcaSpectrumBins.map((b, i) => ({ x: b.frequency ?? 0, y: b.amplitude ?? 0, name: b.label ?? `peak ${i + 1}` }))}>
+                <ScatterChart
+                  data={data.mcaSpectrumBins.map((b, i) => ({
+                    x: b.frequency ?? 0,
+                    y: b.amplitude ?? 0,
+                    name: b.label ?? `peak ${i + 1}`,
+                    marker: b.label != null && ["f_pp", "f_s"].includes(b.label) && hasKinematic
+                  }))}
+                >
                   <CartesianGrid strokeDasharray="3 3" stroke="slate-700" />
                   <XAxis dataKey="x" type="number" name="Frequency (Hz)" />
                   <YAxis dataKey="y" type="number" name="Amplitude (dB)" />
-                  <Tooltip />
+                  <Tooltip
+                    content={({ active, payload }: any) => {
+                      if (!active || !payload || payload.length === 0) return null;
+                      const point = payload[0].payload as {
+                        x: number;
+                        y: number;
+                        name: string | null;
+                        marker: boolean;
+                      };
+                      const ts =
+                        mcaRunTs != null
+                          ? new Date(mcaRunTs).toLocaleString(undefined, {
+                              month: "short",
+                              day: "numeric",
+                              hour: "2-digit",
+                              minute: "2-digit"
+                            })
+                          : "not recorded";
+                      return (
+                        <div className="bg-slate-900 border border-white/10 p-2 text-[10px] text-slate-100 rounded shadow-lg">
+                          <div className="font-bold text-cyan-400 mb-1">
+                            {point.name != null ? String(point.name) : `peak ${1}`}
+                          </div>
+                          <div className="mb-1">
+                            Frequency: {point.x != null && Number.isFinite(point.x) ? point.x.toFixed(2) : "not recorded"} Hz
+                          </div>
+                          <div className="mb-1">
+                            Amplitude: {point.y != null && Number.isFinite(point.y) ? point.y.toFixed(2) : "not recorded"} dB
+                          </div>
+                          <div className="mb-1">Run: {mcaRunId != null ? mcaRunId : "not recorded"}</div>
+                          <div className="mb-1">Timestamp: {ts}</div>
+                          {demo && <div className="text-yellow-400">sample dataset</div>}
+                        </div>
+                      );
+                    }}
+                  />
                   <Scatter dataKey="y" name="Spectrum" fill="#ef4444" />
+                  {hasKinematic && (
+                    <Scatter
+                      data={data.mcaSpectrumBins.filter((b) => b.label != null && ["f_pp", "f_s"].includes(b.label))}
+                      dataKey="y"
+                      name="Marker"
+                      fill="#22d3ee"
+                      stroke="#22d3ee"
+                      strokeWidth="2"
+                    />
+                  )}
                 </ScatterChart>
               </ResponsiveContainer>
             </div>
-            <p className="text-[9px] text-slate-400 mt-1 italic">
-              Sideband dB readout from stored spectrum bins; f_pp / f_s markers only when rpm and pole count are both recorded.
-            </p>
           </>
         ) : (
           <EmptyStatusCard
@@ -648,11 +724,91 @@ export default function McsaTab({
         <p className="text-[10px] text-slate-400 mb-3">
           Per-test sideband dB trend. Load-gated boundary lines render only when baseline/load-gate config is recorded.
         </p>
-        <EmptyStatusCard
-          title="No sideband dB trend recorded"
-          message="Per-test sideband dB trend is not stored for this tenant — nothing is synthesized or interpolated."
-          links={[<MigrationLink />]}
-        />
+        {data?.mcaTrendSeries && data.mcaTrendSeries.length > 0 ? (
+          <>
+            <div className="mb-2 flex items-center gap-2">
+              {data.mcaConfigRecorded ? (
+                <span className="inline-flex items-center gap-1 rounded border border-green-500/40 bg-green-500/10 px-1.5 py-0.5 text-[9px] font-bold uppercase text-green-400">
+                  load-gated boundary lines (10 / 20 / 30 dB)
+                </span>
+              ) : (
+                <>
+                  <span className="inline-flex items-center gap-1 rounded border border-amber-500/40 bg-amber-500/10 px-1.5 py-0.5 text-[9px] font-bold uppercase text-amber-400">
+                    withheld
+                  </span>
+                  <span className="text-[9px] text-slate-400">boundary lines withheld — baseline/load-gate config not recorded</span>
+                </>
+              )}
+            </div>
+            <div className="h-48 w-full">
+              <ResponsiveContainer width="100%" height="100%">
+                <LineChart
+                  data={trendData}
+                >
+                  <CartesianGrid strokeDasharray="3 3" stroke="slate-700" vertical={false} />
+                  <XAxis dataKey="x" type="number" hide={true} />
+                  <YAxis dataKey="sidebandDb" type="number" name="sideband dB" />
+                  <Tooltip
+                    content={({ active, payload }: any) => {
+                      if (!active || !payload || payload.length === 0) return null;
+                      const point = payload[0].payload as {
+                        runId: string | null;
+                        ts: string | null;
+                        sidebandDb: number | null;
+                        loadPercent: number | null;
+                      };
+                      const stamp =
+                        point.ts != null
+                          ? new Date(point.ts).toLocaleString(undefined, {
+                              month: "short",
+                              day: "numeric",
+                              hour: "2-digit",
+                              minute: "2-digit"
+                            })
+                          : "not recorded";
+                      return (
+                        <div className="bg-slate-900 border border-white/10 p-2 text-[10px] text-slate-100 rounded shadow-lg">
+                          <div className="font-bold text-cyan-400 mb-1">
+                            Run {point.runId != null ? point.runId : "not recorded"}
+                          </div>
+                          <div className="mb-1">Timestamp: {stamp}</div>
+                          <div className="mb-1">
+                            Sideband dB: {point.sidebandDb != null && Number.isFinite(point.sidebandDb) ? point.sidebandDb.toFixed(2) : "not recorded"}
+                          </div>
+                          <div className="mb-1">
+                            Load %: {point.loadPercent != null && Number.isFinite(point.loadPercent) ? point.loadPercent.toFixed(0) : "not recorded"}
+                          </div>
+                          {demo && <div className="text-yellow-400">sample dataset</div>}
+                        </div>
+                      );
+                    }}
+                  />
+                  <Line type="monotone" dataKey="sidebandDb" stroke="#ef4444" strokeWidth="2" dot={false} name="Sideband dB" />
+                  {configRecorded &&
+                    tierBounds.map((bound) => (
+                      <Line
+                        key={bound}
+                        data={trendData.map((p) => ({ x: p.x, y: bound }))}
+                        dataKey="y"
+                        type="monotone"
+                        stroke="slate-400"
+                        strokeWidth="1"
+                        strokeDasharray="4 4"
+                        dot={false}
+                        name={`Boundary ${bound} dB`}
+                      />
+                    ))}
+                </LineChart>
+              </ResponsiveContainer>
+            </div>
+          </>
+        ) : (
+          <EmptyStatusCard
+            title="No sideband dB trend recorded"
+            message="Per-test sideband dB trend is not stored for this tenant — nothing is synthesized or interpolated."
+            links={[<MigrationLink />]}
+          />
+        )}
       </div>
 
       {/* W8: parity panels — operating state, sensor/route health, linked work orders with MCA-scoped create button. */}

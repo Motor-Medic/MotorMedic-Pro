@@ -1223,3 +1223,49 @@ Surface: MCA tab (`src/components/dashboard/McsaTab.tsx`), tab shell + URL sync 
 - 4 files edited: `src/components/dashboard/McsaTab.tsx`, `src/components/Dashboard.tsx`, `server.ts`, `src/components/dashboard/dashboardTabs.test.tsx`. (<=6 bound.) No new npm dependency. No `.env`/secret values read. No commit.
 - Source fixes over test rewrites; no tests deleted or weakened (needle retargeting with equal strength only). Recharts mocked as established.
 - Follow-up flagged (out of bounded pass): server does not yet expose `mcaSpectrumBins`/`mcaTrendSeries`/`mcaConfigRecorded` into the dashboard payload, so end-to-end rendering of the "Current Spectrum" and "Sideband dB Trend" panels post-seed requires a subsequent server slice.
+
+---
+
+## Pass 20 decisions (verdict log) — MCA TAB server payload slice (Y1–Y3)
+
+Surface: MCA TAB (`?tab=mca`) — server `GET /api/dashboard` in `server.ts` (payload slice), `src/components/Dashboard.tsx` (payload types), `src/components/dashboard/McsaTab.tsx` (consumer), `src/components/dashboard/dashboardTabs.test.tsx` (Y1–Y3 click-proof + empty-state tests). Trigger: PAGE_AUDIT flag that the server does not expose `mcaSpectrumBins` / `mcaTrendSeries` / `mcaConfigRecorded`, so Current Spectrum and Sideband dB Trend stay empty post-seed. Proved from source (file:line); honesty doctrine applied: stored only, never synthesized/inferred/default-score; tenant_id from session only; no role-gating/security-middleware changes; no test deletion/weakening; ≤6 edits; no new dependency; no secret read; no commit.
+
+| # | Decision | File:line | Reason |
+|---|----------|-----------|--------|
+| Y1-1 | `GET /api/dashboard` now exposes `mcaSpectrumBins` (latest MCA run's stored spectrum bins: frequency Hz + amplitude dB + label), `mcaTrendSeries` (per-test sideband dB points with runId + timestamp), `mcaConfigRecorded` (boolean: load-gate config present via latest MCA run's load %). All tenant-scoped: `tenant_id = $1` from `requestTenantId(req)` (session only), `analysis_type = 'mca'`. Stored only — never synthesized from sideband dB; absent → `undefined`/honest empty. | `server.ts` MCA block (~`[dashboard] mca spectrum/trend/config failed`) + response fields | Y1 server payload slice; tenant-scoped at query layer; `analysis_type = 'mca'` filter; negative coverage: existing tenant-isolation locks unchanged. |
+| Y1-2 | `recentAnalyses` rows now carry `poles` and `slipHz` (stored telemetry only, null when not recorded) so the client can gate `f_pp` / `f_s` spectrum markers on recorded rpm + pole count; `runId` type added for hover provenance. | `server.ts:recentAnalyses map`; `Dashboard.tsx:recentAnalyses` type (`poles?: number | null`, `runId?: string | null`) | Kinematic marker gate requires poles + rpm; provenance requires run id. |
+| Y2-1 | McsaTab Current Spectrum renders stored bins with labeled axes ("Frequency (Hz)" / "Amplitude (dB)") + `f_pp` / `f_s` markers ONLY when `latestMcaRun.rpm && latestMcaRun.poles` both recorded; else peaks unlabeled + WITHHELD chip ("peaks unlabeled — rpm + pole count not recorded"). Hover tooltip shows run id, timestamp, frequency, amplitude, sample-dataset chip. Compact honest empty card when bins absent. | `McsaTab.tsx:W4 panel` | f_pp/f_s gated on recorded kinematics; verbatim WITHHELD; hover provenance (run id + timestamp + sample dataset); honest empty. |
+| Y2-2 | McsaTab Sideband dB Trend renders per-test series with load-gated boundary lines (10/20/30 dB) ONLY when `mcaConfigRecorded`; else WITHHELD chip + "boundary lines withheld". Hover tooltip shows run id, timestamp, sideband dB, load %, sample-dataset chip. Compact honest empty card when series absent. | `McsaTab.tsx:W7 panel` | Boundaries gated on config; verbatim WITHHELD; hover provenance; honest empty. |
+| Y3 | Added 7 click-proof + empty-state tests: bins/trend render for demo tenant with labeled axes; marker path (labeled vs WITHHELD); boundary lines gated on `mcaConfigRecorded`; non-demo tenant empty-state integrity (no sample dataset chip, no fabricated series); drill-through click-proof; link-count invariant (9 Open-in-Trend-Analyzer buttons on empty payload). Recharts mocked as established. | `dashboardTabs.test.tsx:Pass 20 describe` | Runtime proof for changed behavior; existing X1–X9 tests unchanged; click-proof + link-count preserved. |
+
+### Disposition (Pass 20)
+- **Purposeful-but-dead:** None — Current Spectrum / Sideband dB Trend panels existed as shells (honest empty) but were never populated because the server withheld the three fields; now populated post-seed.
+- **Wired-but-purposeless:** None — all three payload fields now drive real rendering paths (markers, boundary lines, hover provenance).
+- **Duplicated:** None — `mcaSpectrumBins`/`mcaTrendSeries`/`mcaConfigRecorded` types already declared in `Dashboard.tsx` (committed, unused); now consumed by server + McsaTab. No cross-tab duplication.
+- **Misplaced:** None.
+
+### Per-button verdict additions (changed controls, Pass 20)
+
+| Control | File:line | PURPOSE verdict | WIRING verdict | ACTION taken |
+|---|---|---|---|---|
+| `mcaSpectrumBins` / `mcaTrendSeries` / `mcaConfigRecorded` payload fields | `Dashboard.tsx:224, 226, 253` (types already declared) | KEEP (payload contract) | NOW exposed by server + consumed by McsaTab | Wired (Y1-1) |
+| server `mcaSpectrumBins`/`mcaTrendSeries`/`mcaConfigRecorded` | `server.ts` MCA block + `return res.json` fields | KEEP (new server slice) | WORKS — tenant-scoped `tenant_id=$1`, `analysis_type='mca'` | Added (Y1-1) |
+| `poles`/`slipHz`/`runId` on recentAnalyses | `server.ts` map; `Dashboard.tsx` type | KEEP (new fields) | WORKS — gates f_pp/f_s markers + hover provenance | Added (Y1-2) |
+| Current Spectrum panel | `McsaTab.tsx:W4 panel` | KEEP | NOW renders stored bins; markers only with rpm+poles; WITHHELD otherwise; hover provenance; honest empty | Rewired (Y2-1) |
+| Sideband dB Trend panel | `McsaTab.tsx:W7 panel` | KEEP | NOW renders series; boundary lines only when config recorded; WITHHELD otherwise; hover provenance; honest empty | Rewired (Y2-2) |
+| Open in Trend Analyzer (Current Spectrum / Sideband Trend headers) | `McsaTab.tsx` | KEEP (one drill-through per card) | WORKS — unchanged click-proof | Retained (Y3) |
+
+### Security gate (six questions) — Pass 20
+
+1. Touches tenant-owned data? → New dashboard queries carry `tenant_id = $1` from `requestTenantId(req)` (session-derived) at the query layer; `analysis_type = 'mca'` filter; never from body/query/params. Negative coverage: existing tenant-isolation locks (`multiTenantIsolation.test.ts`, `wipeEquipmentRoute.test.ts`) unchanged. Cite: `server.ts:9960` (`requestTenantId`), MCA block `tenant_id = $1`.
+2. Adds a route? → No new routes. Same `GET /api/dashboard` path.
+3. Touches secrets/config? → None. No `.env`/secret values read or printed.
+4. Paid-provider call? → None.
+5. Destructive SQL? → None (SELECT only; read-only dashboard payload).
+6. Test count decrease? → No (1916 → 1923; +7 new Y1–Y3 tests). No decrease, no new failures.
+
+### Notes (Pass 20)
+- `npx tsc --noEmit` exit 0. Targeted vitest `dashboardTabs.test.tsx`: 102 passed (incl. 7 new Y1–Y3 tests). Full suite 167 files / 1923 passed, 0 failures (baseline 1916; +7). No decrease, no new failures.
+- 4 files edited: `server.ts`, `src/components/Dashboard.tsx`, `src/components/dashboard/McsaTab.tsx`, `src/components/dashboard/dashboardTabs.test.tsx` (≤6 bound). No new npm dependency. No `.env`/secret values read or printed. No commit.
+- Source fixes over test rewrites; no tests deleted or weakened (X1–X9 tests intact, link-count invariant kept at 9). Recharts mocked as established.
+- Honesty doctrine: spectrum bins / trend series / config are stored-only, never synthesized or default-scored; absent → honest empty + verbatim WITHHELD; hover provenance states run id + timestamp + sample dataset; nothing inferred.
