@@ -246,4 +246,22 @@ describe("seedLocalDemo multi-row INSERT integrity (F1 / F4)", () => {
     expect(valueCount).toBe(16);
     expect(columnCount).toBe(countPlaceholders(vibration));
   });
+
+  // --- H9: thermography seed parity ---
+  it("insertMultiTechAnalysisResults: thermography rows carry ::numeric cast on delta_t ($8) and ::text on severity_class ($7)", () => {
+    expect(multiTech).toContain("$${b + 7}::text");
+    expect(multiTech).toContain("$${b + 8}::numeric");
+  });
+
+  it("insertMultiTechAnalysisResults: seeded thermography telemetry carries seed_marker + telemetry_provenance 'sample dataset' (H9 provenance)", () => {
+    expect(SOURCE).toContain("seed_marker: SEED_MARKER");
+    expect(SOURCE).toContain("telemetry_provenance: \"sample dataset\"");
+    expect(SOURCE).toContain('analysisType: "thermography"');
+    expect(SOURCE).toContain("unit: \"ΔT °C\"");
+  });
+
+  it("insertMultiTechAnalysisResults: thermography delta_t column present in INSERT column list (per-inspection series source)", () => {
+    const columnsBlock = extractColumnsBlock(multiTech);
+    expect(columnsBlock).toContain('"delta_t"');
+  });
 });

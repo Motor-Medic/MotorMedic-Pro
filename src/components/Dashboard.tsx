@@ -150,6 +150,57 @@ export type DashboardPayload = {
     dueDate: string | null;
     recommended: boolean;
   }>;
+
+  /** H8/H4: latest stored thermography inspection record. Stored only — never
+   *  inferred. Absent → honest empty card / verbatim "not recorded". */
+  thermographyLatestRun?: {
+    runId: string;
+    assetId: string | null;
+    component: string | null;
+    timestamp: string | null;
+    healthScore: number | null;
+    primaryFault: string | null;
+    deltaT: number | null;
+    referenceTemp: number | null;
+    hotspotTemp: number | null;
+    severityClass: string | null;
+    emissivity: number | null;
+    reflectedApparentTemp: number | null;
+    ambientTemp: number | null;
+    loadPercent: number | null;
+    operatingState: string | null;
+    machineGroup: string | null;
+    supportStiffness: string | null;
+    sensorLabel: string | null;
+    imageUrl: string | null;
+    visualUrl: string | null;
+    roiDeltas: Array<{ label: string; deltaT: number | null }>;
+  };
+  /** H4: stored per-inspection ΔT trend points. Stored only — never synthesized. */
+  thermographyTrendSeries?: Array<{
+    runId: string;
+    assetId: string;
+    timestamp: string | null;
+    deltaT: number | null;
+    hotspotTemp: number | null;
+    referenceTemp: number | null;
+  }>;
+  /** H8: linked thermography work orders joined by asset. Absent → honest empty. */
+  thermographyWorkOrders?: Array<{
+    workOrderId: string;
+    assetId: string;
+    status: string;
+    dueDate: string | null;
+    recommended: boolean;
+  }>;
+  /** H8: thermography sensor / route health strip source. Absent → verbatim "not recorded". */
+  thermographyRouteHealth?: {
+    completedRoutes: number | null;
+    missedRoutes: number | null;
+    measurementPointValidity: string | null;
+    sensorStatus: string | null;
+    gatewayStatus: string | null;
+  };
 };
 
 const CARD = "bg-slate-900/50 border border-white/10 rounded-xl p-6";

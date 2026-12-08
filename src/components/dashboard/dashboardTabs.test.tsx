@@ -32,7 +32,9 @@ import {
   techMeasuredReadings,
   zoneDistributionByMeasured,
   zoneProvenanceLabel,
-  worstMeasuredReading
+  worstMeasuredReading,
+  thermographyHotspotCount,
+  thermographyPeakDeltaT
 } from "../../lib/dashboardSelectors";
 
 function makePayload(overrides: Partial<DashboardPayload> = {}): DashboardPayload {
@@ -1342,5 +1344,281 @@ describe("Pass 12 — Vibration Tab integrity (E1-E4)", () => {
     const motorTrend = motorRow.querySelector("td:last-child");
     expect(motorTrend!.textContent).toContain("not recorded");
     expect(motorRow.querySelector("td:last-child svg polyline")).toBeNull();
+  });
+});
+
+describe("Pass 14A — Thermography tab H2 tech-isolation + H10 standards/empty/click-proof", () => {
+  const fetchMock = vi.fn();
+
+  function jsonResponse(data: unknown): Response {
+    return new Response(JSON.stringify(data), {
+      status: 200,
+      headers: { "content-type": "application/json" }
+    });
+  }
+
+  function renderThermography(payload: DashboardPayload) {
+    fetchMock.mockImplementationOnce(async () => jsonResponse(payload));
+    history.pushState({}, "", "?tab=thermography");
+    return render(
+      <Dashboard
+        companyId={1}
+        onNavigate={() => {}}
+        onStartQuickAnalysis={() => {}}
+        onAddAsset={() => {}}
+        initialData={payload}
+        initialLoading={false}
+      />
+    );
+  }
+
+  beforeEach(() => {
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.startsWith("/api/dashboard")) {
+        return jsonResponse(makePayload());
+      }
+      return jsonResponse({});
+    });
+    vi.stubGlobal("fetch", fetchMock);
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+    history.pushState({}, "", "/");
+  });
+
+  function thermoPayload(): DashboardPayload {
+    return makePayload({
+      demoSeeded: true,
+      assetHealthScores: [
+        {
+          assetId: "a-1",
+          assetName: "Pump-1",
+          healthScore: 82,
+          scoreComponents: "therm 60 deltaT 5.0",
+          criticality: "A"
+        }
+      ],
+      healthZones: { A: 0, B: 0, C: 0, D: 0 },
+      techLanes: [
+        { key: "thermography", name: "Infrared Thermography", unit: "ΔT °C", n: 1, total: 1, worstValue: 60, worstAssetTag: "Pump-1", lastRecorded: "2026-09-01T10:00:00Z", provenance: "manual" }
+      ],
+      recentAnalyses: [
+        { assetId: "a-1", component: "Drive-End Bearing", healthScore: 60, primaryFault: "Loose connection", severity: "MEDIUM", summary: "Hotspot detected", timestamp: "2026-09-01T10:00:00Z", telemetryProvenance: "sample dataset" as any }
+      ]
+    });
+  }
+
+  it("H10: no vibration unit (mm/s RMS) or vibration signature (BPFO/BPFI) renders on the thermography tab", async () => {
+    renderThermography(thermoPayload());
+    await waitFor(() => expect(screen.getByText(/ΔT Criteria Class/)).toBeTruthy());
+    expect(screen.queryByText(/mm\/s RMS/i)).toBeNull();
+    expect(screen.queryByText(/BPFO/i)).toBeNull();
+    expect(screen.queryByText(/BPFI/i)).toBeNull();
+    expect(screen.queryByText(/overall velocity/i)).toBeNull();
+  });
+
+  it("H10: non-demo tenant empty-state integrity — 'not recorded', no seeded rows, no sample dataset chip", async () => {
+    const emptyData = makePayload({
+      demoSeeded: false,
+      techLanes: [],
+      techCoverage: [],
+      assetHealthScores: [
+        { assetId: "a-1", assetName: "Pump-1", healthScore: null, scoreComponents: "", criticality: null }
+      ],
+      healthZones: { A: 0, B: 0, C: 0, D: 0 }
+    });
+    renderThermography(emptyData);
+    await waitFor(() => expect(screen.getByText(/ΔT Criteria Class/)).toBeTruthy());
+    expect(screen.getAllByText(/not recorded/i).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/sample dataset/i)).toBeNull();
+    expect(screen.queryByText(/5\.0/)).toBeNull();
+  });
+
+  it("H10: Open in Trend Analyzer deep-links to the THERMAL tab of Trend Analyzer (?tab=thermography)", async () => {
+    renderThermography(thermoPayload());
+    await waitFor(() => expect(screen.getByText(/ΔT Criteria Class/)).toBeTruthy());
+    const btn = screen.getAllByText(/Open in Trend Analyzer/)[0];
+    fireEvent.click(btn);
+    await waitFor(() => expect(window.location.pathname).toBe("/trend-analyzer"));
+    expect(window.location.search).toBe("?tab=thermography");
+  });
+
+  it("H2: seeded ΔT rows reach worst-assets via scoreComponents deltaT (tech-filtered to thermography)", async () => {
+    renderThermography(thermoPayload());
+    await waitFor(() => expect(screen.getByText(/ΔT Criteria Class/)).toBeTruthy());
+    // The seeded thermography ΔT reading (5.0) must surface as a worst asset.
+    expect(screen.getByText("Pump-1")).toBeTruthy();
+    expect(screen.getByText(/5\.0/)).toBeTruthy();
+    // Worst-assets unit is ΔT °C, never mm/s RMS.
+    expect(screen.queryByText(/mm\/s RMS/i)).toBeNull();
+  });
+});
+
+describe("Pass 14A — H3 thermography hotspot summary selectors (unit)", () => {
+  function thermoPayload(deltaT: number | null): DashboardPayload {
+    return makePayload({
+      assetHealthScores: [
+        {
+          assetId: "a-1",
+          assetName: "Pump-1",
+          healthScore: 82,
+          scoreComponents: deltaT != null ? `therm 60 deltaT ${deltaT}` : "therm 60",
+          criticality: "A"
+        }
+      ],
+      healthZones: { A: 0, B: 0, C: 0, D: 0 },
+      techLanes: [
+        { key: "thermography", name: "Infrared Thermography", unit: "ΔT °C", n: 1, total: 1, worstValue: 60, worstAssetTag: "Pump-1", lastRecorded: "2026-09-01T10:00:00Z", provenance: "manual" }
+      ]
+    });
+  }
+
+  it("thermographyHotspotCount returns the number of assets with a stored ΔT reading", () => {
+    expect(thermographyHotspotCount(thermoPayload(5.0))).toBe(1);
+    expect(thermographyHotspotCount(thermoPayload(null))).toBe(0);
+    expect(thermographyHotspotCount(makePayload())).toBe(0);
+  });
+
+  it("thermographyPeakDeltaT returns the worst stored ΔT and null reference (withheld, never inferred)", () => {
+    const p = thermographyPeakDeltaT(thermoPayload(5.0));
+    expect(p.peakDeltaT).toBe(5);
+    expect(p.referenceDeltaT).toBeNull();
+    const empty = thermographyPeakDeltaT(makePayload());
+    expect(empty.peakDeltaT).toBeNull();
+    expect(empty.referenceDeltaT).toBeNull();
+  });
+});
+
+describe("Pass 14B — H10 thermography standards-label + click-proof + empty-state", () => {
+  const fetchMock = vi.fn();
+
+  function jsonResponse(data: unknown): Response {
+    return new Response(JSON.stringify(data), {
+      status: 200,
+      headers: { "content-type": "application/json" }
+    });
+  }
+
+  function renderThermography(payload: DashboardPayload) {
+    fetchMock.mockImplementationOnce(async () => jsonResponse(payload));
+    history.pushState({}, "", "?tab=thermography");
+    return render(
+      <Dashboard
+        companyId={1}
+        onNavigate={() => {}}
+        onStartQuickAnalysis={() => {}}
+        onAddAsset={() => {}}
+        initialData={payload}
+        initialLoading={false}
+      />
+    );
+  }
+
+  beforeEach(() => {
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.startsWith("/api/dashboard")) {
+        return jsonResponse(makePayload());
+      }
+      return jsonResponse({});
+    });
+    vi.stubGlobal("fetch", fetchMock);
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+    history.pushState({}, "", "/");
+  });
+
+  function thermoPayload(): DashboardPayload {
+    return makePayload({
+      demoSeeded: true,
+      assetHealthScores: [
+        {
+          assetId: "a-1",
+          assetName: "Pump-1",
+          healthScore: 82,
+          scoreComponents: "therm 60 deltaT 5.0",
+          criticality: "A"
+        }
+      ],
+      healthZones: { A: 0, B: 0, C: 0, D: 0 },
+      techLanes: [
+        { key: "thermography", name: "Infrared Thermography", unit: "ΔT °C", n: 1, total: 1, worstValue: 60, worstAssetTag: "Pump-1", lastRecorded: "2026-09-01T10:00:00Z", provenance: "manual" }
+      ],
+      recentAnalyses: [
+        { assetId: "a-1", component: "Drive-End Bearing", healthScore: 60, primaryFault: "Loose connection", severity: "MEDIUM", summary: "Hotspot detected", timestamp: "2026-09-01T10:00:00Z", telemetryProvenance: "sample dataset" as any }
+      ]
+    });
+  }
+
+  it("H10: no 'ISO 20816' string on the thermal tab (thermal criteria class bands only)", async () => {
+    renderThermography(thermoPayload());
+    await waitFor(() => expect(screen.getByText(/ΔT Criteria Class/)).toBeTruthy());
+    expect(screen.queryByText(/ISO 20816/i)).toBeNull();
+    expect(screen.getByText(/ΔT criteria-class distribution/)).toBeTruthy();
+    expect(screen.getAllByText(/Normal/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/Monitor/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/Alarm/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/Danger/).length).toBeGreaterThan(0);
+  });
+
+  it("H10: create work order disabled when no latest thermography run stored", async () => {
+    const emptyData = makePayload({
+      demoSeeded: true,
+      assetHealthScores: [{ assetId: "a-1", assetName: "Pump-1", healthScore: 82, scoreComponents: "therm 60 deltaT 5.0", criticality: "A" }],
+      healthZones: { A: 0, B: 0, C: 0, D: 0 },
+      techLanes: [{ key: "thermography", name: "Infrared Thermography", unit: "ΔT °C", n: 1, total: 1, worstValue: 60, worstAssetTag: "Pump-1", lastRecorded: "2026-09-01T10:00:00Z", provenance: "manual" }]
+    });
+    renderThermography(emptyData);
+    await waitFor(() => expect(screen.getByText(/ΔT Criteria Class/)).toBeTruthy());
+    await waitFor(() => expect(screen.getByText(/Linked Work Orders/)).toBeTruthy());
+    const woBtn = screen.getByText(/Create work order for asset/);
+    expect((woBtn as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("H10: create work order disabled when latest run has no assetId", async () => {
+    const payload = thermoPayload();
+    payload.thermographyLatestRun = {
+      runId: "run-1",
+      assetId: null,
+      component: null,
+      timestamp: "2026-09-01T10:00:00Z",
+      healthScore: 60,
+      primaryFault: "Loose connection",
+      deltaT: 5,
+      referenceTemp: null,
+      hotspotTemp: 75,
+      severityClass: "Class 2",
+      emissivity: null,
+      reflectedApparentTemp: null,
+      ambientTemp: null,
+      loadPercent: null,
+      operatingState: null,
+      machineGroup: null,
+      supportStiffness: null,
+      sensorLabel: null,
+      imageUrl: null,
+      visualUrl: null,
+      roiDeltas: []
+    };
+    renderThermography(payload);
+    await waitFor(() => expect(screen.getByText(/ΔT Criteria Class/)).toBeTruthy());
+    await waitFor(() => expect(screen.getByText(/Linked Work Orders/)).toBeTruthy());
+    const woBtn = screen.getByText(/Create work order for asset/);
+    expect((woBtn as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("H10: Open in Trend Analyzer drill-through deep-links to THERMAL tab (?tab=thermography)", async () => {
+    renderThermography(thermoPayload());
+    await waitFor(() => expect(screen.getByText(/ΔT Criteria Class/)).toBeTruthy());
+    const btn = screen.getAllByText(/Open in Trend Analyzer/)[0];
+    fireEvent.click(btn);
+    await waitFor(() => expect(window.location.pathname).toBe("/trend-analyzer"));
+    expect(window.location.search).toBe("?tab=thermography");
   });
 });

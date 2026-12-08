@@ -9641,6 +9641,15 @@ async function computeAssetHealthScore(
         scores.push(score);
         components.push(`therm ${score}`);
       }
+      // Emit the stored ΔT as a measured scoreComponent so the dashboard's
+      // tech-measured selectors (techMeasuredReadings / worst-assets) register
+      // real thermography ΔT readings instead of treating the tech as empty.
+      // Seeded ΔT rows never reached worst-assets before because scoreComponents
+      // only ever carried `therm <score>` — a selector/field tech-filter mismatch.
+      const deltaT = thermoRes.rows[0].delta_t != null ? Number(thermoRes.rows[0].delta_t) : null;
+      if (Number.isFinite(deltaT)) {
+        components.push(`deltaT ${Math.round(deltaT * 100) / 100}`);
+      }
     }
   } catch (err) {
     console.error("[computeAssetHealthScore] thermography query failed:", err);
@@ -10565,6 +10574,153 @@ app.get("/api/dashboard", async (req, res) => {
       console.error("[dashboard] vibration work orders failed:", err);
     }
 
+    // --- H8/H4: latest thermography inspection run (tenant-scoped) ---
+    type ThermographyLatestRun = {
+      runId: string;
+      assetId: string | null;
+      component: string | null;
+      timestamp: string | null;
+      healthScore: number | null;
+      primaryFault: string | null;
+      deltaT: number | null;
+      referenceTemp: number | null;
+      hotspotTemp: number | null;
+      severityClass: string | null;
+      emissivity: number | null;
+      reflectedApparentTemp: number | null;
+      ambientTemp: number | null;
+      loadPercent: number | null;
+      operatingState: string | null;
+      machineGroup: string | null;
+      supportStiffness: string | null;
+      sensorLabel: string | null;
+      imageUrl: string | null;
+      visualUrl: string | null;
+      roiDeltas: Array<{ label: string; deltaT: number | null }>;
+    };
+    let thermographyLatestRun: ThermographyLatestRun | undefined;
+    try {
+      const latestRes = await pool.query(
+        `SELECT id, asset_id, component, timestamp, health_score, primary_fault,
+                telemetry_data, peaks
+         FROM analysis_results
+         WHERE tenant_id = $1 AND analysis_type = 'thermography'
+         ORDER BY timestamp DESC NULLS LAST, created_at DESC
+         LIMIT 1`,
+        [companyId]
+      );
+      if (latestRes.rows.length > 0) {
+        const row = latestRes.rows[0];
+        const td = row.telemetry_data && typeof row.telemetry_data === "object" ? row.telemetry_data : {};
+        const peaks = Array.isArray(row.peaks) ? row.peaks : [];
+        const peak0 = peaks[0] && typeof peaks[0] === "object" ? peaks[0] : {};
+        const env = td.environmental && typeof td.environmental === "object" ? td.environmental : {};
+        const aiVision = td.ai_vision && typeof td.ai_vision === "object" ? td.ai_vision : {};
+        const radiometric = aiVision.radiometric && typeof aiVision.radiometric === "object" ? aiVision.radiometric : {};
+        const deltaT = peak0.delta_t != null ? Number(peak0.delta_t) : null;
+        const hotspotTemp = peak0.hotspot_temp != null ? Number(peak0.hotspot_temp) : null;
+        const referenceTemp = peak0.reference_temp != null ? Number(peak0.reference_temp) : null;
+        const emissivity = env.emissivity != null ? Number(env.emissivity)
+          : (radiometric.emissivitySetting != null ? Number(radiometric.emissivitySetting) : null);
+        const reflectedApparentTemp = env.reflected_temp != null ? Number(env.reflected_temp)
+          : (radiometric.reflectedTempSetting != null ? Number(radiometric.reflectedTempSetting) : null);
+        const ambientTemp = env.ambient_temp != null ? Number(env.ambient_temp) : null;
+        const loadPercent = peak0.load_percentage != null ? Number(peak0.load_percentage) : null;
+        thermographyLatestRun = {
+          runId: String(row.id),
+          assetId: row.asset_id != null ? String(row.asset_id) : null,
+          component: row.component != null ? String(row.component) : null,
+          timestamp: row.timestamp != null ? new Date(row.timestamp).toISOString() : null,
+          healthScore: row.health_score != null ? Number(row.health_score) : null,
+          primaryFault: row.primary_fault != null ? String(row.primary_fault) : null,
+          deltaT: Number.isFinite(deltaT) ? deltaT : null,
+          referenceTemp: Number.isFinite(referenceTemp) ? referenceTemp : null,
+          hotspotTemp: Number.isFinite(hotspotTemp) ? hotspotTemp : null,
+          severityClass: peak0.severity_class != null ? String(peak0.severity_class) : null,
+          emissivity: Number.isFinite(emissivity) ? emissivity : null,
+          reflectedApparentTemp: Number.isFinite(reflectedApparentTemp) ? reflectedApparentTemp : null,
+          ambientTemp: Number.isFinite(ambientTemp) ? ambientTemp : null,
+          loadPercent: Number.isFinite(loadPercent) ? loadPercent : null,
+          operatingState: td.context?.operatingState ?? null,
+          machineGroup: td.context?.machineGroup ?? null,
+          supportStiffness: td.context?.supportStiffness ?? null,
+          sensorLabel: td.context?.sensorLabel ?? null,
+          imageUrl: td.image_url ?? null,
+          visualUrl: td.visual_url ?? null,
+          roiDeltas: Array.isArray(peak0.roi_deltas) ? peak0.roi_deltas.map((r: any) => ({
+            label: r.label != null ? String(r.label) : "ROI",
+            deltaT: r.delta_t != null ? Number(r.delta_t) : null
+          })) : []
+        };
+      }
+    } catch (err) {
+      console.error("[dashboard] thermography latest run failed:", err);
+    }
+
+    // --- H4: stored per-inspection thermography ΔT trend series (tenant-scoped) ---
+    let thermographyTrendSeries: Array<{
+      runId: string;
+      assetId: string;
+      timestamp: string | null;
+      deltaT: number | null;
+      hotspotTemp: number | null;
+      referenceTemp: number | null;
+    }> | undefined;
+    try {
+      const trendRes = await pool.query(
+        `SELECT id AS run_id, asset_id, timestamp, telemetry_data, peaks
+         FROM analysis_results
+         WHERE tenant_id = $1 AND analysis_type = 'thermography'
+         ORDER BY timestamp ASC NULLS LAST, created_at ASC`,
+        [companyId]
+      );
+      thermographyTrendSeries = trendRes.rows.map((row: any) => {
+        const td = row.telemetry_data && typeof row.telemetry_data === "object" ? row.telemetry_data : {};
+        const peaks = Array.isArray(row.peaks) ? row.peaks : [];
+        const peak0 = peaks[0] && typeof peaks[0] === "object" ? peaks[0] : {};
+        const deltaT = peak0.delta_t != null ? Number(peak0.delta_t) : null;
+        const hotspotTemp = peak0.hotspot_temp != null ? Number(peak0.hotspot_temp) : null;
+        const referenceTemp = peak0.reference_temp != null ? Number(peak0.reference_temp) : null;
+        return {
+          runId: String(row.run_id),
+          assetId: row.asset_id != null ? String(row.asset_id) : "",
+          timestamp: row.timestamp != null ? new Date(row.timestamp).toISOString() : null,
+          deltaT: Number.isFinite(deltaT) ? deltaT : null,
+          hotspotTemp: Number.isFinite(hotspotTemp) ? hotspotTemp : null,
+          referenceTemp: Number.isFinite(referenceTemp) ? referenceTemp : null
+        };
+      });
+    } catch (err) {
+      console.error("[dashboard] thermography trend series failed:", err);
+    }
+
+    // --- H8: linked thermography work orders (tenant-scoped, joined by asset) ---
+    let thermographyWorkOrders: Array<{
+      workOrderId: string;
+      assetId: string;
+      status: string;
+      dueDate: string | null;
+      recommended: boolean;
+    }> | undefined;
+    try {
+      const woRes = await pool.query(
+        `SELECT id AS work_order_id, asset_id, title, status, scheduled_at AS due_date
+         FROM work_orders
+         WHERE tenant_id = $1
+         ORDER BY created_at DESC`,
+        [companyId]
+      );
+      thermographyWorkOrders = woRes.rows.map((row: any) => ({
+        workOrderId: String(row.work_order_id),
+        assetId: row.asset_id != null ? String(row.asset_id) : "",
+        status: String(row.status || "scheduled"),
+        dueDate: row.due_date != null ? new Date(row.due_date).toISOString() : null,
+        recommended: false
+      }));
+    } catch (err) {
+      console.error("[dashboard] thermography work orders failed:", err);
+    }
+
     return res.json({
       plantName,
       assetCount,
@@ -10588,7 +10744,10 @@ app.get("/api/dashboard", async (req, res) => {
       demoSeeded: isDemoSeeded,
       vibrationTrendSeries,
       vibrationLatestRun,
-      vibrationWorkOrders
+      vibrationWorkOrders,
+      thermographyTrendSeries,
+      thermographyLatestRun,
+      thermographyWorkOrders
     });
   } catch (error: any) {
     console.error("❌ GET /api/dashboard failed:", error);

@@ -427,3 +427,30 @@ export function worstMeasuredReading(
     (r.value ?? 0) > (worst.value ?? 0) ? r : worst
   );
 }
+
+/* ---------------------------------------------------------------- */
+/* H3: thermography hotspot summary strip selectors                  */
+/*   Active hotspot count + peak ΔT vs reference, derived ONLY from */
+/*   stored thermography ΔT readings (techMeasuredReadings). A stored */
+/*   reference temperature is not a field on this dashboard payload,  */
+/*   so reference is null ("not recorded"/withheld) — never inferred. */
+/* ---------------------------------------------------------------- */
+
+/** Active hotspot count for thermography: assets carrying a stored ΔT reading. */
+export function thermographyHotspotCount(data: DashboardPayload | null): number {
+  const readings = techMeasuredReadings(data, "thermography");
+  return readings ? readings.length : 0;
+}
+
+/** Peak ΔT vs reference for thermography. Reference ΔT is not a stored field
+    on this dashboard payload, so it is null (withheld verbatim) — never
+    inferred or synthesized. Peak ΔT is the worst stored ΔT reading. */
+export function thermographyPeakDeltaT(data: DashboardPayload | null): {
+  peakDeltaT: number | null;
+  referenceDeltaT: number | null;
+} {
+  const readings = techMeasuredReadings(data, "thermography");
+  if (!readings || readings.length === 0) return { peakDeltaT: null, referenceDeltaT: null };
+  const worst = readings.reduce((w, r) => (r.value ?? 0) > (w.value ?? 0) ? r : w);
+  return { peakDeltaT: worst.value ?? null, referenceDeltaT: null };
+}

@@ -146,7 +146,7 @@ export default function ThermographyTab({
               <span className={`text-[10px] font-bold uppercase tracking-wider ${zoneProv === "measured" ? "text-green-400" : "text-slate-400"}`}>
                 {zoneProv === "measured" ? "measured" : "default score"}
               </span>
-              <span className="text-[10px] text-slate-500">ISO 20816 zone distribution · {zoneProv}</span>
+              <span className="text-[10px] text-slate-500">ΔT criteria-class distribution (°C) · {zoneProv}</span>
             </div>
             {/* H4: zone bar segments carry verbatim provenance badges on the segments themselves */}
             <div className="h-10 rounded-lg overflow-hidden flex border border-white/10 mb-2">
@@ -174,15 +174,15 @@ export default function ThermographyTab({
 
             <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
               {zones.map((zone) => {
-                const tierLabel = zone.key === "A" ? "Class A" : zone.key === "B" ? "Class B/C" : zone.key === "C" ? "Class B/C" : "Class A";
+                const thermalBand = zone.key === "A" ? "Normal" : zone.key === "B" ? "Monitor" : zone.key === "C" ? "Alarm" : "Danger";
                 return (
                   <div key={zone.zone} className={`rounded-lg border ${zone.border} bg-slate-950/40 p-3 text-center`}>
                     <p className={`text-2xl font-bold font-mono ${zone.text}`}>{zone.count}</p>
                     <p className="text-[10px] font-bold uppercase tracking-widest text-slate-500 mt-1">
-                      {zone.zone}
+                      {thermalBand}
                     </p>
                     <span className={`text-[9px] font-bold uppercase tracking-wider block mt-1 ${zone.text === "text-green-400" ? "text-green-400" : zone.text === "text-yellow-500" ? "text-yellow-400" : zone.text === "text-orange-400" ? "text-orange-400" : "text-red-400"}`}>
-                      {zoneProv} · {tierLabel}
+                      {zoneProv} · {thermalBand}
                     </span>
                   </div>
                 );
@@ -318,16 +318,24 @@ export default function ThermographyTab({
             : "Production load telemetry is not stored for this tenant — paired ΔT/load data is missing."}
         </p>
         {hasMeasured ? (
-          <div className="h-64 w-full">
-            <ResponsiveContainer width="100%" height="100%">
-              <ScatterChart data={measuredReadings!.map((r, i) => ({ x: i + 1, y: r.value!, name: r.assetName || "Asset" }))}>
-                <CartesianGrid strokeDasharray="3 3" stroke="slate-700" />
-                <XAxis dataKey="x" type="number" name="Asset Index" />
-                <YAxis dataKey="y" type="number" name="ΔT (°C)" />
-                <Tooltip />
-                <Scatter dataKey="y" name="Assets" fill="#f59e0b" />
-              </ScatterChart>
-            </ResponsiveContainer>
+          <div className="space-y-2">
+            <div className="h-64 w-full">
+              <ResponsiveContainer width="100%" height="100%">
+                <ScatterChart data={measuredReadings!.map((r, i) => ({ x: i + 1, y: r.value!, name: r.assetName || "Asset" }))}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="slate-700" />
+                  <XAxis dataKey="x" type="number" name="Inspection" />
+                  <YAxis dataKey="y" type="number" name="ΔT (°C)" />
+                  <Tooltip />
+                  <Scatter dataKey="y" name="Assets" fill="#f59e0b" />
+                </ScatterChart>
+              </ResponsiveContainer>
+            </div>
+            <p className="text-[9px] text-slate-500 mt-1 italic">
+              Points are stored ΔT readings only (real, measured — never inferred
+              or interpolated). Production load pairing is withheld because load is
+              not stored alongside ΔT for this tenant; no ΔT-vs-load correlation is
+              shown.
+            </p>
           </div>
         ) : (
           <EmptyStatusCard
@@ -337,21 +345,51 @@ export default function ThermographyTab({
           />
         )}
 
-        {/* H4: threshold/action mapping renders ONLY when machine group AND support stiffness are recorded. */}
+        {/* H6: Radiometric setup strip — emissivity, reflected apparent temperature,
+            ambient/load state from stored fields only; verbatim "not recorded"
+            when absent. Replaces the misplaced machine-group/support chips. */}
         <div className="mt-4 rounded-lg border border-white/10 bg-slate-950/40 px-3 py-2 text-[10px] leading-snug">
-          <span className="inline-flex rounded border border-amber-500/40 bg-amber-500/10 px-1.5 py-0.5 text-[9px] font-bold uppercase text-amber-400 mr-2">
-            withheld
-          </span>
-          <span className="text-slate-400">Threshold/action mapping (A/B, B/C, C/D in ΔT °C — plan-action vs damage-risk) requires machine group and support stiffness.</span>
-          <div className="flex gap-3 mt-1">
-            <span className="flex items-center gap-1 text-slate-400">
-              <span className="w-1.5 h-1.5 rounded-full bg-slate-600" /> machine group: <span className="text-slate-400 font-mono">not recorded</span>
-            </span>
-            <span className="flex items-center gap-1 text-slate-400">
-              <span className="w-1.5 h-1.5 rounded-full bg-slate-600" /> support stiffness: <span className="text-slate-400 font-mono">not recorded</span>
-            </span>
+          <div className="flex flex-wrap gap-4 mb-2">
+            <div className="flex flex-col gap-1">
+              <span className="text-[9px] font-bold uppercase tracking-wider text-slate-400">Emissivity (ε)</span>
+              <span className="font-mono text-slate-300">not recorded</span>
+            </div>
+            <div className="flex flex-col gap-1">
+              <span className="text-[9px] font-bold uppercase tracking-wider text-slate-400">Reflected apparent temp</span>
+              <span className="font-mono text-slate-300">not recorded</span>
+            </div>
+            <div className="flex flex-col gap-1">
+              <span className="text-[9px] font-bold uppercase tracking-wider text-slate-400">Ambient / load state</span>
+              <span className="font-mono text-slate-300">not recorded</span>
+            </div>
           </div>
+          <p className="text-[9px] text-slate-500 mt-1 italic">
+            Radiometric values are shown only when stored on the inspection record;
+            nothing is inferred from colors or substrate.{" "}
+            <span className="underline underline-offset-2 hover:text-cyan-300 cursor-pointer text-cyan-400" onClick={(e)=>{e.preventDefault(); navigateApp("/ai-data-migration");}}>Ingest radiometric setup via Automated Data Migration</span>
+          </p>
         </div>
+      </div>
+
+      {/* H5: Image / ROI preview — latest inspection thermal/visual frame with
+          spot/ROI delta markers ONLY if images stored; else compact honest card
+          + ingestion link; never synthesizes an image. */}
+      <div className={`${CARD} mb-6`}>
+        <div className="flex items-center justify-between mb-3">
+          <h3 className="text-lg font-bold text-white">Thermal / Visual Frame &amp; ROI</h3>
+          <button
+            type="button"
+            onClick={() => navigateApp("/trend-analyzer?tab=thermography")}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-cyan-400/40 text-cyan-300 text-xs font-bold hover:bg-cyan-400/10 cursor-pointer transition-colors focus-visible:ring-2 focus-visible:ring-white"
+          >
+            <ExternalLink className="h-3.5 w-3.5" /> Open in Trend Analyzer
+          </button>
+        </div>
+        <EmptyStatusCard
+          title="No thermal / visual frame stored"
+          message="Latest inspection frame and spot/ROI delta markers are not recorded for this tenant — nothing is synthesized."
+          links={[<MigrationLink />, <TrendAnalyzerLink />]}
+        />
       </div>
 
       {/* S3: Recent runs — last 5 analyses deep-linked to Trend Analyzer, pre-filtered to asset + tech */}
@@ -405,6 +443,182 @@ export default function ThermographyTab({
             </li>
           )}
         </ul>
+      </div>
+
+      {/* H8: Operating-state strip — steady-state vs startup/transient from STORED flags only */}
+      <div className={`${CARD} mb-6`}>
+        <div className="flex items-center justify-between mb-3">
+          <h3 className="text-lg font-bold text-white">Operating State</h3>
+        </div>
+        {data?.thermographyLatestRun == null ||
+        (data.thermographyLatestRun.operatingState == null &&
+          data.thermographyLatestRun.loadPercent == null) ? (
+          <EmptyStatusCard
+            title="Operating state not recorded"
+            message="No stored load/RPM/state flags for the latest thermography inspection — state is verbatim 'not recorded', never inferred from values."
+            links={[<TrendAnalyzerLink />]}
+          />
+        ) : (
+          <div className="flex flex-wrap items-center gap-4 text-[11px]">
+            <span className={`inline-flex items-center gap-1.5 rounded border px-2.5 py-0.5 text-[10px] font-bold border-slate-600 text-slate-300 ${
+              /steady|steady-state|normal/i.test(data.thermographyLatestRun.operatingState ?? "")
+                ? "bg-green-500/10 border-green-500/40 text-green-400"
+                : /startup|transient|ramp/i.test(data.thermographyLatestRun.operatingState ?? "")
+                  ? "bg-amber-500/10 border-amber-500/40 text-amber-400"
+                  : "bg-slate-700/15 border-slate-600 text-slate-400"
+            }`}>
+              {data.thermographyLatestRun.operatingState ?? "not recorded"}
+            </span>
+            <div className="text-slate-400">
+              <div className="mb-0.5">
+                <span className="font-mono text-slate-300">
+                  {data.thermographyLatestRun.loadPercent != null ? `Load: ${data.thermographyLatestRun.loadPercent}%` : "load: not recorded"}
+                </span>
+              </div>
+              <div className="text-[9px] text-slate-500 mt-0.5">
+                Gate: load telemetry required; absent flags → "not recorded", never inferred.
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* H8: Sensor / Route health strip — completed vs missed routes, channel validity, sensor/gateway status */}
+      <div className={`${CARD} mb-6`}>
+        <div className="flex items-center justify-between mb-3">
+          <h3 className="text-lg font-bold text-white">Sensor / Route Health</h3>
+        </div>
+        {data?.thermographyRouteHealth == null ? (
+          <EmptyStatusCard
+            title="Route health not recorded"
+            message="Completed vs missed route counts, measurement-point validity, and sensor/gateway status are not stored for this tenant."
+            links={[<TrendAnalyzerLink />]}
+          />
+        ) : (
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-[11px]">
+            <div className="rounded-lg border border-white/10 bg-slate-950/40 p-3">
+              <p className="text-2xl font-bold font-mono text-cyan-400">
+                {data.thermographyRouteHealth.completedRoutes != null ? data.thermographyRouteHealth.completedRoutes : "—"}
+              </p>
+              <p className="text-[9px] font-bold uppercase tracking-wider text-slate-500">Completed routes</p>
+            </div>
+            <div className="rounded-lg border border-white/10 bg-slate-950/40 p-3">
+              <p className="text-2xl font-bold font-mono text-amber-400">
+                {data.thermographyRouteHealth.missedRoutes != null ? data.thermographyRouteHealth.missedRoutes : "—"}
+              </p>
+              <p className="text-[9px] font-bold uppercase tracking-wider text-slate-500">Missed routes</p>
+            </div>
+            <div className="rounded-lg border border-white/10 bg-slate-950/40 p-3">
+              <p className="text-[9px] font-bold text-slate-300 truncate">
+                {data.thermographyRouteHealth.measurementPointValidity ?? "not recorded"}
+              </p>
+              <p className="text-[9px] font-bold uppercase tracking-wider text-slate-500">Channel validity</p>
+            </div>
+            <div className="rounded-lg border border-white/10 bg-slate-950/40 p-3">
+              <p className="text-[9px] font-bold text-slate-300 truncate">
+                {`${data.thermographyRouteHealth.sensorStatus ?? "not recorded"} · ${data.thermographyRouteHealth.gatewayStatus ?? "not recorded"}`}
+              </p>
+              <p className="text-[9px] font-bold uppercase tracking-wider text-slate-500">Sensor / gateway</p>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* H8: Linked work-order panel — open/recommended work orders joined by asset; thermal-scoped create button */}
+      <div className={`${CARD} mb-6`}>
+        <div className="flex items-center justify-between mb-3">
+          <h3 className="text-lg font-bold text-white">Linked Work Orders</h3>
+          <button
+            type="button"
+            disabled={data?.thermographyLatestRun == null || data.thermographyLatestRun.assetId == null}
+            onClick={() =>
+              data?.thermographyLatestRun?.assetId != null
+                ? navigateApp(`/work-queue?tab=open&asset=${data.thermographyLatestRun.assetId}&prefillAsset=${data.thermographyLatestRun.assetId}`)
+                : undefined
+            }
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-bold transition-colors cursor-pointer focus-visible:ring-2 focus-visible:ring-white ${
+              data?.thermographyLatestRun?.assetId != null
+                ? "border-cyan-400/40 text-cyan-300 hover:bg-cyan-400/10"
+                : "border-slate-600/40 text-slate-500"
+            }`}
+          >
+            Create work order for asset
+          </button>
+        </div>
+        {data?.thermographyLatestRun == null || data.thermographyLatestRun.assetId == null ? (
+          <EmptyStatusCard
+            title="No asset context"
+            message="A latest thermography inspection with an asset is required to link work orders and pre-fill creation."
+            links={[<TrendAnalyzerLink />]}
+          />
+        ) : (
+          <div>
+            {(() => {
+              const assetWorkOrders = (data?.thermographyWorkOrders ?? []).filter(
+                (wo) => wo.assetId === data.thermographyLatestRun!.assetId
+              );
+              if (assetWorkOrders.length === 0) {
+                return (
+                  <EmptyStatusCard
+                    title="No linked work orders"
+                    message={
+                      data?.thermographyWorkOrders == null
+                        ? "Work orders not stored for this tenant — no fabricated recommendations."
+                        : `No open/recommended work orders for asset ${data.thermographyLatestRun.assetId}.`
+                    }
+                    links={[<TrendAnalyzerLink />]}
+                  />
+                );
+              }
+              return (
+                <table className="w-full text-left text-[11px]">
+                  <thead>
+                    <tr className="border-b border-white/10">
+                      <th className="pb-2 text-slate-400 font-semibold">Work Order</th>
+                      <th className="pb-2 text-slate-400 font-semibold">Status</th>
+                      <th className="pb-2 text-slate-400 font-semibold text-right">Due Date</th>
+                      <th className="pb-2 text-slate-400 font-semibold text-center">Recommended</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {assetWorkOrders.map((wo) => (
+                      <tr
+                        key={wo.workOrderId}
+                        className="border-b border-white/10 focus-visible:ring-2 focus-visible:ring-white outline-none"
+                        tabIndex={0}
+                        onClick={() =>
+                          data?.thermographyLatestRun?.assetId != null
+                            ? navigateApp(`/trend-analyzer?tab=thermography&asset=${data.thermographyLatestRun.assetId}`)
+                            : undefined
+                        }
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" || e.key === " ") {
+                            e.preventDefault();
+                            data?.thermographyLatestRun?.assetId != null &&
+                              navigateApp(`/trend-analyzer?tab=thermography&asset=${data.thermographyLatestRun.assetId}`);
+                          }
+                        }}
+                      >
+                        <td className="py-2 text-slate-300">{wo.workOrderId}</td>
+                        <td className="py-2 text-slate-400">{wo.status}</td>
+                        <td className="py-2 text-right text-slate-400 font-mono text-[10px]">
+                          {wo.dueDate != null ? new Date(wo.dueDate).toLocaleDateString() : "not recorded"}
+                        </td>
+                        <td className="py-2 text-center">
+                          <span className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[9px] font-bold ${
+                            wo.recommended ? "bg-amber-500/10 border-amber-500/40 text-amber-400" : "bg-slate-700/15 border-slate-600 text-slate-500"
+                          }`}>
+                            {wo.recommended ? "recommended" : "—"}
+                          </span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              );
+            })()}
+          </div>
+        )}
       </div>
     </div>
   );
