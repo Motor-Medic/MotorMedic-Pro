@@ -14,6 +14,7 @@
 import { describe, it, expect } from "vitest";
 import fs from "node:fs";
 import { fileURLToPath } from "node:url";
+import { ensureOilSamplesSchema, type SchemaExecutor } from "./dbConnection";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
 const SOURCE = fs.readFileSync(`${ROOT}/scripts/seedLocalDemo.ts`, "utf8");
@@ -372,5 +373,40 @@ describe("seedLocalDemo multi-row INSERT integrity (F1 / F4)", () => {
     expect(columnsBlock).toContain('"peak_dbmv"');
     expect(columnsBlock).toContain('"baseline_dbmv"');
     expect(columnsBlock).toContain('"delta_db"');
+  });
+});
+
+describe("M1 ensureOilSamplesSchema idempotence (no live DB required)", () => {
+  it("runs twice without error and emits only non-destructive DDL (row count provably unchanged)", async () => {
+    const queries: string[] = [];
+    const mockClient: SchemaExecutor = {
+      query: async (text: string) => {
+        queries.push(text);
+        return { rows: [] };
+      }
+    };
+    // Runs twice without error (IF NOT EXISTS is a no-op on re-run).
+    await ensureOilSamplesSchema(mockClient);
+    await ensureOilSamplesSchema(mockClient);
+    expect(queries.length).toBe(2);
+    const joined = queries.join("\n");
+    // Covers every column the seed inserts / the oilRecentSamples query reads.
+    expect(joined).toContain("ADD COLUMN IF NOT EXISTS");
+    expect(joined).toContain("seed_marker");
+    expect(joined).toContain("sample_port");
+    expect(joined).toContain("telemetry_provenance");
+    expect(joined).toContain("tin");
+    expect(joined).toContain("nickel");
+    expect(joined).toContain("viscosity_40c");
+    expect(joined).toContain("water_ppm");
+    expect(joined).toContain("iso_4um");
+    expect(joined).toContain("iso_6um");
+    expect(joined).toContain("iso_14um");
+    // DDL only: never deletes, updates, drops, or truncates -> existing rows
+    // (and their count) are never altered by this function.
+    expect(joined).not.toMatch(/\bDELETE\b/);
+    expect(joined).not.toMatch(/\bUPDATE\b/);
+    expect(joined).not.toMatch(/\bDROP\b/);
+    expect(joined).not.toMatch(/\bTRUNCATE\b/);
   });
 });

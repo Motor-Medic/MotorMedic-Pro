@@ -125,7 +125,8 @@ import {
 import { connectWithRetry } from "./src/lib/db";
 import {
   buildPoolConfig,
-  resolveBootTlsMode
+  resolveBootTlsMode,
+  ensureOilSamplesSchema
 } from "./src/lib/dbConnection";
 import {
   SYSTEM_ROUTE_NAME,
@@ -19298,6 +19299,10 @@ async function initializeDatabase() {
         ADD COLUMN IF NOT EXISTS seed_marker TEXT NULL,
         ADD COLUMN IF NOT EXISTS telemetry_provenance TEXT NULL;
     `);
+    // Pass 26 / M1-M2: run the shared idempotent oil_samples schema repair at
+    // boot so production and self-hosted databases migrate automatically even
+    // when the seed path was never executed against them.
+    await ensureOilSamplesSchema(pool);
 
     // -------------------------------------------------------------------------
     // migrations/013 — custom CMMS templates. The BARE table is created

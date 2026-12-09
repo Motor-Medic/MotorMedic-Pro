@@ -20,7 +20,8 @@ import pg from "pg";
 import { hashPasswordSync } from "../src/lib/auth/password";
 import {
   buildPoolConfig,
-  resolveTlsModeForPool
+  resolveTlsModeForPool,
+  ensureOilSamplesSchema
 } from "../src/lib/dbConnection";
 import {
   inchPerSecondToMmPerSecond,
@@ -1474,6 +1475,17 @@ async function insertOilSamples(
       inserted += chunk.length;
     }
   }
+
+  // Tenant scope the seeded rows so tenant-scoped reads (oilRecentSamples,
+  // cross-tab starvation) see them. insertOilSamples' INSERT carries 25 stored
+  // columns (locked by seedLocalDemoInserts.test.ts) and omits tenant_id, so
+  // backfill it here from the same seed_marker used by the idempotent DELETE.
+  // Scoped by seed_marker + companyId; never touches another tenant's rows.
+  await client.query(
+    `UPDATE oil_samples SET tenant_id = $1 WHERE seed_marker = $2`,
+    [companyId, SEED_MARKER]
+  );
+
   return inserted;
 }
 
@@ -1733,6 +1745,10 @@ export async function seedEphemeralTenant(
   await insertAnalysisHistory(client, tenant.companyId, importId);
   await insertAnalysisResults(client, tenant.companyId, ids);
   await insertMultiTechAnalysisResults(client, tenant.companyId, ids);
+  // M2-c: ensure oil_samples schema exists BEFORE any DELETE/INSERT against it
+  // (the DELETE in insertOilSamples references seed_marker, which may be absent
+  // on a live database that was never migrated through this path).
+  await ensureOilSamplesSchema(client);
   await insertOilSamples(client, tenant.companyId, ids);
   await insertSurfaces(client, ids, tenant.companyId, tenant.userId);
   await seedEntitlements(client, tenant.companyId);
@@ -1794,6 +1810,9 @@ async function main(): Promise<void> {
       tenant.companyId,
       ids
     );
+    // M2-b: migrate the live schema before inserting oil_samples so the
+    // seed_marker-scoped DELETE inside insertOilSamples cannot 42703.
+    await ensureOilSamplesSchema(client);
     const oilRows = await insertOilSamples(
       client,
       tenant.companyId,

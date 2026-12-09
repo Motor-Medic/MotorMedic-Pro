@@ -148,4 +148,11 @@ describe("DEP-2 boot order in server.ts — source-level wiring", () => {
     expect(guardStart).toBeGreaterThan(-1);
     expect(guardEnd).toBeGreaterThan(tryIdx);
   });
+
+  it("initializeDatabase calls ensureOilSamplesSchema (oil_samples boot migration runs automatically)", () => {
+    const initIdx = serverSource.indexOf("async function initializeDatabase");
+    expect(initIdx).toBeGreaterThan(-1);
+    const initSlice = serverSource.slice(initIdx, initIdx + 200000);
+    expect(initSlice).toContain("await ensureOilSamplesSchema(pool)");
+  });
 });

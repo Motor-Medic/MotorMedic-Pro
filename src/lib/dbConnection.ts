@@ -333,3 +333,61 @@ export function resolveTlsModeForPool(
   }
   return currentTlsMode ?? resolveTlsModeFromEnv(env) ?? "verify-full";
 }
+
+/** Minimal client shape accepted by ensureOilSamplesSchema: a real pg Pool /
+ *  PoolClient, or a test mock that records `query` calls and never mutates data. */
+export type SchemaExecutor = {
+  query: (text: string, values?: unknown[]) => Promise<{ rows: unknown[] }>;
+};
+
+/**
+ * M1 / Pass 26 — idempotent schema parity for `oil_samples`.
+ *
+ * Adds (only) any column referenced by `insertOilSamples` / `oilRecentSamples`
+ * that is missing from the live table. DDL only: never deletes, updates, or
+ * truncates data; never alters existing rows. Safe to re-run on every server
+ * boot and before every seed (ADD COLUMN IF NOT EXISTS is a no-op when the
+ * column already exists).
+ *
+ * The 25 columns mirror `insertOilSamples` (scripts/seedLocalDemo.ts:1401-1427)
+ * and the `oilRecentSamples` query (server.ts:10556-10562), with types matching
+ * the insert casts.
+ *
+ * Root cause (Pass 25 -> Pass 26): the Pass-22 ADD COLUMN IF NOT EXISTS step
+ * for sample_port / seed_marker / telemetry_provenance ran inside
+ * seedEphemeralTenant and main(), but the LIVE database was never migrated
+ * through that path, so those columns were absent and inserts raised
+ * Postgres 42703 "column seed_marker does not exist".
+ */
+export async function ensureOilSamplesSchema(
+  client: SchemaExecutor
+): Promise<void> {
+  await client.query(`
+    ALTER TABLE oil_samples
+      ADD COLUMN IF NOT EXISTS oil_analysis_id UUID,
+      ADD COLUMN IF NOT EXISTS sample_date DATE,
+      ADD COLUMN IF NOT EXISTS operating_hours INTEGER,
+      ADD COLUMN IF NOT EXISTS iron DECIMAL(10, 2),
+      ADD COLUMN IF NOT EXISTS copper DECIMAL(10, 2),
+      ADD COLUMN IF NOT EXISTS chromium DECIMAL(10, 2),
+      ADD COLUMN IF NOT EXISTS lead DECIMAL(10, 2),
+      ADD COLUMN IF NOT EXISTS aluminum DECIMAL(10, 2),
+      ADD COLUMN IF NOT EXISTS silicon DECIMAL(10, 2),
+      ADD COLUMN IF NOT EXISTS tin DECIMAL(10, 2),
+      ADD COLUMN IF NOT EXISTS nickel DECIMAL(10, 2),
+      ADD COLUMN IF NOT EXISTS iron_alarm_limit DECIMAL(10, 2),
+      ADD COLUMN IF NOT EXISTS copper_alarm_limit DECIMAL(10, 2),
+      ADD COLUMN IF NOT EXISTS chromium_alarm_limit DECIMAL(10, 2),
+      ADD COLUMN IF NOT EXISTS lead_alarm_limit DECIMAL(10, 2),
+      ADD COLUMN IF NOT EXISTS aluminum_alarm_limit DECIMAL(10, 2),
+      ADD COLUMN IF NOT EXISTS silicon_alarm_limit DECIMAL(10, 2),
+      ADD COLUMN IF NOT EXISTS viscosity_40c DECIMAL(10, 2),
+      ADD COLUMN IF NOT EXISTS water_ppm DECIMAL(10, 2),
+      ADD COLUMN IF NOT EXISTS iso_4um INTEGER,
+      ADD COLUMN IF NOT EXISTS iso_6um INTEGER,
+      ADD COLUMN IF NOT EXISTS iso_14um INTEGER,
+      ADD COLUMN IF NOT EXISTS sample_port TEXT,
+      ADD COLUMN IF NOT EXISTS seed_marker TEXT,
+      ADD COLUMN IF NOT EXISTS telemetry_provenance TEXT;
+  `);
+}

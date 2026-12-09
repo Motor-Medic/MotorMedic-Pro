@@ -2746,6 +2746,7 @@ describe("Pass 21 Z4/Z5 — live end-to-end (dev only, DATABASE_URL)", () => {
         }
         client.release();
         await pool.end();
+        cleanup();
       }
     }
   );
