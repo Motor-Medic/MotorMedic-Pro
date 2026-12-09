@@ -170,6 +170,74 @@ describe("Dashboard tab wiring (Pass 3B)", () => {
     await waitFor(() => expect(screen.getByText(/Fleet Health Score/)).toBeTruthy());
   });
 
+  // R4: the header (plant name + sample-dataset chip + class filter row + scope
+  // caption) renders whenever tenant context exists, EVEN on an empty tenant
+  // (zero assets / no scored components) — honest empty captions, never hidden.
+  it("R4: header renders on an empty tenant (zero assets, no scored components)", async () => {
+    const emptyData = makePayload({
+      plantName: null,
+      assetCount: 0,
+      assetHealthScores: [],
+      fleetAggregates: {
+        totalAssets: 0,
+        criticalCount: 0,
+        warningCount: 0,
+        healthyCount: 0,
+        avgHealthIndex: null,
+        assetsWithScoresCount: 0
+      }
+    });
+    fetchMock.mockImplementationOnce(async () =>
+      new Response(JSON.stringify(emptyData), { status: 200, headers: { "content-type": "application/json" } })
+    );
+    history.pushState({}, "", "?tab=vibration");
+    render(
+      <Dashboard
+        companyId={1}
+        onNavigate={() => {}}
+        onStartQuickAnalysis={() => {}}
+        onAddAsset={() => {}}
+        initialData={emptyData}
+        initialLoading={false}
+      />
+    );
+    // Row 0 renders an honest empty caption instead of vanishing.
+    await waitFor(() => expect(screen.getByText(/No plant name recorded/)).toBeTruthy());
+    // Class filter row present (filters nothing honestly on an empty tenant).
+    expect(screen.getByText("All Assets")).toBeTruthy();
+    expect(screen.getByText("Class A (Critical)")).toBeTruthy();
+    expect(screen.getByText("Class B/C")).toBeTruthy();
+    // Scope caption present for the active tab.
+    expect(screen.getByText(/Scope: filters/)).toBeTruthy();
+  });
+
+  it("R4: header renders plant name + sample dataset chip on a demo-seeded empty tenant", async () => {
+    const emptyDemo = makePayload({
+      plantName: "North River Plant",
+      demoSeeded: true,
+      assetCount: 0,
+      assetHealthScores: []
+    });
+    fetchMock.mockImplementationOnce(async () =>
+      new Response(JSON.stringify(emptyDemo), { status: 200, headers: { "content-type": "application/json" } })
+    );
+    history.pushState({}, "", "?tab=overview");
+    render(
+      <Dashboard
+        companyId={1}
+        onNavigate={() => {}}
+        onStartQuickAnalysis={() => {}}
+        onAddAsset={() => {}}
+        initialData={emptyDemo}
+        initialLoading={false}
+      />
+    );
+    await waitFor(() => expect(screen.getByText("North River Plant")).toBeTruthy());
+    expect(screen.getByText(/sample dataset/)).toBeTruthy();
+    expect(screen.getByText("All Assets")).toBeTruthy();
+    expect(screen.getByText(/Scope:/)).toBeTruthy();
+  });
+
   it("propagates the asset class filter to every tab (shared filter state)", async () => {
     renderDashboardWithTab("overview", makePayload());
     await waitFor(() => expect(screen.getByText(/All Assets/)).toBeTruthy());
@@ -235,6 +303,104 @@ describe("Dashboard tab wiring (Pass 3B)", () => {
     expect(screen.queryAllByText(/not recorded/).length).toBeGreaterThanOrEqual(1);
     expect(screen.queryAllByText(/100%/).length).toBe(0);
     expect(screen.queryAllByText(/\d+% · \d+ \/ \d+ assets/).length).toBe(0);
+  });
+});
+
+describe("R5 — measured payload render (jsdom): TierDistribution measured encoding + per-tech recent lists", () => {
+  const fetchMock = vi.fn();
+  function jsonResponse(data: unknown): Response {
+    return new Response(JSON.stringify(data), { status: 200, headers: { "content-type": "application/json" } });
+  }
+  beforeEach(() => {
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.startsWith("/api/dashboard")) return jsonResponse(measuredPayloadR5());
+      return jsonResponse({});
+    });
+    vi.stubGlobal("fetch", fetchMock);
+  });
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+    history.pushState({}, "", "/");
+  });
+
+  function measuredPayloadR5(): DashboardPayload {
+    return {
+      ...makePayload(),
+      demoSeeded: true,
+      plantName: "North River Plant",
+      assetCount: 7,
+      healthZones: { A: 4, B: 2, C: 1, D: 2 },
+      assetHealthScores: [
+        { assetId: "646", assetName: "Cooling Water Pump P-101A", healthScore: 62, scoreComponents: "overall 3.5 mm/s RMS + deltaT 18 ΔT °C + peakDbuV 52 dBµV + sidebandDb 28 sideband dB + wearPpm 85 wear ppm", criticality: "Critical" },
+        { assetId: "647", assetName: "Cooling Water Pump P-101B", healthScore: 88, scoreComponents: "overall 0.8 mm/s RMS + deltaT 6 ΔT °C + peakDbuV 38 dBµV + sidebandDb 9 sideband dB + wearPpm 22 wear ppm", criticality: "High" },
+        { assetId: "648", assetName: "Induced Draft Fan M-201A", healthScore: 74, scoreComponents: "overall 1.4 mm/s RMS + deltaT 11 ΔT °C + peakDbuV 44 dBµV + sidebandDb 15 sideband dB + wearPpm 48 wear ppm", criticality: "High" },
+        { assetId: "649", assetName: "Gearbox G-301", healthScore: 92, scoreComponents: "overall 0.6 mm/s RMS + deltaT 4 ΔT °C + peakDbuV 35 dBµV + sidebandDb 6 sideband dB + wearPpm 15 wear ppm", criticality: "Medium" }
+      ],
+      techLanes: [
+        { key: "vibration", name: "Vibration Analysis", unit: "mm/s RMS", n: 4, total: 7, worstValue: 62, worstAssetTag: "646", lastRecorded: "2026-12-09T10:00:00Z", provenance: "sample dataset" as any },
+        { key: "thermography", name: "Infrared Thermography", unit: "ΔT °C", n: 4, total: 7, worstValue: 74, worstAssetTag: "648", lastRecorded: "2026-12-09T10:00:00Z", provenance: "sample dataset" as any },
+        { key: "ultrasound", name: "Ultrasound", unit: "dBµV", n: 4, total: 7, worstValue: 62, worstAssetTag: "646", lastRecorded: "2026-12-09T10:00:00Z", provenance: "sample dataset" as any },
+        { key: "mca", name: "Motor Current (MCA)", unit: "sideband dB", n: 4, total: 7, worstValue: 62, worstAssetTag: "646", lastRecorded: "2026-12-09T10:00:00Z", provenance: "sample dataset" as any },
+        { key: "oil", name: "Oil / Lubrication Analysis", unit: "wear ppm", n: 4, total: 7, worstValue: 85, worstAssetTag: "646", lastRecorded: "2026-12-09T10:00:00Z", provenance: "sample dataset" as any }
+      ],
+      recentAnalyses: [
+        { assetId: "646", component: "Drive-End Bearing", healthScore: 62, primaryFault: "Outer-race bearing defect (BPFO)", severity: "HIGH", summary: "Zone D - overall 3.5 mm/s RMS; Outer-race bearing defect (BPFO).", timestamp: new Date().toISOString(), telemetryProvenance: "sample dataset" as any, analysis_type: "vibration" },
+        { assetId: "648", component: "Drive-End Bearing", healthScore: 74, primaryFault: "Hotspot", severity: "HIGH", summary: "Zone C - deltaT 18 ΔT °C; Hotspot.", timestamp: new Date(Date.now() - 2 * 3600 * 1000).toISOString(), telemetryProvenance: "sample dataset" as any, analysis_type: "thermography" },
+        { assetId: "646", component: "Drive-End Bearing", healthScore: 62, primaryFault: "Compressed-air / gas leak", severity: "HIGH", summary: "Zone C - peakDbuV 52 dBµV; Compressed-air / gas leak.", timestamp: new Date(Date.now() - 3 * 3600 * 1000).toISOString(), telemetryProvenance: "sample dataset" as any, analysis_type: "ultrasound" },
+        { assetId: "646", component: "Drive-End Bearing", healthScore: 62, primaryFault: "Rotor bar degradation", severity: "HIGH", summary: "Zone C - sidebandDb 28 sideband dB; Rotor bar degradation.", timestamp: new Date(Date.now() - 4 * 3600 * 1000).toISOString(), telemetryProvenance: "sample dataset" as any, analysis_type: "mca" }
+      ]
+    };
+  }
+
+  const tabHeader: Record<string, RegExp> = {
+    vibration: /Recent Vibration Runs/,
+    thermography: /Recent Thermal Runs/,
+    ultrasound: /Recent Ultrasound Runs/,
+    mcsa: /Recent MCA Runs/,
+    oil: /Recent Oil Samples/
+  };
+
+  for (const tab of ["vibration", "thermography", "ultrasound", "mcsa", "oil"]) {
+    it(`R5: ${tab} tab renders its populated recent list from measured payload`, async () => {
+      history.pushState({}, "", `?tab=${tab}`);
+      render(
+        <Dashboard
+          companyId={1}
+          onNavigate={() => {}}
+          onStartQuickAnalysis={() => {}}
+          onAddAsset={() => {}}
+          initialData={measuredPayloadR5()}
+          initialLoading={false}
+        />
+      );
+      await waitFor(() => expect(screen.getByText(tabHeader[tab])).toBeTruthy());
+      cleanup();
+    });
+  }
+
+  it("R5: vibration tab renders measured zones + populated worst-assets; TierDistribution solid/nonzero, not WITHHELD-empty", async () => {
+    history.pushState({}, "", "?tab=vibration");
+    render(
+      <Dashboard
+        companyId={1}
+        onNavigate={() => {}}
+        onStartQuickAnalysis={() => {}}
+        onAddAsset={() => {}}
+        initialData={measuredPayloadR5()}
+        initialLoading={false}
+      />
+    );
+    await waitFor(() => expect(screen.getByText(/Recent Vibration Runs/)).toBeTruthy());
+    // Measured zone distribution renders (not the default-score empty card).
+    expect(screen.getAllByText(/Zone [A-D]/).length).toBeGreaterThan(0);
+    // TierDistribution provenance chip is MEASURED (measured encoding preserved).
+    expect(screen.getByText(/MEASURED/)).toBeTruthy();
+    // NOT the withheld-empty strip.
+    expect(screen.queryByText(/WITHHELD — no scored samples/)).toBeNull();
+    // Populated worst-assets table rows (measured worst-assets, not empty).
+    expect(screen.getAllByText(/Cooling Water Pump P-101A|Induced Draft Fan M-201A|Gearbox G-301/).length).toBeGreaterThan(0);
   });
 });
 
@@ -3239,6 +3405,129 @@ describe("Pass 22A — OilTab tech isolation + seed parity + data tests (O1/O7/O
       } finally {
         if (companyId && importId) {
           await clearEphemeralTenant(client, companyId, importId).catch(() => undefined);
+        }
+        client.release();
+        await pool.end();
+      }
+    }
+  );
+});
+
+describe("Pass 27A — demo tenant isolation regression (live, DATABASE_URL)", () => {
+  // Regression lock for R3: the guarded live E2E tests (Z4/Z5/O9) must never
+  // touch the shared demo tenant. Snapshot demo row counts before and after an
+  // ephemeral seed + clear cycle and assert strict equality; also assert the
+  // guards reject the demo tenant and missing/empty parameters.
+  it.skipIf(!process.env.DATABASE_URL)(
+    "R27A: ephemeral seed/clear leaves demo tenant counts unchanged; guards throw",
+    async () => {
+      const { Pool } = await import("pg");
+      const { buildPoolConfig, resolveTlsModeForPool } = await import("../../lib/dbConnection");
+      const { seedEphemeralTenant, clearEphemeralTenant } = await import("../../../scripts/seedLocalDemo");
+      const pool = new Pool(
+        buildPoolConfig(process.env.DATABASE_URL!, resolveTlsModeForPool())
+      );
+      const client = await pool.connect();
+      let ephemeralCompanyId = 0;
+      let ephemeralImportId = 0;
+      try {
+        const demoRes = await client.query(
+          "SELECT id FROM companies WHERE LOWER(name) = LOWER($1) LIMIT 1",
+          ["Spectra Demo Manufacturing"]
+        );
+        expect(demoRes.rows.length).toBe(1);
+        const demoCompanyId = Number(demoRes.rows[0]!.id);
+        expect(Number.isFinite(demoCompanyId)).toBe(true);
+
+        const snapshot = async (): Promise<Record<string, unknown>> => {
+          const assets = await client.query(
+            "SELECT COUNT(*)::int AS n FROM assets WHERE company_id = $1",
+            [demoCompanyId]
+          );
+          const arTotal = await client.query(
+            "SELECT COUNT(*)::int AS n FROM analysis_results WHERE tenant_id = $1",
+            [demoCompanyId]
+          );
+          const arByType = await client.query(
+            `SELECT analysis_type, COUNT(*)::int AS n
+             FROM analysis_results WHERE tenant_id = $1
+             GROUP BY analysis_type ORDER BY analysis_type`,
+            [demoCompanyId]
+          );
+          const oil = await client.query(
+            "SELECT COUNT(*)::int AS n FROM oil_samples WHERE tenant_id = $1",
+            [demoCompanyId]
+          );
+          const oilMarker = await client.query(
+            "SELECT COUNT(*)::int AS n FROM oil_samples WHERE tenant_id = $1 AND seed_marker = $2",
+            [demoCompanyId, "local-demo-seed-v1"]
+          );
+          const alerts = await client.query(
+            "SELECT COUNT(*)::int AS n FROM alerts WHERE tenant_id = $1",
+            [demoCompanyId]
+          );
+          const arMarker = await client.query(
+            "SELECT COUNT(*)::int AS n FROM analysis_results WHERE tenant_id = $1 AND telemetry_data->>'seed_marker' = $2",
+            [demoCompanyId, "local-demo-seed-v1"]
+          );
+          return {
+            assets: Number(assets.rows[0]?.n),
+            analysisResultsTotal: Number(arTotal.rows[0]?.n),
+            analysisResultsByType: arByType.rows.map((r: any) => [String(r.analysis_type), Number(r.n)]).sort(),
+            oilSamples: Number(oil.rows[0]?.n),
+            oilSamplesSeedMarker: Number(oilMarker.rows[0]?.n),
+            alerts: Number(alerts.rows[0]?.n),
+            analysisResultsSeedMarker: Number(arMarker.rows[0]?.n)
+          };
+        };
+
+        const before = await snapshot();
+
+        // Guards: demo tenant and missing/empty names are rejected.
+        await expect(seedEphemeralTenant(client, "Spectra Demo Manufacturing")).rejects.toThrow();
+        await expect(seedEphemeralTenant(client, "")).rejects.toThrow();
+        await expect(seedEphemeralTenant(client, undefined as unknown as string)).rejects.toThrow();
+
+        // Guard: clearEphemeralTenant rejects the demo tenant id.
+        const demoImport = await client.query(
+          "SELECT id FROM imports WHERE tenant_id = $1 AND kind = $2 ORDER BY id ASC LIMIT 1",
+          [demoCompanyId, "local_demo_seed"]
+        );
+        if (demoImport.rows.length > 0) {
+          await expect(
+            clearEphemeralTenant(client, demoCompanyId, Number(demoImport.rows[0]!.id))
+          ).rejects.toThrow();
+        }
+
+        // Ephemeral seed + clear cycle: dedicated tenant, never the demo tenant
+        // (same shape as Z4/Z5/O9, but the demo must be untouched).
+        const companyName = `ephemeral-regression-${Date.now().toString(36)}-${Math.random()
+          .toString(36)
+          .slice(2)}`;
+        const seeded = await seedEphemeralTenant(client, companyName);
+        ephemeralCompanyId = seeded.companyId;
+        ephemeralImportId = seeded.importId;
+        expect(seeded.companyId).not.toBe(demoCompanyId);
+
+        const ephemeralResults = await client.query(
+          "SELECT COUNT(*)::int AS n FROM analysis_results WHERE tenant_id = $1 AND telemetry_data->>'seed_marker' = $2",
+          [seeded.companyId, "local-demo-seed-v1"]
+        );
+        expect(Number(ephemeralResults.rows[0]?.n)).toBeGreaterThan(0);
+
+        await clearEphemeralTenant(client, seeded.companyId, seeded.importId);
+        const cleared = await client.query(
+          "SELECT COUNT(*)::int AS n FROM analysis_results WHERE tenant_id = $1 AND telemetry_data->>'seed_marker' = $2",
+          [seeded.companyId, "local-demo-seed-v1"]
+        );
+        expect(Number(cleared.rows[0]?.n)).toBe(0);
+
+        // Demo tenant counts must be identical before and after.
+        const after = await snapshot();
+        expect(after).toEqual(before);
+      } finally {
+        if (ephemeralCompanyId && ephemeralImportId) {
+          await clearEphemeralTenant(client, ephemeralCompanyId, ephemeralImportId).catch(() => undefined);
         }
         client.release();
         await pool.end();

@@ -1693,3 +1693,55 @@ After: all 25 insert columns present, including `sample_port`, `seed_marker`,
   <=6 bound. No new dependency. No `.env`/secret values read or printed.
   No commit. Source fix over test rewrite; no tests deleted or weakened.
 - graphify graph re-built (`graphify update .`).
+
+---
+
+## Pass 27A/27B — OpenCode Wiring & Integrity Pass (demo data restore + test isolation + header)
+
+Surface: DEMO DATA RESTORE + TEST ISOLATION + HEADER (PASS 27A/27B). Root cause: `seedEphemeralTenant`/`clearEphemeralTenant` resolved to the DEMO company and deleted its `seed_marker` rows.
+
+### Root cause (R1), proven from source AND live data
+- `resolveTenant` looked up username `demo` FIRST (`scripts/seedLocalDemo.ts:495-502`, pre-fix) and ignored the passed `companyName`, so `seedEphemeralTenant(client, ephemeralName)` resolved to the shared demo tenant; `clearEphemeralTenant` then deleted its `seed_marker` rows.
+- Live proof (before restore): one company `id=1 Spectra Demo Manufacturing`; `assets=0`; `analysis_results` seed_marker=0 (vibration=421/mca=459/thermo=423/us=423 non-marker manual rows, prov=prefilled-run/manual/default); `oil_samples` seed_marker=63 (stolen by ephemeral seeds via the untargeted backfill below); `history` seed_marker=0.
+- Compound bug found + fixed: `clearSeedGraph`'s oil backfill `UPDATE oil_samples SET tenant_id = $1 WHERE seed_marker = $2` (`seedLocalDemo.ts`, pre-fix) had NO tenant predicate, so it reassigned the demo's seed-marker oil rows to each ephemeral tenant, which `clearEphemeralTenant` then deleted — violating Security guarantee 5 (UPDATE without tenant predicate). Fixed to `... AND tenant_id = -1` (the `019_oil_analysis_tenant.sql:11` sentinel convention).
+
+### R2 — restore demo (explicit demo target, never "first company")
+Re-seeded `Spectra Demo Manufacturing` (id=1) targeting the demo name/id via `resolveTenant`. Restored counts: `assets=7`; `analysis_results=1726` (seed_marker=1680: vibration=421, mca=459, thermography=423, ultrasound=423); `oil_samples=133` (seed_marker=63); `alerts=5`; `history=2520`.
+Live `GET /api/dashboard` as demo session: `plantName="North River Plant"`, `demoSeeded=true`, `highAlerts=4` + `warningAlerts=1` (bell badge back to 5), per-tech recent lists vibration/thermography/ultrasound/mca=5 each, `oilRecentSamples=5`, `healthZones` A=4/B=2/C=1/D=2, badActors=5.
+
+### R3 — unbreakable isolation
+- `seedEphemeralTenant` requires an explicit non-empty company name and THROWS if absent or equal to the demo tenant (`seedLocalDemo.ts` guards).
+- `resolveTenant` ephemeral path creates a dedicated company + dedicated account; the shared demo tenant is never touched.
+- `clearEphemeralTenant` requires an explicit company id, THROWS if it equals the demo tenant id, and deletes only `tenant_id = $1` + seed-marker rows (incl. `oil_samples`).
+- Regression test `R27A` (`dashboardTabs.test.tsx`) snapshots demo counts (assets, analysis_results total+by-type, oil_samples, oil seed_marker, alerts, analysis_results seed_marker, history) before/after an ephemeral seed+clear cycle and asserts strict equality; asserts guards throw on demo/empty/undefined.
+
+### R4 — header restore
+Removed the `hasScoredAssets`/`showFilterRow` gating and the `data?.plantName &&` condition in `Dashboard.tsx`. The header (plant name + sample-dataset chip + class filter pills + scope caption) renders whenever tenant context exists, EVEN with zero assets, with honest empty captions (`"No plant name recorded"` when no plant name recorded).
+
+### R5 — verify visual state (jsdom)
+New tests assert, from a measured payload: each tech tab renders its populated recent list (`Recent Vibration Runs` / `Recent Thermal Runs` / `Recent Ultrasound Runs` / `Recent MCA Runs` / `Recent Oil Samples`); vibration TierDistribution renders measured zones (`Zone [A-D]`) + populated worst-assets; provenance chip is `MEASURED`; the `WITHHELD — no scored samples` empty strip is absent; unified TierDistribution encoding (solid nonzero / muted zero / labeled WITHHELD) unchanged.
+
+### Gates (Pass 27)
+| Gate | Requirement | Result |
+|------|-------------|--------|
+| `npx tsc --noEmit` | exit 0 | PASS (exit 0) |
+| Targeted vitest (env absent) | `dashboardTabs.test.tsx` green | PASS 122 passed / 4 skipped |
+| Targeted vitest (env loaded) | `dashboardTabs.test.tsx` 126 passed / 0 skipped; Z4/Z5/O9 + R27A live | PASS 126 passed / 0 skipped |
+| Full suite parallel | 0 failures; passed >= 1949 | PASS 1950 passed (1950) |
+| Full suite `--maxWorkers=1` | identical to parallel | PASS 1950 passed (1950) |
+| Demo tenant row counts identical before/after env-loaded run | assets/oil/alerts/history + analysis_results by type + seed_marker | PASS identical (assets=7, ar=1726 marker=1680, oil=133 marker=63, alerts=5, history=2520) |
+| Bound | <=6 edits per pass; source fixes over test rewrites; no new npm dependency; no `.env`/secret read; no commit | PASS 27A=5 edits, 27B=4 edits (incl. docs); no new dependency; no secret read; no commit |
+
+### Security gate (six questions) — Pass 27
+1. Touches tenant-owned data? -> Yes; tenant predicate `WHERE tenant_id = $1` on all seed/clear writes; oil backfill now `tenant_id = -1` scoped (Security guarantee 5); negative coverage via existing tenant-isolation locks + R27A demo-untouched assertion.
+2. Adds a route? -> No new routes.
+3. Touches secrets/config? -> None; `.env`/secret values never read or printed.
+4. Paid-provider call? -> None.
+5. Destructive SQL? -> DELETE/UPDATE now carry tenant predicate + seed-marker scope; `clearEphemeralTenant` throws on demo tenant (destruction guard); no new destructive SQL.
+6. Test count decrease? -> No (baseline 1946 passed | 3 skipped env absent; 126/126 env loaded; 1950/1950 parallel & serial; no decrease, no new failures).
+
+### Notes
+- Files edited: `scripts/seedLocalDemo.ts`, `src/components/Dashboard.tsx`, `src/components/dashboard/dashboardTabs.test.tsx`, `docs/PAGE_AUDIT.md`.
+- No commit. Source fixes over test rewrites; no tests deleted or weakened.
+- graphify graph re-built (`graphify update .`).
+

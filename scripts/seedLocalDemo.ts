@@ -481,113 +481,170 @@ export async function resolveTenant(
   companyName: string = DEMO_COMPANY_NAME
 ): Promise<{ companyId: number; userId: number; createdUser: boolean }> {
   // AUTHFIX: POST /api/auth/login authenticates strictly by LOWER(username)
-  // (server.ts:11571-11574) — it never falls back to email and is not
+  // (server.ts:12702-12706) — it never falls back to email and is not
   // tenant-scoped. The demo row therefore must carry username="demo", and its
   // password_hash must always be re-stamped with the same bcrypt helper login
   // verifies against (hashPasswordSync -> verifyPassword), otherwise a stale
   // hash on a pre-existing row permanently blocks demo/demo123 even after a
   // re-seed.
   //
-  // R3 isolation hardening: the target tenant/company is parameterized so a
-  // caller can resolve (or create) a dedicated ephemeral tenant instead of the
-  // shared demo tenant. Defaults to DEMO_COMPANY_NAME; the dev-only guard in
-  // guardTarget is unchanged.
-  const byUsername = await client.query(
-    `SELECT id, company_id
-       FROM users
-      WHERE LOWER(username) = LOWER($1)
-      ORDER BY id ASC
-      LIMIT 1`,
-    [DEMO_USERNAME]
-  );
-
-  let existing: { id: number | string; company_id: number | null } | undefined =
-    byUsername.rows[0];
-
-  if (existing == null) {
-    // No "demo" username yet — adopt an email-matched account (renamed to
-    // "demo" in the UPDATE below) before falling back to a fresh insert.
-    const byEmail = await client.query(
-      `SELECT id, company_id
-         FROM users
-        WHERE email IS NOT NULL AND LOWER(email) = LOWER($1)
-        ORDER BY id ASC
-        LIMIT 1`,
-      [DEMO_EMAIL]
-    );
-    existing = byEmail.rows[0];
-  }
+  // R3 isolation hardening: an explicitly different companyName targets a
+  // dedicated ephemeral tenant and is NEVER hijacked to the shared demo
+  // account. Only the default (demo) path adopts/repairs the "demo" user.
+  const isEphemeral = companyName !== DEMO_COMPANY_NAME;
 
   let companyId: number;
-  if (existing != null && existing.company_id != null) {
-    companyId = Number(existing.company_id);
-  } else {
-    const companyByName = await client.query(
-      "SELECT id FROM companies WHERE LOWER(name) = LOWER($1) LIMIT 1",
-      [companyName]
+  let userId: number;
+  let createdUser = false;
+
+  if (!isEphemeral) {
+    const byUsername = await client.query(
+      `SELECT id, company_id
+         FROM users
+        WHERE LOWER(username) = LOWER($1)
+        ORDER BY id ASC
+        LIMIT 1`,
+      [DEMO_USERNAME]
     );
-    if (companyByName.rows.length > 0) {
-      companyId = Number(companyByName.rows[0].id);
+
+    let existing: { id: number | string; company_id: number | null } | undefined =
+      byUsername.rows[0];
+
+    if (existing == null) {
+      // No "demo" username yet — adopt an email-matched account (renamed to
+      // "demo" in the UPDATE below) before falling back to a fresh insert.
+      const byEmail = await client.query(
+        `SELECT id, company_id
+           FROM users
+          WHERE email IS NOT NULL AND LOWER(email) = LOWER($1)
+          ORDER BY id ASC
+          LIMIT 1`,
+        [DEMO_EMAIL]
+      );
+      existing = byEmail.rows[0];
+    }
+
+    let demoCompanyId: number;
+    if (existing != null && existing.company_id != null) {
+      demoCompanyId = Number(existing.company_id);
     } else {
-      const createdCompany = await client.query(
-        `INSERT INTO companies (name, subscription_plan)
-         VALUES ($1, 'module_entitlements')
-         RETURNING id`,
+      const companyByName = await client.query(
+        "SELECT id FROM companies WHERE LOWER(name) = LOWER($1) LIMIT 1",
         [companyName]
       );
-      companyId = Number(createdCompany.rows[0].id);
+      if (companyByName.rows.length > 0) {
+        demoCompanyId = Number(companyByName.rows[0].id);
+      } else {
+        const createdCompany = await client.query(
+          `INSERT INTO companies (name, subscription_plan)
+           VALUES ($1, 'module_entitlements')
+           RETURNING id`,
+          [companyName]
+        );
+        demoCompanyId = Number(createdCompany.rows[0].id);
+      }
     }
-  }
 
-  if (existing != null) {
-    // Always repair the credential: username, bcrypt hash of DEMO_PASSWORD and
-    // account flags. A pre-existing row (e.g. created by register or an older
-    // seed) keeps its company and data but gets a sign-in-able form.
-    const updated = await client.query(
-      `UPDATE users
-          SET company_id = $1,
-              username = $2,
-              password_hash = $3,
-              role = $4,
-              is_temp_password = FALSE,
-              is_disabled = FALSE,
-              terms_accepted_at = NOW()
-        WHERE id = $5
-        RETURNING id`,
+    companyId = demoCompanyId;
+
+    if (existing != null) {
+      // Always repair the credential: username, bcrypt hash of DEMO_PASSWORD and
+      // account flags. A pre-existing row (e.g. created by register or an older
+      // seed) keeps its company and data but gets a sign-in-able form.
+      const updated = await client.query(
+        `UPDATE users
+            SET company_id = $1,
+                username = $2,
+                password_hash = $3,
+                role = $4,
+                is_temp_password = FALSE,
+                is_disabled = FALSE,
+                terms_accepted_at = NOW()
+          WHERE id = $5
+          RETURNING id`,
+        [
+          companyId,
+          DEMO_USERNAME,
+          hashPasswordSync(DEMO_PASSWORD),
+          DEMO_ROLE,
+          existing.id
+        ]
+      );
+      return {
+        companyId,
+        userId: Number(updated.rows[0].id),
+        createdUser: false
+      };
+    }
+
+    const createdUserRes = await client.query(
+      `INSERT INTO users
+         (company_id, username, email, password_hash, role, is_temp_password,
+          is_disabled, terms_accepted_at)
+       VALUES ($1, $2, $3, $4, $5, FALSE, FALSE, NOW())
+       RETURNING id`,
       [
         companyId,
         DEMO_USERNAME,
+        DEMO_EMAIL,
         hashPasswordSync(DEMO_PASSWORD),
-        DEMO_ROLE,
-        existing.id
+        DEMO_ROLE
       ]
     );
     return {
       companyId,
-      userId: Number(updated.rows[0].id),
-      createdUser: false
+      userId: Number(createdUserRes.rows[0].id),
+      createdUser: true
     };
   }
 
-  const createdUser = await client.query(
-    `INSERT INTO users
-       (company_id, username, email, password_hash, role, is_temp_password,
-        is_disabled, terms_accepted_at)
-     VALUES ($1, $2, $3, $4, $5, FALSE, FALSE, NOW())
-     RETURNING id`,
-    [
-      companyId,
-      DEMO_USERNAME,
-      DEMO_EMAIL,
-      hashPasswordSync(DEMO_PASSWORD),
-      DEMO_ROLE
-    ]
+  // Ephemeral path: a dedicated company resolved by name (created if missing)
+  // and a dedicated account for it. The shared demo tenant is never touched.
+  const companyByName = await client.query(
+    "SELECT id FROM companies WHERE LOWER(name) = LOWER($1) LIMIT 1",
+    [companyName]
   );
-  return {
-    companyId,
-    userId: Number(createdUser.rows[0].id),
-    createdUser: true
-  };
+  if (companyByName.rows.length > 0) {
+    companyId = Number(companyByName.rows[0].id);
+  } else {
+    const createdCompany = await client.query(
+      `INSERT INTO companies (name, subscription_plan)
+       VALUES ($1, 'module_entitlements')
+       RETURNING id`,
+      [companyName]
+    );
+    companyId = Number(createdCompany.rows[0].id);
+  }
+
+  const byUsername = await client.query(
+    "SELECT id FROM users WHERE LOWER(username) = LOWER($1) LIMIT 1",
+    [companyName]
+  );
+  if (byUsername.rows.length > 0) {
+    userId = Number(byUsername.rows[0].id);
+    await client.query("UPDATE users SET company_id = $1 WHERE id = $2", [
+      companyId,
+      userId
+    ]);
+  } else {
+    const created = await client.query(
+      `INSERT INTO users
+         (company_id, username, email, password_hash, role, is_temp_password,
+          is_disabled, terms_accepted_at)
+       VALUES ($1, $2, $3, $4, 'plant-engineer', FALSE, FALSE, NOW())
+       RETURNING id`,
+      [
+        companyId,
+        companyName,
+        `${String(companyName).toLowerCase().replace(/\s+/g, ".")}@ephemeral.invalid`,
+        hashPasswordSync("ephemeral-do-not-login")
+      ]
+    );
+    userId = Number(created.rows[0].id);
+    createdUser = true;
+  }
+
+  return { companyId, userId, createdUser };
 }
 
 async function findSeedImport(client: pg.PoolClient, companyId: number): Promise<number> {
@@ -656,6 +713,13 @@ async function clearSeedGraph(
   await client.query(
     `DELETE FROM analysis_history WHERE tenant_id = $1 AND notes LIKE $2`,
     [companyId, markerPrefix]
+  );
+  // oil_samples carry seed_marker + telemetry_provenance directly on the row
+  // (seedLocalDemo.ts:1397-1400, 1484-1487); clear them with the same
+  // tenant + marker scope so clearEphemeralTenant fully reverses the seed.
+  await client.query(
+    `DELETE FROM oil_samples WHERE tenant_id = $1 AND seed_marker = $2`,
+    [companyId, SEED_MARKER]
   );
   await client.query("DELETE FROM measurement_points WHERE import_id = $1", [importId]);
   await client.query("DELETE FROM collection_points WHERE import_id = $1", [importId]);
@@ -1480,9 +1544,11 @@ async function insertOilSamples(
   // cross-tab starvation) see them. insertOilSamples' INSERT carries 25 stored
   // columns (locked by seedLocalDemoInserts.test.ts) and omits tenant_id, so
   // backfill it here from the same seed_marker used by the idempotent DELETE.
-  // Scoped by seed_marker + companyId; never touches another tenant's rows.
+  // Only claim rows still at the -1 sentinel (019_oil_analysis_tenant.sql:11):
+  // never reassign another tenant's seed_marker rows (that UPDATE had no
+  // tenant predicate and let ephemeral seeds steal the demo's oil rows).
   await client.query(
-    `UPDATE oil_samples SET tenant_id = $1 WHERE seed_marker = $2`,
+    `UPDATE oil_samples SET tenant_id = $1 WHERE seed_marker = $2 AND tenant_id = -1`,
     [companyId, SEED_MARKER]
   );
 
@@ -1719,6 +1785,14 @@ export async function seedEphemeralTenant(
   client: pg.PoolClient,
   companyName: string
 ): Promise<{ companyId: number; userId: number; importId: number }> {
+  // R3: an explicit, unique company name is required, and the demo tenant is
+  // never a valid ephemeral target.
+  if (typeof companyName !== "string" || !companyName.trim()) {
+    throw new Error("seedEphemeralTenant requires an explicit, non-empty company name.");
+  }
+  if (companyName.trim().toLowerCase() === DEMO_COMPANY_NAME.toLowerCase()) {
+    throw new Error(`seedEphemeralTenant must not target the demo tenant ("${DEMO_COMPANY_NAME}").`);
+  }
   await guardTarget(client);
   const tenant = await resolveTenant(client, companyName);
   const importId = await findSeedImport(client, tenant.companyId);
@@ -1763,6 +1837,18 @@ export async function clearEphemeralTenant(
   companyId: number,
   importId: number
 ): Promise<void> {
+  // R3: never target the shared demo tenant; require an explicit company id.
+  // Deletes only rows with tenant_id = ephemeral id AND the seed marker.
+  if (companyId == null || !Number.isFinite(Number(companyId))) {
+    throw new Error("clearEphemeralTenant requires an explicit company id.");
+  }
+  const demo = await client.query(
+    "SELECT id FROM companies WHERE LOWER(name) = LOWER($1) LIMIT 1",
+    [DEMO_COMPANY_NAME]
+  );
+  if (demo.rows.length > 0 && Number(demo.rows[0].id) === Number(companyId)) {
+    throw new Error(`clearEphemeralTenant must not target the demo tenant (company id ${demo.rows[0].id}).`);
+  }
   await clearSeedGraph(client, companyId, importId);
 }
 

@@ -551,56 +551,46 @@ export default function Dashboard({
     );
   }
 
-  const hasScoredAssets = data?.assetHealthScores?.some((a) => a.healthScore != null) ?? false;
-  // Class-filterable content exists on tech tabs only when there are scored assets
-  // (class is derived from the stored health score). Otherwise the pills would
-  // filter nothing — hide them instead of rendering dead controls (H1).
-  const showFilterRow = activeTab === "overview" || hasScoredAssets;
-
   return (
     <div className="w-full min-w-0 bg-slate-950 text-slate-100 space-y-0">
       {/* Header: Row 0 = plant name + sample dataset chip, Row 1 = class filter pills, Row 2 = technology tab bar (stacked, never parallel columns) */}
       <div className="flex flex-col gap-2">
-        {/* Row 0: plant name + sample dataset chip (H6: visible on every tab without scrolling) */}
-        {data?.plantName && (
-          <div className="flex items-center gap-2">
-            <span className="text-[11px] font-semibold text-slate-300">{data.plantName}</span>
-            {data.demoSeeded && (
-              <span className="inline-flex items-center gap-1 rounded border border-yellow-500/50 bg-yellow-500/10 px-1.5 py-0.5 text-[10px] text-yellow-400 font-bold">
-                sample dataset
-              </span>
-            )}
-          </div>
-        )}
-        {/* Row 1: class filter pills (hidden on tech tabs when there is no class-filterable content) */}
-        {showFilterRow && (
-          <>
-            <div className="flex items-center gap-2">
-              {FILTER_OPTIONS.map((option, index, arr) => (
-                <React.Fragment key={option.value}>
-                  <button
-                    type="button"
-                    onClick={() => setAssetFilter(option.value)}
-                    className={`h-7 px-3 rounded-md text-[11px] font-semibold border transition-colors cursor-pointer focus-visible:ring-2 focus-visible:ring-yellow-500 ${
-                      assetFilter === option.value
-                        ? "bg-yellow-500/20 text-yellow-400 border-yellow-500 font-bold"
-                        : "bg-slate-800 border-slate-700 text-slate-400"
-                    }`}
-                  >
-                    {option.label}
-                  </button>
-                  {index < arr.length - 1 && (
-                    <span className="text-slate-600 text-[11px] hidden sm:inline">|</span>
-                  )}
-                </React.Fragment>
-              ))}
-            </div>
-            {/* Scope caption below row 1 (states exactly what the filter affects on this tab) */}
-            <div className="w-full text-[11px] text-slate-500">
-              {FILTER_SCOPE[activeTab]}
-            </div>
-          </>
-        )}
+        {/* Row 0: plant name + sample dataset chip (R4: rendered whenever tenant context exists — even with zero assets, with an honest empty caption when no plant name is recorded) */}
+        <div className="flex items-center gap-2">
+          <span className="text-[11px] font-semibold text-slate-300">
+            {data?.plantName ?? "No plant name recorded"}
+          </span>
+          {data?.demoSeeded && (
+            <span className="inline-flex items-center gap-1 rounded border border-yellow-500/50 bg-yellow-500/10 px-1.5 py-0.5 text-[10px] text-yellow-400 font-bold">
+              sample dataset
+            </span>
+          )}
+        </div>
+        {/* Row 1: class filter pills (R4: rendered whenever tenant context exists — on an empty tenant the pills filter nothing, which is the honest empty state) */}
+        <div className="flex items-center gap-2">
+          {FILTER_OPTIONS.map((option, index, arr) => (
+            <React.Fragment key={option.value}>
+              <button
+                type="button"
+                onClick={() => setAssetFilter(option.value)}
+                className={`h-7 px-3 rounded-md text-[11px] font-semibold border transition-colors cursor-pointer focus-visible:ring-2 focus-visible:ring-yellow-500 ${
+                  assetFilter === option.value
+                    ? "bg-yellow-500/20 text-yellow-400 border-yellow-500 font-bold"
+                    : "bg-slate-800 border-slate-700 text-slate-400"
+                }`}
+              >
+                {option.label}
+              </button>
+              {index < arr.length - 1 && (
+                <span className="text-slate-600 text-[11px] hidden sm:inline">|</span>
+              )}
+            </React.Fragment>
+          ))}
+        </div>
+        {/* Scope caption below row 1 (states exactly what the filter affects on this tab) */}
+        <div className="w-full text-[11px] text-slate-500">
+          {FILTER_SCOPE[activeTab]}
+        </div>
 
         {/* Row 2: technology tab pills (L3: borders white, letters white; tech-color icons in both states) */}
         <div className="inline-flex items-center gap-1.5" onKeyDown={handleKeyDown} role="tablist" aria-label="Dashboard tabs">
