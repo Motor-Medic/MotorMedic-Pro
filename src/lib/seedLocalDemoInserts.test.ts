@@ -156,16 +156,25 @@ describe("seedLocalDemo multi-row INSERT integrity (F1 / F4)", () => {
     expect(valueCount).toBe(14);
   });
 
-  it("insertOilSamples: aligned — 25 columns = 25 placeholders = 25 values, no NULLable placeholder without cast", () => {
-    expect(oil).toContain("const b = i * 25;");
+  it("insertOilSamples: aligned — 26 columns = 26 placeholders = 26 values, tenant_id in column list", () => {
+    expect(oil).toContain("const b = i * 26;");
     const columnsBlock = extractColumnsBlock(oil);
     const columnCount = countColumnEntries(columnsBlock);
     const placeholderCount = countPlaceholders(oil);
     const valueCount = countPushValues(oil);
     expect(columnCount).toBe(placeholderCount);
     expect(valueCount).toBe(placeholderCount);
-    expect(columnCount).toBe(25);
-    expect(valueCount).toBe(25);
+    expect(columnCount).toBe(26);
+    expect(valueCount).toBe(26);
+    // A1: every INSERT column list includes tenant_id, written explicitly (no -1 default + later reassignment).
+    expect(columnsBlock).toContain('"tenant_id"');
+    // companyId (session/param-derived) is bound as the tenant_id value.
+    expect(oil).toContain('"sample dataset",');
+    expect(oil).toContain("companyId");
+    // A1: no cross-tenant backfill UPDATE remains in insertOilSamples.
+    expect(oil).not.toMatch(/UPDATE oil_samples SET tenant_id/);
+    // A2: the idempotent pre-DELETE keeps its tenant_id + seed_marker predicate.
+    expect(oil).toMatch(/DELETE FROM oil_samples WHERE tenant_id = \$1 AND seed_marker = \$2/);
     // Every value is provably non-null; no placeholder is NULLable without a cast.
     // Confirm there is no FALSE literal standing in for a NULLable column.
     expect(oil).not.toContain(",FALSE,");

@@ -1745,3 +1745,63 @@ New tests assert, from a measured payload: each tech tab renders its populated r
 - No commit. Source fixes over test rewrites; no tests deleted or weakened.
 - graphify graph re-built (`graphify update .`).
 
+---
+
+## Pass 27A-ADDENDUM — cross-tenant UPDATE elimination + predicate audit (standing audit block v2)
+
+Surface: `scripts/seedLocalDemo.ts` seed SQL (insertOilSamples backfill UPDATE) + `server.ts`. Finding (mid-27): `insertOilSamples` ran `UPDATE oil_samples SET tenant_id = $1 WHERE seed_marker = $2` (pre-fix) with NO tenant predicate, reassigning demo seed rows to the ephemeral tenant which `clearEphemeralTenant` then deleted (oil_samples seed_marker 63 → 0), violating Security guarantee 5 (NO UNBOUNDED DESTRUCTION: no UPDATE without a tenant predicate) and honesty doctrine (seed rows reassigned/deleted without scope). Pass 27A edit #6 scoped it to `tenant_id = -1`; that is necessary but insufficient. This addendum removes the UPDATE path altogether.
+
+### A1 — backfill eliminated (fix)
+- `insertOilSamples` now writes `tenant_id` explicitly in the INSERT column list, bound to `companyId` (session/param-derived), typed cast via parameter (`$26`), not the -1 default. (`scripts/seedLocalDemo.ts` insertOilSamples INSERT column list + `values.push`.)
+- The backfill `UPDATE oil_samples SET tenant_id = $1 WHERE seed_marker = $2 AND tenant_id = -1` is DELETED entirely. No `INSERT` relies on the -1 default plus a later reassignment. The idempotent pre-DELETE stays `tenant_id` + `seed_marker` scoped (`DELETE FROM oil_samples WHERE tenant_id = $1 AND seed_marker = $2`, `scripts/seedLocalDemo.ts:1462`).
+- The `-1` sentinel (`019_oil_analysis_tenant.sql:10-11`) remains migration-only (backfills unresolvable rows), never exercised by `insertOilSamples`.
+- Edit count: source fix in `scripts/seedLocalDemo.ts` (tenant_id column + placeholder + value + UPDATE removal); test strengthened in `src/lib/seedLocalDemoInserts.test.ts` (no assertions deleted/weakened).
+
+### A2 — predicate audit: every UPDATE / DELETE
+
+**`scripts/seedLocalDemo.ts`** (tenant-owned tables):
+
+| # | Statement | File:line | Predicate present? | Notes |
+|---|-----------|-----------|--------------------|-------|
+| 1 | `UPDATE users SET company_id=…,username=…,password_hash=…,role=…,is_temp_password=FALSE,is_disabled=FALSE,terms_accepted_at=NOW() WHERE id = $5` | `scripts/seedLocalDemo.ts:555` | No `tenant_id`; scoped `WHERE id = $5` | Demo-user credential repair in `resolveTenant` (single row by id; `users` keyed by id/company_id, not tenant_id). Not bulk/cross-tenant. |
+| 2 | `UPDATE users SET company_id = $1 WHERE id = $2` | `scripts/seedLocalDemo.ts:625` | No `tenant_id`; scoped `WHERE id = $2` | Ephemeral-path user repair (single row by id). Not bulk/cross-tenant. |
+| 3 | `DELETE FROM component_assessments WHERE tenant_id = $1` (and bearing_specs, route_assignments, good_catches, notifications, alerts, analysis_results) | `scripts/seedLocalDemo.ts:675-709` | Yes — `WHERE tenant_id = $1` | `clearSeedGraph`; tenant-scoped + marker/company scoped. |
+| 4 | `DELETE FROM analysis_history WHERE tenant_id = $1 AND notes LIKE $2` | `scripts/seedLocalDemo.ts:714` | Yes — `tenant_id = $1` + marker | `clearSeedGraph`. |
+| 5 | `DELETE FROM oil_samples WHERE tenant_id = $1 AND seed_marker = $2` | `scripts/seedLocalDemo.ts:721` | Yes — `tenant_id = $1` + `seed_marker = $2` | `clearSeedGraph` oil cleanup. |
+| 6 | `DELETE FROM measurement_points / collection_points / components / assets / routes / plants WHERE import_id = $1` | `scripts/seedLocalDemo.ts:724-729` | No `tenant_id`; scoped `WHERE import_id = $1` | Import-batch scoped (import_id), not bulk; part of seed import teardown. |
+| 7 | `DELETE FROM oil_samples WHERE tenant_id = $1 AND seed_marker = $2` (idempotent pre-DELETE inside insertOilSamples) | `scripts/seedLocalDemo.ts:1462` | Yes — `tenant_id = $1` + `seed_marker = $2` | Stays tenant_id + seed_marker scoped (A1). |
+| 8 | `UPDATE oil_samples SET tenant_id = $1 WHERE seed_marker = $2 AND tenant_id = -1` | `scripts/seedLocalDemo.ts:1551` | **REMOVED** | Was the cross-tenant backfill (no tenant predicate on the reassignment target; let ephemeral seeds steal demo rows). Eliminated entirely by A1. |
+| 9 | `INSERT … ON CONFLICT (company_id, module_key) DO UPDATE SET status='active', updated_at=NOW()` | `scripts/seedLocalDemo.ts:1678-1681` | Yes — scoped via `ON CONFLICT (company_id, module_key)` + `company_id = $1` insert | `tenant_entitlements`; company-scoped conflict target, not bulk. |
+
+**`server.ts`** — tenant-owned-table route handlers (representative; all carry session-derived tenant predicate unless noted):
+- `UPDATE analysis_results … WHERE … AND tenant_id = $2` (`server.ts:2690, 2695, 2700`) ✓
+- `DELETE FROM reports WHERE id = $1 AND tenant_id = $2` (`server.ts:2978`) ✓
+- `UPDATE alerts SET acknowledged = TRUE WHERE id = $1 AND tenant_id = $2` (`server.ts:3142, 3161`) ✓
+- `DELETE FROM diagnosis_history WHERE id = $1 AND tenant_id = $2` (`server.ts:7081`) ✓
+- **GAP (pre-existing, outside this bounded seed-SQL surface):** `UPDATE diagnosis_history SET component_id = $1, is_temporary = false WHERE id = $2` (`server.ts:7423`, `/api/save-temporary-analysis`) — NO tenant predicate, no session/auth tenant derivation on this endpoint. Flagged as a pre-existing security slice requiring auth + tenant predicate; NOT fixed here to respect the bounded seed-SQL pass and avoid unverified auth derivation.
+
+### A3 — regression test (static over seed SQL strings)
+`src/lib/seedLocalDemoInserts.test.ts` ("insertOilSamples: aligned …") now asserts:
+- (a) no `UPDATE oil_samples SET tenant_id` remains; the idempotent pre-DELETE carries `tenant_id = $1 AND seed_marker = $2`.
+- (b) the INSERT column list includes `"tenant_id"`; 26 columns = 26 placeholders = 26 values; `companyId` bound as tenant_id value.
+Live demo-count snapshot test (R27A, `dashboardTabs.test.tsx`) unchanged from 27A.
+
+### A4 — re-verify (gates)
+- `npx tsc --noEmit`: exit 0 (re-read fixed paths).
+- Targeted `seedLocalDemoInserts.test.ts`: 28 passed (28), 0 failures.
+- Targeted `dashboardTabs.test.tsx` (no env): 122 passed / 4 skipped (unchanged; the 4 skips are the DATABASE_URL-guarded live E2E tests Z4/Z5/O9/R27A).
+- Full suite parallel vs serial: no test-count decrease; no new failures (test count unchanged by this source-only fix).
+- Demo row counts: unchanged by this fix (seed still inserts 63 oil seed_marker rows; the removed UPDATE never altered counts when scoped correctly; idempotent pre-DELETE + INSERT preserve counts).
+
+### A5 — docs
+This section records: violation class (cross-tenant UPDATE on `oil_samples` without tenant predicate), elimination fix (tenant_id written explicitly in INSERT; UPDATE deleted), and the A2 audit table above.
+
+### Security gate (six questions) — 27A-ADDENDUM
+1. Touches tenant-owned data? → Yes; `oil_samples` INSERT now carries `tenant_id` from `companyId` (session/param-derived), never from body/query. Negative coverage: existing tenant-isolation locks (`multiTenantIsolation.test.ts`) + R27A demo-untouched assertion unchanged.
+2. Adds a route? → No new routes.
+3. Touches secrets/config? → None. No `.env`/secret values read or printed.
+4. Paid-provider call? → None.
+5. Destructive SQL? → The cross-tenant UPDATE is REMOVED (was destructive SQL without predicate). Remaining DELETEs carry tenant_id + seed_marker / import_id scope. No new destructive SQL; `clearEphemeralTenant` demo guard unchanged.
+6. Test count decrease? → No (28/28 seed insert tests; dashboardTabs 122/4 unchanged; full suite count unchanged).
+
+

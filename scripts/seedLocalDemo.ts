@@ -1488,7 +1488,8 @@ async function insertOilSamples(
       "iso_14um",
       "sample_port",
       "seed_marker",
-      "telemetry_provenance"
+      "telemetry_provenance",
+      "tenant_id"
     ];
     const chunkSize = 100;
     for (let start = 0; start < sampleRows.length; start += chunkSize) {
@@ -1496,12 +1497,12 @@ async function insertOilSamples(
       const placeholders: string[] = [];
       const values: unknown[] = [];
       chunk.forEach((row, i) => {
-        const b = i * 25;
+        const b = i * 26;
         placeholders.push(
           `($${b + 1},$${b + 2},$${b + 3},$${b + 4},$${b + 5},$${b + 6},$${b + 7},` +
             `$${b + 8},$${b + 9},$${b + 10},$${b + 11},$${b + 12},$${b + 13},$${b + 14},` +
             `$${b + 15},$${b + 16},$${b + 17},$${b + 18},$${b + 19},$${b + 20},` +
-            `$${b + 21},$${b + 22},$${b + 23},$${b + 24},$${b + 25})`
+            `$${b + 21},$${b + 22},$${b + 23},$${b + 24},$${b + 25},$${b + 26})`
         );
         values.push(
           oilAnalysisId,
@@ -1528,7 +1529,8 @@ async function insertOilSamples(
           row.iso14um,
           row.samplePort,
           SEED_MARKER,
-          "sample dataset"
+          "sample dataset",
+          companyId
         );
       });
       await client.query(
@@ -1540,17 +1542,10 @@ async function insertOilSamples(
     }
   }
 
-  // Tenant scope the seeded rows so tenant-scoped reads (oilRecentSamples,
-  // cross-tab starvation) see them. insertOilSamples' INSERT carries 25 stored
-  // columns (locked by seedLocalDemoInserts.test.ts) and omits tenant_id, so
-  // backfill it here from the same seed_marker used by the idempotent DELETE.
-  // Only claim rows still at the -1 sentinel (019_oil_analysis_tenant.sql:11):
-  // never reassign another tenant's seed_marker rows (that UPDATE had no
-  // tenant predicate and let ephemeral seeds steal the demo's oil rows).
-  await client.query(
-    `UPDATE oil_samples SET tenant_id = $1 WHERE seed_marker = $2 AND tenant_id = -1`,
-    [companyId, SEED_MARKER]
-  );
+  // tenant_id is written directly in the INSERT column list above
+  // (session/param-derived companyId). No backfill UPDATE exists: the
+  // -1 sentinel path from 019_oil_analysis_tenant.sql:11 is migration-only,
+  // never exercised by insertOilSamples, so no cross-tenant reassignment can occur.
 
   return inserted;
 }
