@@ -18,6 +18,7 @@ import {
   worstMeasuredReading
 } from "../../lib/dashboardSelectors";
 import { type DashboardPayload } from "../Dashboard";
+import TierDistribution from "./TierDistribution";
 import TelemetryProvenanceBadge from "../../components/diagnostics/TelemetryProvenanceBadge";
 
 const CARD = "bg-slate-900/50 border border-white/10 rounded-xl p-6";
@@ -260,92 +261,23 @@ export default function McsaTab({
         </p>
 
         {totalZone > 0 ? (
-          <>
-            {/* W1: sideband dB severity tier distribution — Normal / Monitor / Alarm / Danger.
-                 Boundaries render only when baseline/load-gate config recorded; else WITHHELD chip + default-score badge. */}
-            <div className="mb-2 flex items-center gap-2">
-              <span className={`text-[10px] font-bold uppercase tracking-wider ${zoneProv === "measured" ? "text-green-400" : "text-slate-400"}`}>
-                {zoneProv === "measured" ? "measured" : "default score"}
-              </span>
-              <span className="text-[10px] text-slate-500">sideband dB severity tier distribution · {zoneProv}</span>
-            </div>
-            <div className="mb-2 flex items-center gap-2">
-              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                sideband dB boundaries apply only when baseline/load-gate config is recorded: Normal &lt;10 · Monitor [10,20) · Alarm [20,30) · Danger &ge;30
-              </span>
-              {tierCounts.withheld > 0 && (
-                <span className="ml-2 inline-flex rounded border border-amber-500/40 bg-amber-500/10 px-1.5 py-0.5 text-[9px] font-bold uppercase text-amber-400">
-                  withheld
-                </span>
-              )}
-            </div>
-            {/* W1 bar: tier segments + neutral-slate WITHHELD segment reconcile to the scored population. */}
-            <div className="h-10 rounded-lg overflow-hidden flex border border-white/10 mb-2">
-              {[
-                { tier: "Normal" as const, count: tierCounts.counts.Normal },
-                { tier: "Monitor" as const, count: tierCounts.counts.Monitor },
-                { tier: "Alarm" as const, count: tierCounts.counts.Alarm },
-                { tier: "Danger" as const, count: tierCounts.counts.Danger }
-              ].map(({ tier, count }) => {
-                const width = totalTiered + tierCounts.withheld > 0 ? (count / (totalTiered + tierCounts.withheld)) * 100 : 0;
-                const showLabel = count > 0 && count / (totalTiered + tierCounts.withheld) >= 0.08;
-                return (
-                  <div
-                    key={tier}
-                    className={`${tierCardFill(tier, count)} flex items-center justify-center min-w-0`}
-                    style={{ width: `${width}%`, minWidth: count > 0 ? 8 : 0 }}
-                    title={`${tier}: ${count}`}
-                  >
-                    {showLabel && (
-                      <span className="text-[10px] font-bold text-slate-900 uppercase tracking-wide px-1 truncate">
-                        {tier} {count}
-                      </span>
-                    )}
-                  </div>
-                );
-              })}
-              {tierCounts.withheld > 0 && (
-                <div
-                  className="bg-slate-600 border border-slate-700/60 flex items-center justify-center min-w-0"
-                  style={{ width: `${(tierCounts.withheld / (totalTiered + tierCounts.withheld)) * 100}%`, minWidth: 8 }}
-                  title={`Withheld: ${tierCounts.withheld}`}
-                >
-                  <span className="text-[10px] font-bold text-slate-300 uppercase tracking-wide px-1 truncate">
-                    Withheld {tierCounts.withheld}
-                  </span>
-                </div>
-              )}
-              <span className="ml-2 shrink-0 text-[10px] font-bold uppercase tracking-wider text-slate-400 border border-slate-700/60 px-2 py-0.5 rounded bg-slate-900/60">
-                {zoneProv}
-              </span>
-            </div>
-            {/* W1 four cards: same tier names as bar segments; filled cards solid tint + dark text. */}
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-              {[
-                { tier: "Normal" as const, count: tierCounts.counts.Normal },
-                { tier: "Monitor" as const, count: tierCounts.counts.Monitor },
-                { tier: "Alarm" as const, count: tierCounts.counts.Alarm },
-                { tier: "Danger" as const, count: tierCounts.counts.Danger }
-              ].map(({ tier, count }) => {
-                const fill = tierCardFill(tier, count);
-                const isZero = count === 0;
-                const countText = isZero ? "text-slate-300" : "text-slate-900";
-                const labelText = isZero ? "text-slate-400" : "text-slate-900";
-                return (
-                  <div key={tier} className={`rounded-lg border ${fill} p-3 text-center`}>
-                    <p className={`text-2xl font-bold font-mono ${countText}`}>{count}</p>
-                    <p className={`text-[10px] font-bold uppercase tracking-widest ${labelText} mt-1`}>{tier}</p>
-                    <span className={`text-[9px] font-bold uppercase tracking-wider block mt-1 ${labelText}`}>
-                      {zoneProv} · {tier}
-                    </span>
-                  </div>
-                );
-              })}
-            </div>
-            <p className="text-[9px] text-slate-400 mt-1">
-              {scoredComponents} scored = {totalTiered} tiered + {tierCounts.withheld} withheld
-            </p>
-          </>
+          <TierDistribution
+            tiers={[
+              { tier: "Normal" as const, count: tierCounts.counts.Normal, hue: "bg-green-600 border-green-600/60" },
+              { tier: "Monitor" as const, count: tierCounts.counts.Monitor, hue: "bg-yellow-500 border-yellow-500/60" },
+              { tier: "Alarm" as const, count: tierCounts.counts.Alarm, hue: "bg-orange-600 border-orange-600/60" },
+              { tier: "Danger" as const, count: tierCounts.counts.Danger, hue: "bg-red-600 border-red-600/60" }
+            ].map(({ tier, count, hue }) => ({ name: tier, count, hue }))}
+            withheldCount={tierCounts.withheld}
+            scoredCount={scoredComponents}
+            provenance={zoneProv}
+            boundariesText={
+              data?.mcaConfigRecorded === true
+                ? "sideband dB boundaries — Normal <10 · Monitor [10,20) · Alarm [20,30) · Danger ≥30"
+                : null
+            }
+            unitLabel="sideband dB"
+          />
         ) : (
           <EmptyStatusCard
             title="No MCA distribution yet"

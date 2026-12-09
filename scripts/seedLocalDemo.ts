@@ -476,7 +476,8 @@ async function guardTarget(client: pg.PoolClient): Promise<void> {
 }
 
 export async function resolveTenant(
-  client: pg.PoolClient
+  client: pg.PoolClient,
+  companyName: string = DEMO_COMPANY_NAME
 ): Promise<{ companyId: number; userId: number; createdUser: boolean }> {
   // AUTHFIX: POST /api/auth/login authenticates strictly by LOWER(username)
   // (server.ts:11571-11574) — it never falls back to email and is not
@@ -485,6 +486,11 @@ export async function resolveTenant(
   // verifies against (hashPasswordSync -> verifyPassword), otherwise a stale
   // hash on a pre-existing row permanently blocks demo/demo123 even after a
   // re-seed.
+  //
+  // R3 isolation hardening: the target tenant/company is parameterized so a
+  // caller can resolve (or create) a dedicated ephemeral tenant instead of the
+  // shared demo tenant. Defaults to DEMO_COMPANY_NAME; the dev-only guard in
+  // guardTarget is unchanged.
   const byUsername = await client.query(
     `SELECT id, company_id
        FROM users
@@ -517,7 +523,7 @@ export async function resolveTenant(
   } else {
     const companyByName = await client.query(
       "SELECT id FROM companies WHERE LOWER(name) = LOWER($1) LIMIT 1",
-      [DEMO_COMPANY_NAME]
+      [companyName]
     );
     if (companyByName.rows.length > 0) {
       companyId = Number(companyByName.rows[0].id);
@@ -526,7 +532,7 @@ export async function resolveTenant(
         `INSERT INTO companies (name, subscription_plan)
          VALUES ($1, 'module_entitlements')
          RETURNING id`,
-        [DEMO_COMPANY_NAME]
+        [companyName]
       );
       companyId = Number(createdCompany.rows[0].id);
     }
@@ -1689,6 +1695,59 @@ async function printCounts(client: pg.PoolClient, companyId: number): Promise<vo
     const result = await client.query(sql, params);
     console.log(`  ${label.padEnd(24)} ${result.rows[0]?.n ?? 0}`);
   }
+}
+
+/**
+ * Seed a dedicated ephemeral tenant (parameterized company name) through the
+ * same insert functions as the demo seed. Dev-only guard retained; every write
+ * is tenant-scoped (WHERE tenant_id = $1). Safe to import under VITEST because
+ * `main()` is gated by `!process.env.VITEST` (seedLocalDemo.ts:1787).
+ */
+export async function seedEphemeralTenant(
+  client: pg.PoolClient,
+  companyName: string
+): Promise<{ companyId: number; userId: number; importId: number }> {
+  await guardTarget(client);
+  const tenant = await resolveTenant(client, companyName);
+  const importId = await findSeedImport(client, tenant.companyId);
+  await clearSeedGraph(client, tenant.companyId, importId);
+  const ids = await insertHierarchy(client, tenant.companyId, importId);
+  ids.userId = tenant.userId;
+
+  await client.query(
+    `ALTER TABLE analysis_results ADD COLUMN IF NOT EXISTS delta_t DOUBLE PRECISION NULL`
+  );
+  await client.query(
+    `ALTER TABLE analysis_results ADD COLUMN IF NOT EXISTS peak_dbmv DOUBLE PRECISION NULL`
+  );
+  await client.query(
+    `ALTER TABLE analysis_results ADD COLUMN IF NOT EXISTS baseline_dbmv DOUBLE PRECISION NULL`
+  );
+  await client.query(
+    `ALTER TABLE analysis_results ADD COLUMN IF NOT EXISTS delta_db DOUBLE PRECISION NULL`
+  );
+  await client.query(
+    `ALTER TABLE analysis_results ADD COLUMN IF NOT EXISTS severity_class VARCHAR(16) NULL`
+  );
+
+  await insertAnalysisHistory(client, tenant.companyId, importId);
+  await insertAnalysisResults(client, tenant.companyId, ids);
+  await insertMultiTechAnalysisResults(client, tenant.companyId, ids);
+  await insertOilSamples(client, tenant.companyId, ids);
+  await insertSurfaces(client, ids, tenant.companyId, tenant.userId);
+  await seedEntitlements(client, tenant.companyId);
+
+  return { companyId: tenant.companyId, userId: tenant.userId, importId };
+}
+
+/** Delete only the ephemeral tenant's seeded rows (tenant-scoped + marker-scoped),
+ *  never the shared demo tenant. */
+export async function clearEphemeralTenant(
+  client: pg.PoolClient,
+  companyId: number,
+  importId: number
+): Promise<void> {
+  await clearSeedGraph(client, companyId, importId);
 }
 
 async function main(): Promise<void> {

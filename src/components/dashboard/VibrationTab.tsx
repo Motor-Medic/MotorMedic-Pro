@@ -18,6 +18,7 @@ import {
   worstMeasuredReading
 } from "../../lib/dashboardSelectors";
 import { type DashboardPayload } from "../Dashboard";
+import TierDistribution from "./TierDistribution";
 import TelemetryProvenanceBadge from "../../components/diagnostics/TelemetryProvenanceBadge";
 
 const CARD = "bg-slate-900/50 border border-white/10 rounded-xl p-6";
@@ -184,61 +185,29 @@ export default function VibrationTab({
         </p>
 
         {totalZone > 0 ? (
-          <>
-            {/* S3: zone distribution labeled "measured" when measured telemetry exists, else "default score" */}
-            <div className="mb-2 flex items-center gap-2">
-              <span className={`text-[10px] font-bold uppercase tracking-wider ${zoneProv === "measured" ? "text-green-400" : "text-slate-400"}`}>
-                {zoneProv === "measured" ? "measured" : "default score"}
-              </span>
-              <span className="text-[10px] text-slate-500">
-                {zoneProv === "measured"
-                  ? "zones from measured overall velocity (mm/s RMS)"
-                  : "zones are score-derived, not measured (default score)"}
-              </span>
-            </div>
-            {/* H4: zone bar segments carry verbatim provenance badges on the segments themselves */}
-            <div className="h-10 rounded-lg overflow-hidden flex border border-white/10 mb-2">
-              {zones.map((zone) => {
-                const showLabel = zone.count > 0 && zone.count / totalZone >= 0.08;
-                return (
-                  <div
-                    key={zone.zone}
-                    className={`${zone.color} flex items-center justify-center min-w-0`}
-                    style={{ width: `${(zone.count / totalZone) * 100}%`, minWidth: zone.count > 0 ? 8 : 0 }}
-                    title={`${zone.zone}: ${zone.count}`}
-                  >
-                    {showLabel && (
-                      <span className="text-[10px] font-bold text-slate-950 uppercase tracking-wide px-1 truncate">
-                        {zone.key} {zone.count}
-                      </span>
-                    )}
-                  </div>
-                );
-              })}
-              {/* provenance badge on the bar itself */}
-              <span className="ml-2 shrink-0 text-[10px] font-bold uppercase tracking-wider text-slate-400 border border-slate-700/60 px-2 py-0.5 rounded bg-slate-900/60">
-                {zoneProv}
-              </span>
-            </div>
-
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-              {zones.map((zone) => {
-                const tierLabel = zone.key === "A" ? "Class A" : zone.key === "B" ? "Class B/C" : zone.key === "C" ? "Class B/C" : "Class A";
-                return (
-                  <div key={zone.zone} className={`rounded-lg border ${zone.border} bg-slate-950/40 p-3 text-center`}>
-                    <p className={`text-2xl font-bold font-mono ${zone.text}`}>{zone.count}</p>
-                    <p className="text-[10px] font-bold uppercase tracking-widest text-slate-500 mt-1">
-                      {zone.zone}
-                    </p>
-                    {/* S5: zone card carries registry-class badge, never health score */}
-                    <span className={`text-[9px] font-bold uppercase tracking-wider block mt-1 ${zone.text === "text-green-400" ? "text-green-400" : zone.text === "text-yellow-500" ? "text-yellow-400" : zone.text === "text-orange-400" ? "text-orange-400" : "text-red-400"}`}>
-                      {zoneProv} · {tierLabel}
-                    </span>
-                  </div>
-                );
-              })}
-            </div>
-          </>
+          <TierDistribution
+            tiers={zones.map((zone) => ({
+              name: zone.zone,
+              count: zone.count,
+              hue:
+                zone.key === "A"
+                  ? "bg-green-600 border-green-600/60"
+                  : zone.key === "B"
+                    ? "bg-yellow-500 border-yellow-500/60"
+                    : zone.key === "C"
+                      ? "bg-orange-600 border-orange-600/60"
+                      : "bg-red-600 border-red-600/60"
+            }))}
+            withheldCount={Math.max(0, scoredComponents - totalZone)}
+            scoredCount={scoredComponents}
+            provenance={zoneProv}
+            boundariesText={
+              latestRun != null && latestRun.machineGroup != null && latestRun.supportStiffness != null
+                ? `ISO 20816 boundaries — machine group ${latestRun.machineGroup}, support stiffness ${latestRun.supportStiffness} · class II bands: A/B 2.3, B/C 4.5, C/D 7.1 mm/s RMS`
+                : null
+            }
+            unitLabel="mm/s RMS"
+          />
         ) : (
           <EmptyStatusCard
             title="No vibration distribution yet"

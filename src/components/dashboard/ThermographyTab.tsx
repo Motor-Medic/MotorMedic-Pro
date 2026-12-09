@@ -20,6 +20,7 @@ import {
   thermographyPeakDeltaT
 } from "../../lib/dashboardSelectors";
 import { type DashboardPayload } from "../Dashboard";
+import TierDistribution from "./TierDistribution";
 import TelemetryProvenanceBadge from "../../components/diagnostics/TelemetryProvenanceBadge";
 
 const CARD = "bg-slate-900/50 border border-white/10 rounded-xl p-6";
@@ -144,62 +145,33 @@ export default function ThermographyTab({
             : "Unit: ΔT °C · No scored components yet."}
           <br />
           {totalZone > 0
-            ? `Criteria class and emissivity source not recorded on this tenant — zones are score-derived, not measured.`
+            ? `Criteria class and emissivity source not recorded on this tenant — tiers are score-derived, not measured.`
             : "Criteria class not recorded · No scored components yet."}
         </p>
 
         {totalZone > 0 ? (
-          <>
-            {/* S3: zone distribution labeled "measured" when measured telemetry exists, else "default score" */}
-            <div className="mb-2 flex items-center gap-2">
-              <span className={`text-[10px] font-bold uppercase tracking-wider ${zoneProv === "measured" ? "text-green-400" : "text-slate-400"}`}>
-                {zoneProv === "measured" ? "measured" : "default score"}
-              </span>
-              <span className="text-[10px] text-slate-500">ΔT criteria-class distribution (°C) · {zoneProv}</span>
-            </div>
-            {/* H4: zone bar segments carry verbatim provenance badges on the segments themselves */}
-            <div className="h-10 rounded-lg overflow-hidden flex border border-white/10 mb-2">
-              {zones.map((zone) => {
-                // K1: bar segment labels use the SAME band names as the four cards (Normal/Monitor/Alarm/Danger).
-                const thermalBand = zone.key === "A" ? "Normal" : zone.key === "B" ? "Monitor" : zone.key === "C" ? "Alarm" : "Danger";
-                const showLabel = zone.count > 0 && zone.count / totalZone >= 0.08;
-                return (
-                  <div
-                    key={zone.zone}
-                    className={`${zone.color} flex items-center justify-center min-w-0`}
-                    style={{ width: `${(zone.count / totalZone) * 100}%`, minWidth: zone.count > 0 ? 8 : 0 }}
-                    title={`${thermalBand}: ${zone.count}`}
-                  >
-                    {showLabel && (
-                      <span className="text-[10px] font-bold text-slate-950 uppercase tracking-wide px-1 truncate">
-                        {thermalBand} {zone.count}
-                      </span>
-                    )}
-                  </div>
-                );
-              })}
-              <span className="ml-2 shrink-0 text-[10px] font-bold uppercase tracking-wider text-slate-400 border border-slate-700/60 px-2 py-0.5 rounded bg-slate-900/60">
-                {zoneProv}
-              </span>
-            </div>
-
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-              {zones.map((zone) => {
-                const thermalBand = zone.key === "A" ? "Normal" : zone.key === "B" ? "Monitor" : zone.key === "C" ? "Alarm" : "Danger";
-                return (
-                  <div key={zone.zone} className={`rounded-lg border ${zone.border} bg-slate-950/40 p-3 text-center`}>
-                    <p className={`text-2xl font-bold font-mono ${zone.text}`}>{zone.count}</p>
-                    <p className="text-[10px] font-bold uppercase tracking-widest text-slate-500 mt-1">
-                      {thermalBand}
-                    </p>
-                    <span className={`text-[9px] font-bold uppercase tracking-wider block mt-1 ${zone.text === "text-green-400" ? "text-green-400" : zone.text === "text-yellow-500" ? "text-yellow-400" : zone.text === "text-orange-400" ? "text-orange-400" : "text-red-400"}`}>
-                      {zoneProv} · {thermalBand}
-                    </span>
-                  </div>
-                );
-              })}
-            </div>
-          </>
+          <TierDistribution
+            tiers={zones.map((zone) => {
+              const band = zone.key === "A" ? "Normal" : zone.key === "B" ? "Monitor" : zone.key === "C" ? "Alarm" : "Danger";
+              return {
+                name: band,
+                count: zone.count,
+                hue:
+                  band === "Normal"
+                    ? "bg-green-600 border-green-600/60"
+                    : band === "Monitor"
+                      ? "bg-yellow-500 border-yellow-500/60"
+                      : band === "Alarm"
+                        ? "bg-orange-600 border-orange-600/60"
+                        : "bg-red-600 border-red-600/60"
+              };
+            })}
+            withheldCount={Math.max(0, scoredComponents - totalZone)}
+            scoredCount={scoredComponents}
+            provenance={zoneProv}
+            boundariesText={null}
+            unitLabel="ΔT °C"
+          />
         ) : (
           <EmptyStatusCard
             title="No thermography distribution yet"

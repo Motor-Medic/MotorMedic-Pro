@@ -18,6 +18,7 @@ import {
   worstMeasuredReading
 } from "../../lib/dashboardSelectors";
 import { type DashboardPayload } from "../Dashboard";
+import TierDistribution from "./TierDistribution";
 import TelemetryProvenanceBadge from "../../components/diagnostics/TelemetryProvenanceBadge";
 
 const CARD = "bg-slate-900/50 border border-white/10 rounded-xl p-6";
@@ -315,47 +316,23 @@ export default function OilTab({
             : `No oil samples recorded for this tenant${demo ? " · sample dataset" : ""}.`}
         </p>
 
-        {/* Bar segments: Neutral-slate WITHHELD segment + tier segments */}
-        <div className="h-10 rounded-lg overflow-hidden flex border border-white/10 mb-3">
-          {withheld > 0 && (
-            <div className="bg-slate-700/50 flex items-center justify-center" style={{ width: `${(withheld / samples.length) * 100}%` }}>
-              <span className="text-[10px] font-bold text-slate-300">Withheld {withheld}</span>
-            </div>
-          )}
-          {[{ label: "Normal", count: tierCounts.Normal }, { label: "Monitor", count: tierCounts.Monitor }, { label: "Alarm", count: tierCounts.Alarm }, { label: "Danger", count: tierCounts.Danger }].map((seg) => {
-            const c = tierColor(seg.label as "Normal" | "Monitor" | "Alarm" | "Danger");
-            return seg.count > 0 ? (
-              <div key={seg.label} className={`${c.fill} flex items-center justify-center`} style={{ width: `${(seg.count / samples.length) * 100}%` }}>
-                <span className="text-[10px] font-bold text-slate-950 uppercase tracking-wide px-1 truncate">{seg.label} {seg.count}</span>
-              </div>
-            ) : null;
-          })}
-          {samples.length > 0 && tiered.length === 0 && (
-            <div className="bg-slate-700/50 flex items-center justify-center w-full">
-              <span className="text-[10px] font-bold text-slate-300">Withheld {samples.length}</span>
-            </div>
-          )}
-        </div>
-
-        {/* Four tier cards — solid fill only when count > 0, muted outline otherwise */}
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-          {["Normal", "Monitor", "Alarm", "Danger"].map((label) => {
-            const c = tierColor(label as "Normal" | "Monitor" | "Alarm" | "Danger");
-            const count = tierCounts[label as keyof typeof tierCounts];
-            const solid = count > 0;
-            return (
-              <div key={label} className={`rounded-lg border p-3 text-center ${solid ? c.solid : "border-white/20 bg-slate-800/50"} ${solid ? "text-slate-900" : "text-slate-500"}`}>
-                <p className={`text-2xl font-bold font-mono mb-1 ${solid ? c.text : "text-slate-500"}`}>{count}</p>
-                <p className={`text-[10px] font-bold uppercase tracking-widest ${solid ? c.text : "text-slate-500"}`}>{label}</p>
-              </div>
-            );
-          })}
-        </div>
-
-        {/* Reconciling line */}
-        <p className="text-[10px] text-slate-400 mt-3 font-mono">
-          {samples.length > 0 ? `${samples.length} scored = ${tiered.length} tiered + ${withheld} withheld` : "No scored samples — tier distribution withheld."}
-        </p>
+        <TierDistribution
+          tiers={[
+            { name: "Normal", count: tierCounts.Normal, hue: "bg-green-600 border-green-600/60" },
+            { name: "Monitor", count: tierCounts.Monitor, hue: "bg-yellow-500 border-yellow-500/60" },
+            { name: "Alarm", count: tierCounts.Alarm, hue: "bg-orange-600 border-orange-600/60" },
+            { name: "Danger", count: tierCounts.Danger, hue: "bg-red-600 border-red-600/60" }
+          ]}
+          withheldCount={withheld}
+          scoredCount={samples.length}
+          provenance={zoneProv}
+          boundariesText={
+            limitsRecorded
+              ? "Wear-metal alarm limits + ISO 4406 particle method recorded"
+              : null
+          }
+          unitLabel="wear ppm"
+        />
 
         {/* Single dynamic provenance sentence */}
         <p className="text-[10px] text-slate-400 mt-1">
