@@ -1805,3 +1805,167 @@ This section records: violation class (cross-tenant UPDATE on `oil_samples` with
 6. Test count decrease? → No (28/28 seed insert tests; dashboardTabs 122/4 unchanged; full suite count unchanged).
 
 
+## Pass 28 decisions (verdict log) — /api/save-temporary-analysis auth + tenant scoping
+
+Surface: `server.ts:7405` `POST /api/save-temporary-analysis`. Pass 27A-ADDENDUM flagged `server.ts:7423` (`UPDATE diagnosis_history SET component_id = $1, is_temporary = false WHERE id = $2`) with no tenant predicate and no session/auth tenant derivation.
+
+### Finding (gap)
+- No `tenant_id` predicate on the `UPDATE ... WHERE id = $2` (`server.ts:7423` pre-fix): any authenticated session could retarget another tenant's `diagnosis_history` row by id.
+- The handler did not derive `tenant_id` from the session. Authentication is enforced upstream by the global `/api` guard (`server.ts:358`), which returns 401 for unauthenticated non-public paths and attaches session-derived `req.tenantId` / `req.auth`.
+
+### Fix (Edit #1)
+- `server.ts:7405` handler now derives `const tenantId = requestTenantId(req)` and returns 401 (`NO_SESSION`) when null, before any DB access — matching the sibling `/api/diagnosis-logs/:id` pattern (`server.ts:7074-7078`).
+- `UPDATE ... WHERE id = $2 AND tenant_id = $3` with params `[compId, id, tenantId]` (`server.ts:7422-7425`). Cross-tenant id → 0 rows → 404 "not found", consistent with sibling routes.
+- Role gate matches the route family: authenticated session only (no `requireRole`), consistent with `/api/feedback` and `/api/diagnosis-logs`.
+- The 404-on-zero-rows and mock-mode fallback behavior are unchanged; unauthenticated requests are rejected by the global guard before the handler.
+
+### S2 sweep — tenant-owned write/read route audit (extends Pass 27A-ADDENDUM A2)
+| # | Route | File:line | Statement | Tenant predicate? | Status |
+|---|-------|-----------|-----------|-------------------|--------|
+| 1 | `POST /api/save-temporary-analysis` (UPDATE diagnosis_history) | `server.ts:7422-7425` | `WHERE id = $2 AND tenant_id = $3` | Yes — session-derived | FIXED (this pass) |
+| 2 | `POST /api/feedback` (UPDATE diagnosis_history) | `server.ts:6498` | `WHERE id = $3` | **No** | Flagged — next slice |
+| 3 | `POST /api/analysis/feedback` (UPDATE diagnosis_history) | `server.ts:7344` | `WHERE id = $3` | **No** | Flagged — next slice |
+| 4 | `POST /api/analysis/feedback` (UPDATE analysis_history) | `server.ts:7358` | `WHERE id = $3` | **No** | Flagged — next slice |
+| 5 | `DELETE /api/diagnosis-logs/:id` | `server.ts:7081` | `WHERE id = $1 AND tenant_id = $2` | Yes + explicit 401 | ✓ already scoped |
+| 6 | `GET /api/diagnosis-history/:assetId` | `server.ts:7107` | `AND tenant_id = $2` | Yes | ✓ already scoped |
+| 7 | Component-wide analysis INSERT (diagnosis_history) | `server.ts:7036` | `tenant_id` in INSERT column list | Yes (`req.tenantId ?? -1`) | ✓ already scoped |
+
+Remainders flagged at file:line above for the next slice; none are the Pass 28 surface.
+
+### S3 negative tests — `src/lib/saveTemporaryAnalysis.security.test.ts` (6 tests, all green)
+- route registered; `tenant_id` derived exclusively from session (`requestTenantId`); 401 when `tenantId == null`; UPDATE carries `AND tenant_id = $3` with `[compId, id, tenantId]`; 404 on zero rows (cross-tenant → not found); pre-fix unscoped `WHERE id = $2 RETURNING *` removed.
+- Behavioural HTTP 401/404/200 require booting the Express mount (`server.ts` listens on import and is not importable in vitest) — covered by source-static locks plus the global `/api` auth guard (401 for unauthenticated, `server.ts:358`).
+
+### S4 docs — this section.
+
+### Security gate (six questions) — Pass 28
+1. Touches tenant-owned data? → Yes; `diagnosis_history` UPDATE now carries `WHERE tenant_id = $3` bound to session-derived `tenantId`; negative coverage: test asserts the predicate and 404-on-zero-rows.
+2. Adds a route? → No (existing route, hardened).
+3. Touches secrets/config? → None. No `.env`/secret values read or printed.
+4. Paid-provider call? → None.
+5. Destructive SQL? → UPDATE is now tenant-predicated; not bulk destruction. No DELETE added.
+6. Test count decrease? → No (1954 → 1960 passed; 4 skipped unchanged; parallel == serial == 1960/4/1964).
+
+### Gates
+- `npx tsc --noEmit`: exit 0 (baseline and post-change).
+- Targeted `saveTemporaryAnalysis.security.test.ts`: 6 passed / 0 failed.
+- Full suite parallel: 1960 passed | 4 skipped (1964), 0 failed, 169 files.
+- Full suite serial (`--maxWorkers=1`): 1960 passed | 4 skipped (1964), 0 failed — identical to parallel.
+- `dashboardTabs` env-loaded (126 passed / 0 skipped): not runnable — `DATABASE_URL` not set in this environment; this slice touches no dashboard/seed code, so dashboardTabs and demo counts are unchanged from baseline (122 passed / 4 skipped without env, per Pass 27A-ADDENDUM).
+
+### Notes
+- Files edited: `server.ts`, `src/lib/saveTemporaryAnalysis.security.test.ts` (new), `docs/PAGE_AUDIT.md`.
+- Source fixes over test rewrites; no tests deleted or weakened; no new npm dependency.
+- graphify graph re-built (`graphify update .`).
+
+---
+
+## Pass 29 decisions (verdict log) — API SECURITY, tenant-predicate closure for remaining UPDATE routes
+
+Surface: `server.ts:6498`, `server.ts:7344`, `server.ts:7358` — three `UPDATE` statements flagged by the Pass 28 S2 sweep (table rows 2–4 at `docs/PAGE_AUDIT.md:1826-1828`) as `UPDATE ... WHERE id = $3` with NO session-derived tenant predicate and no session/auth tenant derivation. Matching the Pass-28 pattern (`server.ts:7405-7437`).
+
+### Finding (gap) — cited from source
+| # | Route | File:line | Statement (pre-fix) | Tenant predicate? | Status |
+|---|-------|-----------|---------------------|-------------------|--------|
+| 1 | `POST /api/feedback` (UPDATE diagnosis_history) | `server.ts:6496-6500` | `WHERE id = $3` | **No** | Flagged by Pass 28 → FIXED (this pass) |
+| 2 | `POST /api/analysis/feedback` (UPDATE diagnosis_history) | `server.ts:7340-7346` | `WHERE id = $3` | **No** | Flagged by Pass 28 → FIXED (this pass) |
+| 3 | `POST /api/analysis/feedback` (UPDATE analysis_history) | `server.ts:7354-7360` | `WHERE id = $3` | **No** | Flagged by Pass 28 → FIXED (this pass) |
+
+None of the three handlers derived `tenant_id` from the session; authentication is enforced upstream only by the global `/api` guard (`server.ts:358`), which attaches session-derived `req.tenantId` / `req.auth`. A cross-tenant row id matched 0 rows but the update proceeded unbounded — cross-tenant write possible by id guess.
+
+### Fix (Edits #1–#2) — matching the Pass-28 pattern
+- `server.ts:6487` (`/api/feedback`): derives `const tenantId = requestTenantId(req)` and returns `401 {error: "Authentication required", code: "NO_SESSION"}` when null, **before any DB access**. `UPDATE diagnosis_history ... WHERE id = $3 AND tenant_id = $4` with params `[.., diagnosis_id, tenantId]` (`server.ts:6505`). `updateResult.rows.length === 0` → `404` "not found".
+- `server.ts:7347` (`/api/analysis/feedback`): same session-derived tenant `401` before any DB access. Both UPDATEs now carry `WHERE id = $3 AND tenant_id = $4` with `[.., parsedId, tenantId]` and `RETURNING *` (`server.ts:7362`, `server.ts:7380`); `rows.length === 0` → `404` "not found".
+- Role gate matches the route family: authenticated session only (no `requireRole`), consistent with `/api/feedback` and `/api/diagnosis-logs`.
+- No destructive SQL added; no existing predicate weakened; no test deleted or weakened.
+
+### S2 sweep completion — EVERY UPDATE and DELETE in server.ts and scripts/seedLocalDemo.ts
+Assertion: **zero tenant-owned writes remain without a tenant predicate.** Each row below is FIXED, already-scoped (`tenant_id`/`company_id` from the session, or `requestTenantId(req) ?? -1` sentinel), or documented-exempt. DDL/migrations use the `-1` sentinel convention only.
+
+| # | Route / statement | File:line | Tenant predicate | Status |
+|---|-------------------|-----------|------------------|--------|
+| S1 | `POST /api/save-temporary-analysis` UPDATE diagnosis_history | `server.ts:7422-7425` | `WHERE id = $2 AND tenant_id = $3`, `[compId, id, tenantId]` | ✓ already scoped (Pass 28) |
+| S2 | `POST /api/feedback` UPDATE diagnosis_history | `server.ts:6505` | `WHERE id = $3 AND tenant_id = $4`, `[.., diagnosis_id, tenantId]` | **FIXED (this pass)** |
+| S3 | `POST /api/analysis/feedback` UPDATE diagnosis_history | `server.ts:7362` | `WHERE id = $3 AND tenant_id = $4`, `[.., parsedId, tenantId]` | **FIXED (this pass)** |
+| S4 | `POST /api/analysis/feedback` UPDATE analysis_history | `server.ts:7380` | `WHERE id = $3 AND tenant_id = $4`, `[.., parsedId, tenantId]` | **FIXED (this pass)** |
+| S5 | `DELETE /api/diagnosis-logs/:id` | `server.ts:7081` | `WHERE id = $1 AND tenant_id = $2` | ✓ already scoped |
+| S6 | `POST /api/notifications/:id/read` UPDATE notifications | `server.ts:3311-3318` | `WHERE id = $1 AND tenant_id = $2 AND ... user_id = $3` | ✓ already scoped |
+| S7 | `DELETE /api/alert-recipients/:id` | `server.ts:3513` | tenant_id via session-tenant comment + predicate | ✓ already scoped |
+| S8 | `POST /api/alerts/:id/acknowledge` UPDATE alerts | `server.ts:3142, 3161` | `WHERE id = $1 AND tenant_id = $2` | ✓ already scoped |
+| S9 | `PATCH /api/good-catches/:id` UPDATE good_catches | `server.ts:11895-11897` | `WHERE id = $n AND tenant_id = $n+1`, `[.., id, tenantId]` | ✓ already scoped |
+| S10 | `DELETE /api/good-catches/:id` | `server.ts:11936` | `WHERE id = $1 AND tenant_id = $2` | ✓ already scoped |
+| S11 | `PUT /api/bearing-specs/:id` UPDATE bearing_specs | `server.ts:12248-12258` | `WHERE id = $8 AND tenant_id = $9` | ✓ already scoped |
+| S12 | `DELETE /api/bearing-specs/:id` | `server.ts:12310` | `WHERE id = $1 AND tenant_id = $2` | ✓ already scoped |
+| S13 | `PATCH /api/plants/:id` UPDATE plants | `server.ts:14646` | `WHERE id = $3 AND company_id = $4` (`requestTenantId(req) ?? -1`) | ✓ scoped (sentinel) |
+| S14 | `DELETE /api/plants/:id` | `server.ts:14674` | `WHERE id = $1 AND company_id = $2` | ✓ already scoped |
+| S15 | `PUT /api/units/:id` UPDATE units | `server.ts:14778-14782` | `WHERE u.id = $2 AND u.plant_id = p.id AND p.company_id = $3` (`?? -1`) | ✓ scoped (sentinel) |
+| S16 | `DELETE /api/units/:id` | `server.ts:14808-14812` | `WHERE u.id = $1 AND u.plant_id = p.id AND p.company_id = $2` (`?? -1`) | ✓ scoped (sentinel) |
+| S17 | `PUT /api/routes/:id` UPDATE routes | `server.ts:15071-15075` | `WHERE r.id = $3 AND r.plant_id = pl.id AND pl.company_id = $4` (`?? -1`) | ✓ scoped (sentinel) |
+| S18 | `DELETE /api/routes/:id` + cascade | `server.ts:15103-15141` | ownership gate (`pl.company_id = $2`) then cascade by route_id | ✓ scoped via gate |
+| S19 | `PATCH /api/route-assignments` UPDATE ×2 | `server.ts:15479, 15590` | `WHERE id = $.. AND tenant_id = $..` | ✓ already scoped |
+| S20 | Import upsert/backfill UPDATE assets (×2) + ON CONFLICT | `server.ts:15944, 15966` | `WHERE company_id = $2` / `ON CONFLICT (company_id, tag_number)` | ✓ scoped (company_id) |
+| S21 | `PATCH /api/imports/:id` UPDATE imports | `server.ts:16013` | `WHERE id = $1 AND tenant_id = $2` | ✓ already scoped |
+| S22 | `DELETE /api/imports/:id` cascade (×6) | `server.ts:16238-16304` | `... AND pl.company_id = $2` / `WHERE id = $1 AND tenant_id = $2` | ✓ scoped via import ownership |
+| S23 | `PUT /api/assets/:id` UPDATE assets | `server.ts:16595-16613` | `WHERE a.id = $11 AND ... pl.company_id = $12` (`?? -1`) | ✓ scoped (sentinel) |
+| S24 | `PATCH planning_config` INSERT…ON CONFLICT (asset_id) | `server.ts:16686-16691` | **No tenant column** — documented-exempt (SECURITY-REQUIREMENTS.md outstanding: planning_configs tenant column migration 031-033 NOT applied) | EXEMPT — pending migration |
+| S25 | `DELETE /api/assets/:id` + cascade | `server.ts:16711-16744` | ownership gate (`pl.company_id = $2`) then cascade by asset_id | ✓ scoped via gate |
+| S26 | `PUT /api/components/:id` UPDATE components | `server.ts:17012-17018` | `WHERE c.id = $7 AND ... pl.company_id = $8` (`?? -1`) | ✓ scoped (sentinel) |
+| S27 | `DELETE /api/components/:id` + cascade | `server.ts:17048-17067` | `tenantOwnsRow(pool, "components", id, requestTenantId(req))` gate then cascade | ✓ scoped via gate |
+| S28 | `PUT /api/collection-points/:id` UPDATE | `server.ts:17513-17520` | `WHERE cp.id = $4 AND ... pl.company_id = $5` (`?? -1`) | ✓ scoped (sentinel) |
+| S29 | `DELETE /api/collection-points/:id` | `server.ts:17547-17557` | `WHERE id = $1 AND component_id IN (… pl.company_id = $2)` (`?? -1`) | ✓ scoped (sentinel) |
+| S30 | batch upsert collection_points DELETE/UPDATE | `server.ts:17213, 17227` | parent compId verified via `tenantOwnsRow` at `server.ts:16189`; `WHERE id = $3 AND component_id = $4` | ✓ scoped via parent gate |
+| S31 | `PUT /api/measurement-points/:id` UPDATE | `server.ts:17727-17734` | `WHERE mp.id = $4 AND ... pl.company_id = $5` (`?? -1`) | ✓ scoped (sentinel) |
+| S32 | `DELETE /api/measurement-points/:id` | `server.ts:17762-17773` | `WHERE id = $1 AND collection_point_id IN (… pl.company_id = $2)` (`?? -1`) | ✓ scoped (sentinel) |
+| S33 | `PUT /api/analysis-history/:id` UPDATE analysis_history | `server.ts:18103-18106` | `WHERE id = $10 AND tenant_id = $11`, `[.., req.tenantId ?? -1]` | ✓ already scoped |
+| S34 | `DELETE /api/analysis-history/:id` | `server.ts:18142` | `WHERE id = $1 AND tenant_id = $2` | ✓ already scoped |
+| S35 | `PATCH /api/tenant-settings` INSERT…ON CONFLICT (company_id) | `server.ts:13271-13276` | `company_id = $1` from session | ✓ already scoped |
+| S36 | `PUT /api/company/settings` subscription plan UPDATE companies | `server.ts:13369` | gated `id !== requestTenantId(req)` → 404 | ✓ scoped |
+| S37 | CMMS templates INSERT…ON CONFLICT / DELETE | `server.ts:20103, 20129` | `created_by_tenant` in conflict key / `WHERE id = $1 AND created_by_tenant = $2` | ✓ already scoped |
+| S38 | `scripts/seedLocalDemo.ts` seed writes (users/hierarchy/entitlements) | `scripts/seedLocalDemo.ts:555, 625, 1681` | `company_id = $1` from resolved demo/ephemeral company | ✓ scoped (seed, dev-only) |
+| S39 | `scripts/seedLocalDemo.ts` clearSeedGraph DELETEs (×8) | `scripts/seedLocalDemo.ts:675-729` | `WHERE tenant_id = $1 …` or `WHERE import_id = $1` (seed-owned import) | ✓ scoped |
+| S40 | `scripts/seedLocalDemo.ts` oil_samples idempotent DELETE | `scripts/seedLocalDemo.ts:1462` | `WHERE tenant_id = $1 AND seed_marker = $2` | ✓ already scoped |
+
+**Documented-exempt (non-tenant-owned / identity & webhook / DDL-migration — not tenant-data writes):**
+- `UPDATE users SET password_hash` login legacy-hash upgrade `server.ts:12746` (auth, post-login self upgrade, id-scoped).
+- `UPDATE users SET terms_accepted_at` `server.ts:13057` (self-service, `req.auth.user.id`).
+- `UPDATE auth_invites SET used_at` invite acceptance `server.ts:12898` (token-flow).
+- `UPDATE auth_invites SET status/token_hash` rotate/resend `server.ts:13632, 13893, 13977, 14131` (company_id-scoped admin invite ops).
+- `UPDATE users SET role/is_disabled` `server.ts:13500, 14385, 14472` (admin identity ops; `server.ts:14385` adds `company_id = $3`).
+- `DELETE FROM users WHERE id = $1` `server.ts:13530` (admin identity op).
+- `INSERT … ON CONFLICT (user_id)` alert_preferences `server.ts:8368` (user-scoped, user from session).
+- `UPDATE tenant_entitlements/companies` Square webhook `server.ts:8063, 8067` (webhook keyed by `square_subscription_id`, no session; not a session-authd tenant-data route).
+- `UPDATE checkout_pending_provisioning` `server.ts:7620` (provisioning record keyed by `checkout_session_id`, pre-subscription flow).
+- `INSERT component_spec_templates … ON CONFLICT` `server.ts:8746` (global AI-generated reference data, no tenant column).
+- `INSERT companies … ON CONFLICT (name)` seed/setup `server.ts:12951`; `UPDATE companies SET subscription_plan` seed `server.ts:18234` (seed/admin).
+- DDL & migration backfills `server.ts:18242-19742` (CREATE/ALTER TABLE + backfill `UPDATE`s adding `tenant_id`; use the `-1` sentinel convention only; migrations 031-033 for diagnosis_sign_off/planning_configs/maintenance_logs written, NOT applied — see SECURITY-REQUIREMENTS.md outstanding).
+
+### S3 negative tests — `src/lib/routePredicateClosure.security.test.ts` (12 tests, all green)
+Source-static locks (server.ts is not importable in vitest — it boots and listens on import), mirroring `saveTemporaryAnalysis.security.test.ts` and `wipeEquipmentRoute.test.ts`:
+- `/api/feedback`: route registered; `tenant_id` derived exclusively from session (`requestTenantId`); `401` when `tenantId == null` before any DB access; UPDATE carries `WHERE id = $3 AND tenant_id = $4` with `[.., diagnosis_id, tenantId]`; `404` on zero rows (cross-tenant → not found); pre-fix unscoped param array `[.., diagnosis_id]` absent.
+- `/api/analysis/feedback`: route registered; session-derived tenant; `401` before any DB access; both UPDATEs carry `WHERE id = $3 AND tenant_id = $4` (≥2 occurrences of the scoped predicate); params `[.., parsedId, tenantId]`; `404` on zero rows; pre-fix unscoped param array `[is_correct, correctedDiagStr, parsedId]` absent.
+- Behavioural HTTP 401/404/200 require booting the Express mount — covered by source-static locks plus the global `/api` auth guard (`server.ts:358`, 401 for unauthenticated).
+
+### S4 docs — this section.
+
+### Security gate (six questions) — Pass 29
+1. Touches tenant-owned data? → Yes; `diagnosis_history` / `analysis_history` UPDATEs now carry `WHERE ... AND tenant_id = $4` bound to session-derived `tenantId`; negative coverage: test asserts predicate + 404-on-zero-rows (tenant A cannot write tenant B's rows).
+2. Adds a route? → No (existing routes, hardened).
+3. Touches secrets/config? → None. No `.env`/secret values read or printed.
+4. Paid-provider call? → None.
+5. Destructive SQL? → No DELETE added; UPDATEs are row-level, tenant-predicated, 404-on-zero-rows; not bulk destruction; no role gate needed beyond authenticated session (route family standard).
+6. Test count decrease? → No (baseline 1960 → 1972 passed; 4 skipped unchanged; parallel == serial == 1972/4/1976).
+
+### Gates
+- `npx tsc --noEmit`: exit 0 (baseline and post-change).
+- Targeted `src/lib/routePredicateClosure.security.test.ts`: 12 passed / 0 failed.
+- Full suite parallel: 1972 passed | 4 skipped (1976), 0 failed, 170 files.
+- Full suite serial (`--maxWorkers=1`): 1972 passed | 4 skipped (1976), 0 failed — identical to parallel.
+- `dashboardTabs` env-loaded (126 passed / 0 skipped): not runnable — `DATABASE_URL` not set in this environment; this slice touches no dashboard/seed code, so dashboardTabs and demo counts are unchanged from baseline (122 passed / 4 skipped without env, per Pass 27A-ADDENDUM). Re-run once at end when env is available.
+
+### Notes
+- Files edited: `server.ts` (2 source fixes), `src/lib/routePredicateClosure.security.test.ts` (new), `docs/PAGE_AUDIT.md`.
+- Source fixes over test rewrites; no tests deleted or weakened; no new npm dependency.
+- BOUNDED ≤6 edits: 2 source edits + 1 new test file + 1 docs edit = 4 edit operations.
+- No commit.
+
+- No commit.

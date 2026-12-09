@@ -6484,6 +6484,13 @@ app.post('/api/feedback', async (req, res) => {
       return res.status(400).json({ error: "Missing diagnosis_id or was_correct" });
     }
 
+    // SEC-PASS-29: tenant is derived exclusively from the verified session; reject
+    // anonymous requests before any DB access. Never trust a client-supplied tenant.
+    const tenantId = requestTenantId(req);
+    if (tenantId == null) {
+      return res.status(401).json({ error: "Authentication required", code: "NO_SESSION" });
+    }
+
     // Save to diagnosis_feedback
     await pool.query(
       `INSERT INTO diagnosis_feedback (diagnosis_id, was_correct, corrected_fault, user_notes, user_id, timestamp)
@@ -6492,12 +6499,15 @@ app.post('/api/feedback', async (req, res) => {
     );
 
     // Update diagnosis_history
-    await pool.query(
+    const updateResult = await pool.query(
       `UPDATE diagnosis_history 
        SET was_correct = $1, corrected_diagnosis = $2, user_feedback_timestamp = CURRENT_TIMESTAMP
-       WHERE id = $3`,
-      [was_correct, was_correct ? null : (corrected_fault || null), diagnosis_id]
+       WHERE id = $3 AND tenant_id = $4`,
+      [was_correct, was_correct ? null : (corrected_fault || null), diagnosis_id, tenantId]
     );
+    if (updateResult.rows.length === 0) {
+      return res.status(404).json({ error: `Diagnosis history record with ID ${diagnosis_id} not found.` });
+    }
 
     // Retrieve diagnosis_history to add to learning_database
     const diagHistoryRes = await pool.query(
@@ -7334,16 +7344,28 @@ app.post("/api/analysis/feedback", async (req, res) => {
 
         const correctedDiagStr = correctedDiagObj ? JSON.stringify(correctedDiagObj) : null;
 
+        // SEC-PASS-29: tenant is derived exclusively from the verified session;
+        // reject anonymous requests before any DB access. Cross-tenant id -> 0
+        // rows -> 404.
+        const tenantId = requestTenantId(req);
+        if (tenantId == null) {
+          return res.status(401).json({ error: "Authentication required", code: "NO_SESSION" });
+        }
+
         // 1. Update diagnosis_history table
         try {
-          await pool.query(
+          const diagResult = await pool.query(
             `UPDATE diagnosis_history 
              SET was_correct = $1, 
                  corrected_diagnosis = $2, 
                  user_feedback_timestamp = CURRENT_TIMESTAMP
-             WHERE id = $3`,
-            [is_correct, correctedDiagStr, parsedId]
+             WHERE id = $3 AND tenant_id = $4
+             RETURNING *`,
+            [is_correct, correctedDiagStr, parsedId, tenantId]
           );
+          if (diagResult.rows.length === 0) {
+            return res.status(404).json({ error: `Diagnosis history record with ID ${parsedId} not found.` });
+          }
           console.log(`✅ [Feedback Loop] Updated diagnosis_history for ID ${parsedId}`);
         } catch (dbErr: any) {
           console.warn(`⚠️ [Feedback Loop] Could not update diagnosis_history: ${dbErr.message}`);
@@ -7351,13 +7373,17 @@ app.post("/api/analysis/feedback", async (req, res) => {
 
         // 2. Update analysis_history table
         try {
-          await pool.query(
+          const analysisResult = await pool.query(
             `UPDATE analysis_history 
              SET was_correct = $1, 
                  corrected_diagnosis = $2
-             WHERE id = $3`,
-            [is_correct, correctedDiagStr, parsedId]
+             WHERE id = $3 AND tenant_id = $4
+             RETURNING *`,
+            [is_correct, correctedDiagStr, parsedId, tenantId]
           );
+          if (analysisResult.rows.length === 0) {
+            return res.status(404).json({ error: `Analysis history record with ID ${parsedId} not found.` });
+          }
           console.log(`✅ [Feedback Loop] Updated analysis_history for ID ${parsedId}`);
         } catch (dbErr: any) {
           console.warn(`⚠️ [Feedback Loop] Could not update analysis_history: ${dbErr.message}`);
@@ -7413,15 +7439,23 @@ app.post("/api/save-temporary-analysis", async (req, res) => {
       return res.status(400).json({ error: "Missing or invalid analysis_id or component_id parameters." });
     }
 
+    // SEC-PASS-28: tenant is derived exclusively from the verified session
+    // (set by the global /api auth guard, server.ts:358). Reject anonymous
+    // requests before any DB access; never trust a client-supplied tenant.
+    const tenantId = requestTenantId(req);
+    if (tenantId == null) {
+      return res.status(401).json({ error: "Authentication required", code: "NO_SESSION" });
+    }
+
     if (!pool) {
       console.warn("⚠️ Pool not initialized. Running mock update for save-temporary-analysis.");
       return res.json({ success: true, message: "Analysis successfully saved (Mock Mode)." });
     }
 
-    console.log(`💾 Saving temporary analysis ID ${id} under component ID ${compId}`);
+    console.log(`💾 Saving temporary analysis ID ${id} under component ID ${compId} for tenant ${tenantId}`);
     const updateResult = await pool.query(
-      "UPDATE diagnosis_history SET component_id = $1, is_temporary = false WHERE id = $2 RETURNING *",
-      [compId, id]
+      "UPDATE diagnosis_history SET component_id = $1, is_temporary = false WHERE id = $2 AND tenant_id = $3 RETURNING *",
+      [compId, id, tenantId]
     );
 
     if (updateResult.rows.length === 0) {
