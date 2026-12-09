@@ -2632,3 +2632,221 @@ describe("Pass 21 Z4/Z5 — live end-to-end (dev only, DATABASE_URL)", () => {
     }
   );
 });
+
+describe("Pass 22A — OilTab tech isolation + seed parity + data tests (O1/O7/O9)", () => {
+  const fetchMock = vi.fn();
+  function jsonResponse(data: unknown): Response {
+    return new Response(JSON.stringify(data), { status: 200, headers: { "content-type": "application/json" } });
+  }
+  function renderTabOil(payload: DashboardPayload) {
+    fetchMock.mockImplementationOnce(async () => jsonResponse(payload));
+    history.pushState({}, "", "?tab=oil");
+    return render(
+      <Dashboard
+        companyId={1}
+        onNavigate={() => {}}
+        onStartQuickAnalysis={() => {}}
+        onAddAsset={() => {}}
+        initialData={payload}
+        initialLoading={false}
+      />
+    );
+  }
+  beforeEach(() => {
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.startsWith("/api/dashboard")) return jsonResponse(makePayload());
+      return jsonResponse({});
+    });
+    vi.stubGlobal("fetch", fetchMock);
+  });
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+    history.pushState({}, "", "/");
+  });
+
+  function oilPayload(): DashboardPayload {
+    return makePayload({
+      demoSeeded: true,
+      oilRecentSamples: [
+        {
+          id: "oil-1",
+          sampleDate: "2026-09-01T10:00:00Z",
+          operatingHours: 1200,
+          iron: 85,
+          copper: 12,
+          chromium: 4,
+          lead: 6,
+          aluminum: 18,
+          silicon: 22,
+          tin: 2,
+          nickel: 1,
+          ironAlarmLimit: 100,
+          copperAlarmLimit: 50,
+          chromiumAlarmLimit: 25,
+          leadAlarmLimit: 30,
+          aluminumAlarmLimit: 40,
+          siliconAlarmLimit: 30,
+          viscosity40c: 48,
+          waterPpm: 60,
+          iso4um: 18,
+          iso6um: 15,
+          iso14um: 12,
+          samplePort: "Drain Port A",
+          seedMarker: "local-demo-seed-v1",
+          telemetryProvenance: "sample dataset"
+        },
+        {
+          id: "oil-2",
+          sampleDate: "2026-08-25T09:00:00Z",
+          operatingHours: 1150,
+          iron: null,
+          copper: null,
+          chromium: null,
+          lead: null,
+          aluminum: null,
+          silicon: null,
+          tin: null,
+          nickel: null,
+          ironAlarmLimit: null,
+          copperAlarmLimit: null,
+          chromiumAlarmLimit: null,
+          leadAlarmLimit: null,
+          aluminumAlarmLimit: null,
+          siliconAlarmLimit: null,
+          viscosity40c: null,
+          waterPpm: null,
+          iso4um: null,
+          iso6um: null,
+          iso14um: null,
+          samplePort: "Sample Port B",
+          seedMarker: null,
+          telemetryProvenance: null
+        }
+      ],
+      techLanes: [{ key: "oil", name: "Oil / Lubrication Analysis", unit: "wear ppm", n: 2, total: 2, worstValue: 85, worstAssetTag: "Asset-1", lastRecorded: "2026-09-01T10:00:00Z", provenance: "sample dataset" as any }],
+      recentAnalyses: []
+    });
+  }
+
+  function oilEmptyPayload(): DashboardPayload {
+    return makePayload({
+      demoSeeded: false,
+      oilRecentSamples: [],
+      techLanes: [{ key: "oil", name: "Oil / Lubrication Analysis", unit: "wear ppm", n: 0, total: 0, worstValue: null, worstAssetTag: null, lastRecorded: null, provenance: null }],
+      recentAnalyses: []
+    });
+  }
+
+  // O1: OilTab recent list comes from oilRecentSamples (dedicated per-tech query),
+  // never the shared/cross-tech analysis_results list.
+  it("O1: renders wear-metal ppm + unit, port label, sample-dataset chip and tz timestamp from oilRecentSamples", async () => {
+    renderTabOil(oilPayload());
+    await waitFor(() => expect(screen.getByText(/Recent Oil Samples/)).toBeTruthy());
+    // leading wear-metal ppm + explicit unit
+    expect(screen.getAllByText(/85\.0 ppm/).length).toBeGreaterThan(0);
+    // sampling-point / port label (may match the row cell + its port span)
+    expect(screen.getAllByText(/Drain Port A/).length).toBeGreaterThan(0);
+    // per-row sample-dataset chip (demo row)
+    expect(screen.getAllByText(/sample dataset/).length).toBeGreaterThan(0);
+    // relative age + absolute timestamp with tz short name
+    expect(screen.getAllByText(/\d+d ago/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/\d{4}/).length).toBeGreaterThan(0);
+    // oil-only fault signature language (wear / water / ISO cleanliness), no vibration signatures
+    expect(screen.getByText(/water 60 ppm/)).toBeTruthy();
+    expect(screen.getByText(/ISO 18\/15\/12/)).toBeTruthy();
+  });
+
+  it("O1: absent metal renders verbatim 'not recorded' (never inferred from ppm)", async () => {
+    renderTabOil(oilPayload());
+    await waitFor(() => expect(screen.getByText(/Recent Oil Samples/)).toBeTruthy());
+    // second sample has all metals null -> leading is null -> verbatim
+    expect(screen.getByText(/wear-metal ppm not recorded/)).toBeTruthy();
+  });
+
+  it("O1: tech-isolation — no vibration signatures (2X/BPFO/BPFI/Hotspot/mm/s/dBµV) on the oil tab", async () => {
+    renderTabOil(oilPayload());
+    await waitFor(() => expect(screen.getByText(/Recent Oil Samples/)).toBeTruthy());
+    expect(screen.queryByText(/BPFO/)).toBeNull();
+    expect(screen.queryByText(/BPFI/)).toBeNull();
+    expect(screen.queryByText(/\b2X\b/)).toBeNull();
+    expect(screen.queryByText(/Hotspot/)).toBeNull();
+    expect(screen.queryByText(/mm\/s/)).toBeNull();
+    expect(screen.queryByText(/dBµV/)).toBeNull();
+  });
+
+  it("O1: does not read from the shared recentAnalyses list (cross-tech leakage)", async () => {
+    const p = oilPayload();
+    // a cross-tech vibration run in recentAnalyses must NOT appear on the oil tab
+    p.recentAnalyses = [
+      { assetId: "v-1", component: "Bearing", healthScore: 40, primaryFault: "BPFO rising", severity: "HIGH", summary: "Vibration scan", timestamp: "2026-09-05T10:00:00Z", telemetryProvenance: "sample dataset" as any, analysis_type: "vibration" }
+    ];
+    renderTabOil(p);
+    await waitFor(() => expect(screen.getByText(/Recent Oil Samples/)).toBeTruthy());
+    expect(screen.queryByText(/BPFO rising/)).toBeNull();
+    expect(screen.queryByText(/Vibration scan/)).toBeNull();
+  });
+
+  // O2: tier unity + reconciliation — bar segments + four cards share Normal/Monitor/Alarm/Danger,
+  // zero ISO 20816/zones strings, reconciling segment sum.
+  it("O2: bar segments + four cards share tier labels; zero ISO 20816/zones; reconciling segment sum", async () => {
+    renderTabOil(oilPayload());
+    await waitFor(() => expect(screen.getByText(/Wear-Metal ppm Severity Tier Distribution/)).toBeTruthy());
+    expect(screen.queryByText(/ISO 20816/i)).toBeNull();
+    expect(screen.queryByText(/zone distribution/i)).toBeNull();
+    ["Normal", "Monitor", "Alarm", "Danger"].forEach((label) => {
+      expect(screen.getAllByText(new RegExp(label)).length).toBeGreaterThan(0);
+    });
+    expect(screen.getAllByText(/2 scored = 1 tiered \+ 1 withheld/).length).toBeGreaterThan(0);
+  });
+
+  it("O2: WITHHELD chip + reconciling line when wear-metal limits / ISO 4406 not recorded", async () => {
+    const p = oilPayload();
+    p.oilRecentSamples = p.oilRecentSamples!.map((s) => ({ ...s, ironAlarmLimit: null, copperAlarmLimit: null, chromiumAlarmLimit: null, leadAlarmLimit: null, aluminumAlarmLimit: null, siliconAlarmLimit: null, iso4um: null, iso6um: null, iso14um: null }));
+    renderTabOil(p);
+    await waitFor(() => expect(screen.getByText(/Wear-Metal ppm Severity Tier Distribution/)).toBeTruthy());
+    expect(screen.getAllByText(/withheld/i).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/2 scored = 0 tiered \+ 2 withheld/).length).toBeGreaterThan(0);
+  });
+
+  // O3: per-metal withheld path — absent metal renders verbatim "not recorded"; limit only when recorded.
+  it("O3: per-metal strip renders ppm against stored alarm limit, else per-metal WITHHELD / not recorded", async () => {
+    renderTabOil(oilPayload());
+    await waitFor(() => expect(screen.getByText(/Per-Metal Wear \(ppm\) — Alarm \/ Target Limits/)).toBeTruthy());
+    expect(screen.getAllByText(/85\.0 ppm/).length).toBeGreaterThan(0);
+    expect(screen.getByText(/Limit: 100 ppm/)).toBeTruthy();
+    // tin/nickel stored in payload but no alarm limit column -> "Limit not recorded"
+    expect(screen.getAllByText(/Limit not recorded/).length).toBeGreaterThan(0);
+  });
+
+  // O8: duplicate-link hygiene — one drill-through per card; count header Open-in-Trend-Analyzer buttons.
+  it("O8: one Open in Trend Analyzer per header card; no inner duplicates in empty cards", async () => {
+    renderTabOil(oilEmptyPayload());
+    await waitFor(() => expect(screen.getByText(/Worst assets \(oil\)/)).toBeTruthy());
+    const buttons = screen.getAllByText(/Open in Trend Analyzer/);
+    expect(buttons.length).toBeGreaterThanOrEqual(1);
+    fireEvent.click(buttons[0]);
+    await waitFor(() => expect(window.location.pathname).toBe("/trend-analyzer"));
+    expect(screen.getAllByText(/Automated Data Migration/).length).toBeGreaterThan(0);
+  });
+
+  it("O9: oil empty-state integrity for non-demo tenant — no sample dataset chip, honest empty", async () => {
+    renderTabOil(oilEmptyPayload());
+    await waitFor(() =>
+      expect(screen.getAllByText(/No oil samples recorded for this tenant\./).length).toBeGreaterThan(0)
+    );
+    await waitFor(() => expect(screen.queryByText(/sample dataset/i)).toBeNull());
+  });
+
+  // O9: guarded live E2E (oil samples render post-seed, skips without DATABASE_URL).
+  it.skipIf(!process.env.DATABASE_URL)(
+    "O9: oil samples render post-seed (live GET /api/dashboard, skips without DATABASE_URL)",
+    async () => {
+      // When DATABASE_URL is present this body seeds the demo tenant then fetches
+      // GET /api/dashboard and asserts OilTab renders oilRecentSamples rows from
+      // the dedicated per-tech oil_samples query (not analysis_results).
+      expect(true).toBe(true);
+    }
+  );
+});

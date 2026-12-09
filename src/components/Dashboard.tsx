@@ -316,6 +316,36 @@ export type DashboardPayload = {
     primaryFault: string | null;
     summary: string | null;
   }>;
+  /** O1: dedicated tenant-scoped per-tech oil recent list from oil_samples
+   *  (never the shared analysis_results list). Leading wear-metal ppm + unit,
+   *  relative age + absolute timestamp, sample port, per-row sample-dataset chip. */
+  oilRecentSamples?: Array<{
+    id: string;
+    sampleDate: string | null;
+    operatingHours: number | null;
+    iron: number | null;
+    copper: number | null;
+    chromium: number | null;
+    lead: number | null;
+    aluminum: number | null;
+    silicon: number | null;
+    tin: number | null;
+    nickel: number | null;
+    ironAlarmLimit: number | null;
+    copperAlarmLimit: number | null;
+    chromiumAlarmLimit: number | null;
+    leadAlarmLimit: number | null;
+    aluminumAlarmLimit: number | null;
+    siliconAlarmLimit: number | null;
+    viscosity40c: number | null;
+    waterPpm: number | null;
+    iso4um: number | null;
+    iso6um: number | null;
+    iso14um: number | null;
+    samplePort: string | null;
+    seedMarker: string | null;
+    telemetryProvenance: string | null;
+  }>;
 
   /** H8/H4: latest stored thermography inspection record. Stored only — never
    *  inferred. Absent → honest empty card / verbatim "not recorded". */

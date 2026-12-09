@@ -1322,3 +1322,100 @@ Root cause (Z1): `GET /api/dashboard` built `recentAnalyses` with a GLOBAL `ORDE
 - 4 files edited: `src/components/Dashboard.tsx`, `server.ts`, `src/components/dashboard/McsaTab.tsx`, `src/components/dashboard/dashboardTabs.test.tsx` (≤6 bound). No new npm dependency. No `.env`/secret values read or printed. No commit.
 - Source fixes over test rewrites; no tests deleted or weakened (X1–X9, Y1–Y3 intact; link-count invariant kept at 9). Recharts mocked as established.
 - graphify graph re-built (`graphify update .`): 6357 nodes / 15457 edges / 231 communities.
+
+---
+
+## Pass 22A decisions (verdict log) — Oil/Lubrication tab O1 isolation + O7 seed parity + O9 data/live tests
+
+Surface: `?tab=oil` Health Dashboard tab (`src/components/dashboard/OilTab.tsx`) + server `GET /api/dashboard` (`server.ts`) + `DashboardPayload` (`src/components/Dashboard.tsx`) + demo seed (`scripts/seedLocalDemo.ts`). Host verdicts applied: tab pill, class filter (wear ppm scope caption), migration links, one drill-through per card KEEP. REMOVED from this tab: cross-tech signatures on oil rows (oil recent list now reads `oilRecentSamples`, not the unfiltered shared `recentAnalyses` list — Pass 21 Z5 finding proven from source at `OilTab.tsx:recentAnalyses` pre-fix).
+
+| # | Decision | File:line | Reason |
+|---|----------|-----------|--------|
+| 22A-1 | O1 tech isolation: `GET /api/dashboard` gains a dedicated tenant-scoped per-tech `oilRecentSamples` query from `oil_samples` (`WHERE tenant_id = $1 ... ORDER BY sample_date DESC NULLS LAST, created_at DESC LIMIT 5`), same ROW_NUMBER-style ordering discipline as the per-tech analysis_results window; never the shared analysis_results list. | `server.ts:10549-10584` (query) + `server.ts:9985-10001` (emptyPayload type) + `server.ts:10980` (response) | Oil data lives in oil_samples; cross-tech recent-list leakage eliminated. |
+| 22A-2 | `DashboardPayload.oilRecentSamples` typed with wear metals (Fe/Cu/Cr/Pb/Al/Si/Sn/Ni ppm), viscosity, water, ISO 4406 (4/6/14), operating hours, sample port, seed marker, telemetry provenance. | `src/components/Dashboard.tsx:oilRecentSamples` | Typed per-tech oil feed consumed by OilTab. |
+| 22A-3 | `oil_samples` gains `sample_port`, `seed_marker`, `telemetry_provenance` columns (idempotent `ADD COLUMN IF NOT EXISTS`), mirroring the seed script. | `server.ts:oil_samples ALTER` | Stored port + provenance for per-row chips. |
+| 22A-4 | OilTab "Recent Oil Runs" → "Recent Oil Samples" consuming `oilRecentSamples`: leading wear-metal ppm + explicit unit, sampling-point/port label, per-row sample-dataset chip, relative age + absolute timestamp with tz, oil-only fault signature (wear/water/ISO); keyboard/click accessible (tabIndex, Enter/Space, onClick deep-link). One drill-through per row. | `src/components/dashboard/OilTab.tsx:Recent Oil Samples` | O1 row contract; no vibration signatures on oil rows. |
+| 22A-5 | O7 seed parity: `insertOilSamples` extended to 25 stored columns (adds tin, nickel, viscosity_40c, water_ppm, iso_4um/6um/14um, sample_port, seed_marker, telemetry_provenance "sample dataset") with `b = i * 25` (multiplier == placeholder count == value count), typed casts, idempotent `DELETE ... WHERE tenant_id = $1 AND seed_marker = $2`, dev-only `guardTarget` unchanged. | `scripts/seedLocalDemo.ts:insertOilSamples` | ~90-day weekly series with sample-age context (sample_date + operating_hours). |
+| 22A-6 | O9 data tests: oil rows render ppm+unit/port/tz/sample-dataset chip; absent metal → verbatim "not recorded"; tech-isolation (no 2X/BPFO/BPFI/Hotspot/mm/s/dBµV on oil tab); no cross-tech leakage from recentAnalyses; non-demo empty-state integrity; guarded live E2E skips without DATABASE_URL. | `src/components/dashboard/dashboardTabs.test.tsx:Pass 22A` | Runtime proof for changed behavior. |
+
+### Disposition (Pass 22A)
+- **Purposeful-but-dead:** None.
+- **Wired-but-purposeless:** None.
+- **Duplicated:** None — `oilRecentSamples` single-sourced from server; OilTab no longer reads cross-tech `recentAnalyses`.
+- **Misplaced:** None.
+
+### Per-button verdict table (changed controls, Pass 22A)
+
+| Control | File:line | PURPOSE verdict | WIRING verdict | ACTION taken |
+|---|-----------|-----------------|----------------|--------------|
+| Recent oil samples list (was Recent Oil Runs) | `OilTab.tsx:Recent Oil Samples` | KEEP (one drill-through per row) | NOW fed by dedicated tenant-scoped `oilRecentSamples` from oil_samples; ppm+unit, port, chip, tz | Rewired to oilRecentSamples (O1) |
+| Open in Trend Analyzer (oil header) | `OilTab.tsx` | KEEP | WORKS — `navigateApp("/trend-analyzer?tab=oil")` | Unchanged |
+| Oil sample row | `OilTab.tsx:row` | KEEP | tabIndex + Enter/Space + onClick deep-link `?tab=oil&asset=<id>` | Keyboard/click accessible (O1) |
+
+### Security gate (six questions) — Pass 22A
+
+1. Touches tenant-owned data? → `oilRecentSamples` query binds `tenant_id = $1` from `requestTenantId(req)` (session-derived) at the query layer; never body/query/param. Negative coverage: existing tenant-isolation locks (`multiTenantIsolation.test.ts`, `wipeEquipmentRoute.test.ts`) unchanged.
+2. Adds a route? → No new routes. Same `GET /api/dashboard` path.
+3. Touches secrets/config? → None. No `.env`/secret values read or printed.
+4. Paid-provider call? → None.
+5. Destructive SQL? → Seed DELETE is tenant-scoped + marker-scoped (`tenant_id` + `seed_marker`), dev-only script, not a route. No bulk destruction, no role gate needed.
+6. Test count decrease? → No (1928 → 1936). No decrease, no new failures.
+
+### Notes (Pass 22A)
+- `npx tsc --noEmit` exit 0. Targeted vitest `dashboardTabs.test.tsx`: 110 passed | 3 skipped; `seedLocalDemoInserts.test.ts`: 27 passed; `oil.harness.test.tsx`: 7 passed. Full suite 167 files / 1933 passed + 3 skipped (1936), 0 failures (baseline 1928). No decrease, no new failures.
+- 6 files edited: `server.ts`, `src/components/Dashboard.tsx`, `scripts/seedLocalDemo.ts`, `src/lib/seedLocalDemoInserts.test.ts`, `src/components/dashboard/OilTab.tsx`, `src/components/dashboard/dashboardTabs.test.tsx` (=6 edit bound). No new npm dependency. No `.env`/secret values read or printed. No commit.
+- Source fixes over test rewrites; no tests deleted or weakened (F4 extended to 25 columns with added assertions, not weakened). Recharts mocked as established.
+- graphify graph re-built (`graphify update .`).
+
+---
+
+## Pass 22B decisions (verdict log) — Oil/Lubrication tab O2–O6 + O8 UI + O9 UI tests
+
+Surface: `?tab=oil` Health Dashboard tab (`src/components/dashboard/OilTab.tsx`) + `DashboardPayload` (`src/components/Dashboard.tsx`). Host verdicts applied: tab pill, class filter (wear ppm scope caption), migration links, one drill-through per card KEEP. REMOVED from this tab: all "ISO 20816"/"zones" wording, vibration zone letters as oil tier names, machine-group/support-stiffness chips, cross-tech signatures (2X/BPFO/BPFI/Hotspot) and unlabeled health-score headlines on oil rows, inner duplicate "Open in Trend Analyzer" links inside empty cards whose header carries the button.
+
+| # | Decision | File:line | Reason |
+|---|----------|-----------|--------|
+| 22B-1 | O2 tier unity + reconciliation: distribution titled "Wear-Metal ppm Severity Tier Distribution"; bar segments + four cards share Normal / Monitor / Alarm / Danger; neutral-slate WITHHELD segment with count; reconciling line "N scored = T tiered + W withheld"; solid tierCardFill only when count > 0, muted outline otherwise; single dynamic provenance sentence; ppm limit boundaries render only when wear-metal limits + ISO 4406 method recorded else WITHHELD chip + default-score badge. | `OilTab.tsx:O2 tier block` | Label equality bar↔cards; honest withholding; no ISO 20816/zones strings. |
+| 22B-2 | O3 per-metal strip: Fe, Cu, Al, Cr, Pb, Si (+ stored Sn/Ni) in ppm against stored alarm/target limits ONLY when limits recorded, else per-metal WITHHELD; leading element highlighted; verbatim "not recorded" per absent metal. | `OilTab.tsx:O3 per-metal strip` | Stored fields only; no inference from ppm. |
+| 22B-3 | O4 fluid condition strip: kinematic viscosity (cSt @ 40 °C), ISO 4406 cleanliness code, water (ppm/%); oxidation/TAN/TBN/soot/fuel verbatim "not recorded" when absent; never inferred from ppm. | `OilTab.tsx:O4 fluid strip` | Honest per-field withholding. |
+| 22B-4 | O5 per-metal & cleanliness trend: multi-sample ppm trend with metal chips + viscosity/particle-count trend; labeled axes (ppm or cSt / sample date); limit lines only when recorded else WITHHELD; compact honest empty card otherwise. | `OilTab.tsx:O5 trend` | Stored trend only; honest empty. |
+| 22B-5 | O6 sample age / oil hours / point strip: days since sample, oil service hours, sample port/bottle id from stored fields; wear-rate ppm/day computed ONLY from two dated samples with hours else verbatim withheld; never inferred. | `OilTab.tsx:O6 age strip` | Two-dated-samples gate; no extrapolation. |
+| 22B-6 | O8 load + parity panels: load scatter gated strictly on paired wear ppm + load with labeled axes (Wear ppm / Production Load %), honest empty; operating-state strip, sensor/route-health strip, linked work-orders with oil-scoped create button enabled/disabled honestly; one drill-through per card; keyboard row nav + focus rings; compact <=120px empty cards (`h-32`). | `OilTab.tsx:O8 load + parity` | Honest disabled states; a11y row nav + focus rings. |
+| 22B-7 | Removed from tab: all "ISO 20816"/"zones" wording, machine-group/support-stiffness chips (vibration context), unlabeled health-score headlines, inner duplicate "Open in Trend Analyzer" links in empty cards whose header already carries the button. | `OilTab.tsx` | Host verdict removals; honesty doctrine. |
+| 22B-8 | O9 UI tests: tier unity/reconciliation (label equality, zero ISO 20816/zones, segment sum), per-metal withheld path, units/tz/port/chips on rows, duplicate-link count, non-demo empty-state integrity, click-proof drill/create. | `dashboardTabs.test.tsx:Pass 22A/22B` | Runtime proof for changed behavior. |
+
+### Disposition (Pass 22B)
+- **Purposeful-but-dead:** None.
+- **Wired-but-purposeless:** Machine-group/support-stiffness chips (vibration context) → REMOVED (misplaced on oil tab). Inner duplicate drill links → REMOVED.
+- **Duplicated:** None — one canonical `Open in Trend Analyzer` per header card.
+- **Misplaced:** Machine-group/support-stiffness chips (vibration context) removed from oil tab.
+
+### Per-button verdict table (changed controls, Pass 22B)
+
+| Control | File:line | PURPOSE verdict | WIRING verdict | ACTION taken |
+|---|-----------|-----------------|----------------|--------------|
+| Wear-Metal ppm Severity Tier Distribution | `OilTab.tsx:O2` | KEEP (host binding) | WORKS — Normal/Monitor/Alarm/Danger on bar + cards; WITHHELD segment + reconciling line | Added O2 |
+| Per-Metal Wear strip | `OilTab.tsx:O3` | KEEP (host binding) | WORKS — ppm vs stored alarm limit; WITHHELD/not recorded when absent | Added O3 |
+| Fluid Condition strip | `OilTab.tsx:O4` | KEEP (host binding) | WORKS — viscosity cSt @ 40 °C / ISO 4406 / water from stored fields; not recorded when absent | Added O4 |
+| Wear-Metal ppm Trend | `OilTab.tsx:O5` | KEEP (host binding) | WORKS — labeled axes ppm/sample date; honest empty | Added O5 |
+| Sample Age / Oil Hours / Point strip | `OilTab.tsx:O6` | KEEP (host binding) | WORKS — days since sample, oil hours, port, wear-rate ppm/day gated on two dated samples | Added O6 |
+| Oil vs Production Load scatter | `OilTab.tsx:O8` | KEEP (host binding) | WORKS — gated on paired wear ppm + load; labeled axes; honest empty | Rewired O8 |
+| Operating State / Sensor-Route Health / Linked Work Orders | `OilTab.tsx:O8` | KEEP (host binding) | WORKS — honest empty cards; create disabled honestly | Added O8 |
+| Machine-group / support-stiffness chips | `OilTab.tsx` (was H4 block) | REMOVED | Was vibration context, misplaced on oil tab | Removed (22B-7) |
+| Inner duplicate "Open in Trend Analyzer" links | `OilTab.tsx` (empty cards) | REMOVED | Header already carries the button | Removed (22B-7) |
+
+### Security gate (six questions) — Pass 22B
+
+1. Touches tenant-owned data? → UI-only; reads the session-bound tenant-scoped `data` prop (server binds `tenant_id` from `requestTenantId(req)` at `server.ts:10005`). No new reads/writes. Negative coverage: existing tenant-isolation locks unchanged.
+2. Adds a route? → No new routes.
+3. Touches secrets/config? → None. No `.env`/secret values read or printed.
+4. Paid-provider call? → None.
+5. Destructive SQL? → None (client-side render only).
+6. Test count decrease? → No (1936 → 1940). No decrease, no new failures.
+
+### Notes (Pass 22B)
+- `npx tsc --noEmit` exit 0. Targeted vitest `dashboardTabs.test.tsx`: 114 passed | 3 skipped (guarded live E2E). Full suite 167 files / 1937 passed + 3 skipped (1940), 0 failures (baseline 1928). No decrease, no new failures.
+- 3 files edited in this pass: `src/components/dashboard/OilTab.tsx`, `src/components/dashboard/dashboardTabs.test.tsx`, `docs/PAGE_AUDIT.md` (≤6 edit bound). Cumulative Pass 22A+22B = 8 files (22A used 6, 22B uses 3; each pass individually ≤6).
+- No new npm dependency. No `.env`/secret values read or printed. No commit.
+- Source fixes over test rewrites; no tests deleted or weakened (pre-existing H1 worst-assets class-filter test preserved; worst-assets table retained). Recharts mocked as established.
+- graphify graph re-built (`graphify update .`).

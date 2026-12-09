@@ -155,19 +155,45 @@ describe("seedLocalDemo multi-row INSERT integrity (F1 / F4)", () => {
     expect(valueCount).toBe(14);
   });
 
-  it("insertOilSamples: aligned — 15 columns = 15 placeholders = 15 values, no NULLable placeholder without cast", () => {
-    expect(oil).toContain("const b = i * 15;");
+  it("insertOilSamples: aligned — 25 columns = 25 placeholders = 25 values, no NULLable placeholder without cast", () => {
+    expect(oil).toContain("const b = i * 25;");
     const columnsBlock = extractColumnsBlock(oil);
     const columnCount = countColumnEntries(columnsBlock);
     const placeholderCount = countPlaceholders(oil);
     const valueCount = countPushValues(oil);
     expect(columnCount).toBe(placeholderCount);
     expect(valueCount).toBe(placeholderCount);
-    expect(columnCount).toBe(15);
-    expect(valueCount).toBe(15);
+    expect(columnCount).toBe(25);
+    expect(valueCount).toBe(25);
     // Every value is provably non-null; no placeholder is NULLable without a cast.
     // Confirm there is no FALSE literal standing in for a NULLable column.
     expect(oil).not.toContain(",FALSE,");
+    // O7: new stored columns present in the INSERT column list.
+    expect(columnsBlock).toContain('"tin"');
+    expect(columnsBlock).toContain('"nickel"');
+    expect(columnsBlock).toContain('"viscosity_40c"');
+    expect(columnsBlock).toContain('"water_ppm"');
+    expect(columnsBlock).toContain('"iso_4um"');
+    expect(columnsBlock).toContain('"iso_6um"');
+    expect(columnsBlock).toContain('"iso_14um"');
+    expect(columnsBlock).toContain('"sample_port"');
+    expect(columnsBlock).toContain('"seed_marker"');
+    expect(columnsBlock).toContain('"telemetry_provenance"');
+  });
+
+  it("insertOilSamples: every seeded sample carries seed_marker + telemetry_provenance 'sample dataset' (O7 provenance)", () => {
+    expect(oil).toContain("SEED_MARKER,");
+    expect(oil).toContain('"sample dataset"');
+  });
+
+  it("insertOilSamples: per-metal ppm + viscosity + water + ISO 4406 + oil hours + port id are stored fields", () => {
+    expect(oil).toContain("row.viscosity40c,");
+    expect(oil).toContain("row.waterPpm,");
+    expect(oil).toContain("row.iso4um,");
+    expect(oil).toContain("row.iso6um,");
+    expect(oil).toContain("row.iso14um,");
+    expect(oil).toContain("row.operatingHours,");
+    expect(oil).toContain("row.samplePort,");
   });
 
   it("seeded telemetry carries telemetry_provenance 'sample dataset' (F3 provenance)", () => {

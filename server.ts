@@ -9983,6 +9983,28 @@ app.get("/api/dashboard", async (req, res) => {
     }>,
     healthZones: { A: 0, B: 0, C: 0, D: 0 },
     recentAnalyses: [] as Array<Record<string, unknown>>,
+    // O1: dedicated tenant-scoped per-tech oil recent list from oil_samples
+    // (never the shared analysis_results list). Populated by the oilRecentSamples
+    // query below; absent => empty array, never cross-tech leakage.
+    oilRecentSamples: [] as Array<{
+      id: string;
+      sampleDate: string | null;
+      operatingHours: number | null;
+      iron: number | null;
+      copper: number | null;
+      chromium: number | null;
+      lead: number | null;
+      aluminum: number | null;
+      silicon: number | null;
+      viscosity40c: number | null;
+      waterPpm: number | null;
+      iso4um: number | null;
+      iso6um: number | null;
+      iso14um: number | null;
+      samplePort: string | null;
+      seedMarker: string | null;
+      telemetryProvenance: string | null;
+    }>,
     correlationData: [] as unknown[],
     demoSeeded: false
   };
@@ -10435,6 +10457,7 @@ app.get("/api/dashboard", async (req, res) => {
     let recentAnalyses: typeof emptyPayload.recentAnalyses = [];
     let aiBriefing: string | null = null;
     let mcaRecentRuns: typeof emptyPayload.recentAnalyses = [];
+    let oilRecentSamples: typeof emptyPayload.oilRecentSamples = [];
     try {
       // Z1: per-tech recent lists with an adequate SQL limit (5 per tech) so no
       // tech tab silently starves. The prior global LIMIT 8 was applied BEFORE
@@ -10522,6 +10545,56 @@ app.get("/api/dashboard", async (req, res) => {
         });
       } catch (err) {
         console.error("[dashboard] mca recent runs failed:", err);
+      }
+
+      // O1: dedicated tenant-scoped per-tech oil recent list from oil_samples
+      // (same tenant predicate + ordering discipline as the per-tech analysis_results
+      // window above; never the shared analysis_results list). oil data lives in
+      // oil_samples, so this is the only source for OilTab's recent list.
+      oilRecentSamples = [];
+      try {
+        const oilRes = await pool.query(
+          `SELECT id, sample_date, operating_hours, iron, copper, chromium, lead,
+                  aluminum, silicon, tin, nickel,
+                  iron_alarm_limit, copper_alarm_limit, chromium_alarm_limit,
+                  lead_alarm_limit, aluminum_alarm_limit, silicon_alarm_limit,
+                  viscosity_40c, water_ppm, iso_4um, iso_6um, iso_14um,
+                  sample_port, seed_marker, telemetry_provenance
+           FROM oil_samples
+           WHERE tenant_id = $1
+           ORDER BY sample_date DESC NULLS LAST, created_at DESC
+           LIMIT 5`,
+          [companyId]
+        );
+        oilRecentSamples = oilRes.rows.map((r: any) => ({
+          id: String(r.id),
+          sampleDate: r.sample_date != null ? new Date(String(r.sample_date)).toISOString() : null,
+          operatingHours: r.operating_hours != null ? Number(r.operating_hours) : null,
+          iron: r.iron != null ? Number(r.iron) : null,
+          copper: r.copper != null ? Number(r.copper) : null,
+          chromium: r.chromium != null ? Number(r.chromium) : null,
+          lead: r.lead != null ? Number(r.lead) : null,
+          aluminum: r.aluminum != null ? Number(r.aluminum) : null,
+          silicon: r.silicon != null ? Number(r.silicon) : null,
+          tin: r.tin != null ? Number(r.tin) : null,
+          nickel: r.nickel != null ? Number(r.nickel) : null,
+          ironAlarmLimit: r.iron_alarm_limit != null ? Number(r.iron_alarm_limit) : null,
+          copperAlarmLimit: r.copper_alarm_limit != null ? Number(r.copper_alarm_limit) : null,
+          chromiumAlarmLimit: r.chromium_alarm_limit != null ? Number(r.chromium_alarm_limit) : null,
+          leadAlarmLimit: r.lead_alarm_limit != null ? Number(r.lead_alarm_limit) : null,
+          aluminumAlarmLimit: r.aluminum_alarm_limit != null ? Number(r.aluminum_alarm_limit) : null,
+          siliconAlarmLimit: r.silicon_alarm_limit != null ? Number(r.silicon_alarm_limit) : null,
+          viscosity40c: r.viscosity_40c != null ? Number(r.viscosity_40c) : null,
+          waterPpm: r.water_ppm != null ? Number(r.water_ppm) : null,
+          iso4um: r.iso_4um != null ? Number(r.iso_4um) : null,
+          iso6um: r.iso_6um != null ? Number(r.iso_6um) : null,
+          iso14um: r.iso_14um != null ? Number(r.iso_14um) : null,
+          samplePort: r.sample_port != null ? String(r.sample_port) : null,
+          seedMarker: r.seed_marker != null ? String(r.seed_marker) : null,
+          telemetryProvenance: r.telemetry_provenance != null ? String(r.telemetry_provenance) : null
+        }));
+      } catch (err) {
+        console.error("[dashboard] oil recent samples failed:", err);
       }
 
       if (recentAnalyses.length > 0) {
@@ -10915,7 +10988,8 @@ app.get("/api/dashboard", async (req, res) => {
       thermographyWorkOrders,
       mcaSpectrumBins,
       mcaTrendSeries,
-      mcaConfigRecorded
+      mcaConfigRecorded,
+      oilRecentSamples
     });
   } catch (error: any) {
     console.error("❌ GET /api/dashboard failed:", error);
@@ -19214,6 +19288,15 @@ async function initializeDatabase() {
         ADD COLUMN IF NOT EXISTS morph_nonmetallic VARCHAR(12),
         ADD COLUMN IF NOT EXISTS morph_fibers VARCHAR(12),
         ADD COLUMN IF NOT EXISTS ferrograph_image_url TEXT;
+    `);
+    // O1/O7: oil_samples carries per-sample sampling port + seed provenance so
+    // the dedicated oil recent list can render the port label and sample-dataset
+    // chip from stored fields. Idempotent (IF NOT EXISTS); mirrors scripts/seedLocalDemo.ts.
+    await pool.query(`
+      ALTER TABLE oil_samples
+        ADD COLUMN IF NOT EXISTS sample_port TEXT NULL,
+        ADD COLUMN IF NOT EXISTS seed_marker TEXT NULL,
+        ADD COLUMN IF NOT EXISTS telemetry_provenance TEXT NULL;
     `);
 
     // -------------------------------------------------------------------------

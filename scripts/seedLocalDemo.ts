@@ -1345,9 +1345,18 @@ async function insertOilSamples(
       lead: number;
       aluminum: number;
       silicon: number;
+      tin: number;
+      nickel: number;
+      viscosity40c: number;
+      waterPpm: number;
+      iso4um: number;
+      iso6um: number;
+      iso14um: number;
+      samplePort: string;
     }> = [];
     for (let day = 0; day < DAYS; day += 7) {
-      // Weekly samples, ~90 days spread
+      // Weekly samples, ~90 days spread; sample-date + oil-hours form the
+      // sample-age context (wear-rate ppm/day needs two dated samples w/ hours).
       const t = day / (DAYS - 1);
       const baseIron = 40 + 60 * t + deterministicNoise(assetIndex * 23 + day) * 10;
       sampleRows.push({
@@ -1360,9 +1369,28 @@ async function insertOilSamples(
         chromium: Math.max(0, round(5 + 10 * t + deterministicNoise(assetIndex * 31 + day) * 2, 2)),
         lead: Math.max(0, round(10 + 15 * t + deterministicNoise(assetIndex * 37 + day) * 4, 2)),
         aluminum: Math.max(0, round(8 + 20 * t + deterministicNoise(assetIndex * 41 + day) * 6, 2)),
-        silicon: Math.max(0, round(12 + 25 * t + deterministicNoise(assetIndex * 43 + day) * 8, 2))
+        silicon: Math.max(0, round(12 + 25 * t + deterministicNoise(assetIndex * 43 + day) * 8, 2)),
+        tin: Math.max(0, round(2 + 5 * t + deterministicNoise(assetIndex * 47 + day) * 1, 2)),
+        nickel: Math.max(0, round(1 + 3 * t + deterministicNoise(assetIndex * 53 + day) * 1, 2)),
+        // Kinematic viscosity cSt @ 40 C, held in grade band (no inference).
+        viscosity40c: Math.max(0, round(46 + 8 * t + deterministicNoise(assetIndex * 59 + day) * 2, 2)),
+        // Water ppm (contamination / ingression).
+        waterPpm: Math.max(0, round(50 + 20 * t + deterministicNoise(assetIndex * 61 + day) * 5, 2)),
+        // ISO 4406 cleanliness bands (4/6/14 um) — stored codes, ordinal only.
+        iso4um: Math.max(0, Math.round(16 + 4 * t + deterministicNoise(assetIndex * 67 + day) * 2)),
+        iso6um: Math.max(0, Math.round(14 + 3 * t + deterministicNoise(assetIndex * 71 + day) * 2)),
+        iso14um: Math.max(0, Math.round(11 + 2 * t + deterministicNoise(assetIndex * 73 + day) * 1)),
+        // Sampling point / port label from stored field.
+        samplePort: day % 14 === 0 ? "Drain Port A" : "Sample Port B"
       });
     }
+
+    // O7 idempotency: clear any prior seeded oil_samples for this tenant before
+    // re-inserting so re-runs keep counts stable (seed_marker scoped, tenant-scoped).
+    await client.query(
+      `DELETE FROM oil_samples WHERE tenant_id = $1 AND seed_marker = $2`,
+      [companyId, SEED_MARKER]
+    );
 
     const columns = [
       "oil_analysis_id",
@@ -1374,12 +1402,22 @@ async function insertOilSamples(
       "lead",
       "aluminum",
       "silicon",
+      "tin",
+      "nickel",
       "iron_alarm_limit",
       "copper_alarm_limit",
       "chromium_alarm_limit",
       "lead_alarm_limit",
       "aluminum_alarm_limit",
-      "silicon_alarm_limit"
+      "silicon_alarm_limit",
+      "viscosity_40c",
+      "water_ppm",
+      "iso_4um",
+      "iso_6um",
+      "iso_14um",
+      "sample_port",
+      "seed_marker",
+      "telemetry_provenance"
     ];
     const chunkSize = 100;
     for (let start = 0; start < sampleRows.length; start += chunkSize) {
@@ -1387,10 +1425,12 @@ async function insertOilSamples(
       const placeholders: string[] = [];
       const values: unknown[] = [];
       chunk.forEach((row, i) => {
-        const b = i * 15;
+        const b = i * 25;
         placeholders.push(
           `($${b + 1},$${b + 2},$${b + 3},$${b + 4},$${b + 5},$${b + 6},$${b + 7},` +
-            `$${b + 8},$${b + 9},$${b + 10},$${b + 11},$${b + 12},$${b + 13},$${b + 14},$${b + 15})`
+            `$${b + 8},$${b + 9},$${b + 10},$${b + 11},$${b + 12},$${b + 13},$${b + 14},` +
+            `$${b + 15},$${b + 16},$${b + 17},$${b + 18},$${b + 19},$${b + 20},` +
+            `$${b + 21},$${b + 22},$${b + 23},$${b + 24},$${b + 25})`
         );
         values.push(
           oilAnalysisId,
@@ -1402,12 +1442,22 @@ async function insertOilSamples(
           row.lead,
           row.aluminum,
           row.silicon,
+          row.tin,
+          row.nickel,
           100,
           50,
           25,
           30,
           40,
-          30
+          30,
+          row.viscosity40c,
+          row.waterPpm,
+          row.iso4um,
+          row.iso6um,
+          row.iso14um,
+          row.samplePort,
+          SEED_MARKER,
+          "sample dataset"
         );
       });
       await client.query(
