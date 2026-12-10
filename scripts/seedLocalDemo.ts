@@ -389,6 +389,164 @@ function loadFor(t: number, dayIndex: number, assetIndex: number): number {
   return round(60 + 25 * t + deterministicNoise(dayIndex + assetIndex * 5) * 8, 1);
 }
 
+/** Stored fault category for VB1 filter dimensions (null when no fault is stored). */
+function faultCategoryFor(fault: string): string | null {
+  if (/bearing|BPFO|BPFI|wear/i.test(fault)) return "bearing defect";
+  if (/misalign|2X/i.test(fault)) return "misalignment";
+  if (/unbalanc|1X/i.test(fault)) return "unbalance";
+  if (/loose|harmoni/i.test(fault)) return "looseness";
+  return null;
+}
+
+function driveTypeFor(spec: AssetSpec): string {
+  return /VFD/i.test(spec.componentType) ? "VFD" : "fixed";
+}
+
+function bearingTypeFor(spec: AssetSpec): string {
+  return /\b(2[0-9]{4}|3[0-9]{4}|7[0-9]{3})\b/.test(spec.bearing) ? "roller" : "ball";
+}
+
+function nameplateFor(spec: AssetSpec) {
+  const kwByType: Record<string, number> = {
+    "Centrifugal Pump": 45,
+    "Fan / Blower": 90,
+    "Screw Compressor": 132,
+    "Gearbox / Speed Reducer": 0
+  };
+  const kw = kwByType[spec.type] ?? null;
+  return {
+    motorHp: kw != null && kw > 0 ? round(kw * 1.341, 1) : null,
+    motorKw: kw != null && kw > 0 ? kw : null,
+    rpm: spec.rpm,
+    bearingDeModel: spec.bearing,
+    bearingNdeModel: null,
+    mountingOrientation: /Gearbox/i.test(spec.type) ? null : "horizontal"
+  };
+}
+
+function triaxialFor(velocity: number, assetId: number, pointIndex: number) {
+  return Array.from({ length: 10 }, (_, i) => {
+    const ageDays = 29 - i * 3;
+    const drift = 1 + (assetId % 5) * 0.01 + i * 0.004;
+    const noise = deterministicNoise(assetId * 7 + pointIndex * 13 + i);
+    return {
+      timestamp: new Date(Date.now() - ageDays * 24 * 60 * 60 * 1000).toISOString(),
+      h: round(velocity * drift * (0.9 + noise * 0.06), 3),
+      v: round(velocity * drift * (0.72 + noise * 0.05), 3),
+      a: round(velocity * drift * (0.48 + noise * 0.04), 3)
+    };
+  });
+}
+
+/** Stored per-point workspace written into the latest run only (sample dataset).
+ *  Values are deterministic seed data derived from the same asset curve — never
+ *  presented as live plant telemetry (the tenant carries the "sample dataset" chip). */
+function buildVibrationWorkspace(
+  spec: AssetSpec,
+  assetId: number,
+  velocity: number,
+  fault: string,
+  peaks: Array<{ frequency: number; amplitude: number; label: string }>,
+  timestampIso: string
+): Record<string, unknown> {
+  const locations = ["M-DE", "M-NDE", "P-DE", "P-NDE"];
+  const factors = [1, 0.72, 0.55, 0.48];
+  const category = faultCategoryFor(fault);
+  const nameplate = nameplateFor(spec);
+  const gearTeeth = /Gearbox/i.test(spec.type) ? 31 : null;
+  const blades = /Fan/i.test(spec.type) ? 12 : null;
+
+  const points = locations.map((location, index) => {
+    const pointVelocity = round(velocity * factors[index], 3);
+    const acceleration = round(pointVelocity * (2.8 / MM_PER_INCH), 3);
+    const envelopeG = round(pointVelocity * 0.05, 3);
+    const pointFault = index === 0 ? fault : "No significant fault";
+    const runs = Array.from({ length: 5 }, (_, runIndex) => {
+      const runVelocity = round(pointVelocity * (0.82 + runIndex * 0.045), 3);
+      const runTimestamp = new Date(
+        Date.now() - (4 - runIndex) * 7 * 24 * 60 * 60 * 1000
+      ).toISOString();
+      return {
+        runId: `${spec.tag}-${location}-R${runIndex + 1}`,
+        timestamp: runTimestamp,
+        rpm: spec.rpm,
+        rpmSource: "measured",
+        axis: {
+          x: { velocityMmS: round(runVelocity * 0.92, 3), accelerationG: round(runVelocity * 0.11, 3), temperatureC: round(52 + runIndex * 0.6, 1) },
+          y: { velocityMmS: round(runVelocity * 0.78, 3), accelerationG: round(runVelocity * 0.09, 3), temperatureC: round(54 + runIndex * 0.5, 1) },
+          z: { velocityMmS: round(runVelocity * 0.51, 3), accelerationG: round(runVelocity * 0.06, 3), temperatureC: round(50 + runIndex * 0.4, 1) }
+        },
+        fft: {
+          velocity: peaks.map((peak) => ({
+            frequency: peak.frequency,
+            amplitude: round(peak.amplitude * factors[index], 3),
+            label: peak.label
+          })),
+          enveloped: buildEnvelope(spec, pointVelocity, 0.5).map((bin) => ({
+            frequency: bin.frequency,
+            amplitude: bin.amplitude,
+            label: bin.label
+          })),
+          ...(index === 0
+            ? {
+                acceleration: peaks.map((peak) => ({
+                  frequency: peak.frequency,
+                  amplitude: round(peak.amplitude * 0.12, 3),
+                  label: peak.label
+                }))
+              }
+            : {})
+        },
+        waveform: buildWaveform(runVelocity).map((amplitude, w) => ({ time: w, amplitude })),
+        baselineSpectrum:
+          (assetId + index) % 3 === 0
+            ? []
+            : peaks.map((peak) => ({
+                frequency: peak.frequency,
+                amplitude: round(peak.amplitude * factors[index] * 0.7, 3),
+                label: peak.label
+              }))
+      };
+    });
+    return {
+      pointId: `${spec.tag}-${location}`,
+      location,
+      machineClass: "II",
+      driveType: driveTypeFor(spec),
+      bearingType: bearingTypeFor(spec),
+      faultCategory: faultCategoryFor(pointFault),
+      faultLabel: pointFault,
+      runningRpm: spec.rpm,
+      velocityMmS: pointVelocity,
+      accelerationG: acceleration,
+      crestFactor: round(3.1 + (spec.trend === "degrade" ? index === 0 ? 1.6 : 0.6 : 0.2), 2),
+      kurtosis: round(3.0 + (spec.trend === "degrade" ? 1.9 : 0.3), 2),
+      bearingModel: index === 0 ? spec.bearing : null,
+      envelopeG,
+      envelopeLimitG: 0.5,
+      overallLimitMmS: 4.5,
+      triaxial30d: triaxialFor(pointVelocity, assetId, index),
+      sensor: {
+        status: index === 3 ? "offline" : "connected",
+        batteryPercent: index === 1 ? 12 : 85,
+        missedReading: index === 3,
+        lastReadingAt: timestampIso,
+        acknowledged: index === 0 ? assetId % 4 !== 0 : null
+      },
+      runs,
+      nameplate,
+      kinematics: {
+        poles: spec.poles ?? null,
+        gearTeeth,
+        blades,
+        orders: null
+      }
+    };
+  });
+
+  return { points };
+}
+
 function buildTelemetry(
   spec: AssetSpec,
   assetId: number,
@@ -397,7 +555,8 @@ function buildTelemetry(
   fault: string,
   timestampIso: string,
   peaks: Array<{ frequency: number; amplitude: number; label: string }>,
-  loadPercent: number
+  loadPercent: number,
+  workspace: Record<string, unknown> | null
 ) {
   return {
     seed_marker: SEED_MARKER,
@@ -438,7 +597,8 @@ function buildTelemetry(
         extractionMethod: "vision",
         extractionConfidence: 0.92
       }
-    }
+    },
+    ...(workspace != null ? { vibration_workspace: workspace } : {})
   };
 }
 
@@ -1053,7 +1213,10 @@ async function insertAnalysisResults(
         fault,
         timestampIso,
         peaks,
-        loadPercent
+        loadPercent,
+        day === DAYS - 1
+          ? buildVibrationWorkspace(spec, assetId, velocity, fault, peaks, timestampIso)
+          : null
       );
       const zone = zoneForVelocity(velocity);
       rows.push({

@@ -231,7 +231,9 @@ describe("seedLocalDemo multi-row INSERT integrity (F1 / F4)", () => {
 
   it("insertAnalysisResults (vibration): seeds paired load and calls buildTelemetry with loadPercent", () => {
     expect(vibration).toContain("loadPercent = loadFor(t, day, assetIndex)");
-    expect(vibration).toMatch(/peaks,\s*loadPercent\s*\);/);
+    // 32A: the latest stored run (day === DAYS - 1) additionally carries the
+    // per-point workspace; every row still passes peaks + paired load.
+    expect(vibration).toMatch(/peaks,\s*loadPercent,\s*day === DAYS - 1/);
   });
 
   it("buildTelemetry carries provenance + waveform + paired load (G1)", () => {

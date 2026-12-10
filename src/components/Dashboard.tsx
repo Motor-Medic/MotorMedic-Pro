@@ -9,6 +9,7 @@ import UltrasoundTab from "./dashboard/UltrasoundTab";
 import McsaTab from "./dashboard/McsaTab";
 import OilTab from "./dashboard/OilTab";
 import type { TelemetryProvenance } from "../lib/maintenance/prescriptiveDictionary";
+import type { VibrationWorkspace } from "../lib/vibration/vibrationWorkspace";
 
 export type AssetFilter = "All" | "Class A" | "Class B/C";
 
@@ -216,6 +217,12 @@ export type DashboardPayload = {
     sensorStatus: string | null;
     gatewayStatus: string | null;
   };
+  /** VB1-VB10: stored per-point diagnostic workspace (triage table + KPI cards +
+   *  linked trend/FFT/waveform workbench). Built server-side from tenant-scoped
+   *  analysis_results.telemetry_data.vibration_workspace only — never synthesized. */
+  vibrationWorkspace?: VibrationWorkspace | null;
+  /** Server-validated filter params echoed back after the tenant-scoped query. */
+  vibrationFilters?: Partial<Record<"machineClass" | "driveType" | "bearingType" | "faultCategory", string | null>> | null;
   /** P7 linked work orders joined by asset. Absent → honest empty. */
   vibrationWorkOrders?: Array<{
     workOrderId: string;
@@ -484,6 +491,12 @@ export default function Dashboard({
     (urlCriticality ?? "").match(/^(Tier 1 \/ A|Balance of Plant)$/) ? urlCriticality : null
   );
   const [area, setArea] = useState<string | null>(urlArea != null && urlArea.length > 0 ? urlArea : null);
+  // VB1: vibration filter params are URL-synced and re-queried server-side
+  // (tenant-scoped). They never carry tenant identity — tenant_id is session-derived.
+  const urlVmc = useQueryParam("vmc");
+  const urlVdt = useQueryParam("vdt");
+  const urlVbt = useQueryParam("vbt");
+  const urlVfc = useQueryParam("vfc");
 
   useEffect(() => {
     if (urlTab && TABS.some((t) => t.key === urlTab)) {
@@ -511,8 +524,18 @@ export default function Dashboard({
 
   const syncUrl = useCallback(() => {
     // X6: write the canonical ?tab=mca (never ?tab=mcsa) when the MCA tab is active.
-    navigateApp(`?tab=${activeTab === "mcsa" ? "mca" : activeTab}`);
-  }, [activeTab]);
+    // Preserve scope + vibration filter params so a tab change never strips the
+    // live query that the server already applied.
+    const params: string[] = [`tab=${activeTab === "mcsa" ? "mca" : activeTab}`];
+    if (timeframe) params.push(`timeframe=${encodeURIComponent(timeframe)}`);
+    if (criticality) params.push(`criticality=${encodeURIComponent(criticality)}`);
+    if (area) params.push(`area=${encodeURIComponent(area)}`);
+    if (urlVmc) params.push(`vmc=${encodeURIComponent(urlVmc)}`);
+    if (urlVdt) params.push(`vdt=${encodeURIComponent(urlVdt)}`);
+    if (urlVbt) params.push(`vbt=${encodeURIComponent(urlVbt)}`);
+    if (urlVfc) params.push(`vfc=${encodeURIComponent(urlVfc)}`);
+    navigateApp(`?${params.join("&")}`);
+  }, [activeTab, timeframe, criticality, area, urlVmc, urlVdt, urlVbt, urlVfc]);
 
   useEffect(() => {
     syncUrl();
@@ -537,6 +560,11 @@ export default function Dashboard({
         if (timeframe) params.push(`timeframe=${encodeURIComponent(timeframe)}`);
         if (criticality) params.push(`criticality=${encodeURIComponent(criticality)}`);
         if (area) params.push(`area=${encodeURIComponent(area)}`);
+        // VB1: server-validated vibration filter dimensions, tenant-scoped by session.
+        if (urlVmc) params.push(`vmc=${encodeURIComponent(urlVmc)}`);
+        if (urlVdt) params.push(`vdt=${encodeURIComponent(urlVdt)}`);
+        if (urlVbt) params.push(`vbt=${encodeURIComponent(urlVbt)}`);
+        if (urlVfc) params.push(`vfc=${encodeURIComponent(urlVfc)}`);
         const q = params.length > 0 ? `?${params.join("&")}` : "";
         const res = await fetch(`/api/dashboard${q}`);
         const json = (await res.json().catch(() => ({}))) as DashboardPayload;
@@ -559,7 +587,7 @@ export default function Dashboard({
     return () => {
       cancelled = true;
     };
-  }, [companyId, timeframe, criticality, area]);
+  }, [companyId, timeframe, criticality, area, urlVmc, urlVdt, urlVbt, urlVfc]);
 
   if (loading) {
     return (

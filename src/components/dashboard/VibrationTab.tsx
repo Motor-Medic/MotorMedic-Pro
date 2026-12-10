@@ -5,9 +5,9 @@ import { navigateApp } from "../../navigation";
 import { filterTrendByTimeRange, type TrendTimeRange } from "../../lib/vibration/trendSeries";
 import {
   AssetFilter,
+  assetClassTier,
   techContributions,
   totalZoneAssets,
-  assetClassTier,
   scoredComponentCountByClass,
   zoneDistributionByClass,
   notClassifiableCount,
@@ -20,6 +20,28 @@ import {
 import { type DashboardPayload } from "../Dashboard";
 import TierDistribution from "./TierDistribution";
 import TelemetryProvenanceBadge from "../../components/diagnostics/TelemetryProvenanceBadge";
+import VibrationFilterBar from "./VibrationFilterBar";
+import VibrationKpiCards, { type VibrationKpiFocus } from "./VibrationKpiCards";
+import VibrationTriageTable from "./VibrationTriageTable";
+import {
+  availableMarkers,
+  bearingStageFor,
+  buildWorkOrderPrefill,
+  computeVibrationKpis,
+  faultCallout,
+  isSensorConnected,
+  nameplateFields,
+  vibrationTriageRows,
+  assetLevelPoints,
+  type VibrationFilterKey,
+  type VibrationFilterState,
+  type VibrationPoint,
+  type VibrationPointRun,
+  type VibrationWorkspace
+} from "../../lib/vibration/vibrationWorkspace";
+import { useQueryParam } from "../../lib/useQueryParam";
+import VibrationFftViewer from "./VibrationFftViewer";
+import VibrationWaveformViewer from "./VibrationWaveformViewer";
 
 const CARD = "bg-slate-900/50 border border-white/10 rounded-xl p-6";
 const TIME_RANGES: TrendTimeRange[] = ["7D", "30D", "90D", "1Y"];
@@ -32,15 +54,6 @@ interface VibrationTabProps {
   assetFilter: AssetFilter;
   onAssetFilterChange: (value: AssetFilter) => void;
   onNavigate: (tab: string) => void;
-}
-
-interface AssetRow {
-  assetId: string;
-  assetName: string;
-  healthScore: number | null;
-  scoreComponents: string | null;
-  overallVelocity: number | null;
-  criticality: string | null;
 }
 
 /** Compact honest empty state: verbatim "not recorded"/"withheld", missing telemetry, two working links. */
@@ -127,24 +140,6 @@ export default function VibrationTab({
   const scoredComponents = scoredComponentCountByClass(data, assetFilter);
   const notClassifiable = notClassifiableCount(data);
 
-  const assets = useMemo((): AssetRow[] => {
-    const rows: AssetRow[] = [];
-    for (const a of data?.assetHealthScores ?? []) {
-      let overallVelocity: number | null = null;
-      const m = String(a.scoreComponents || "").match(/overall\s+([\d.]+)/);
-      if (m) overallVelocity = Number(m[1]);
-      rows.push({
-        assetId: a.assetId,
-        assetName: a.assetName,
-        healthScore: a.healthScore,
-        scoreComponents: a.scoreComponents ?? null,
-        overallVelocity,
-        criticality: a.criticality
-      });
-    }
-    return rows;
-  }, [data?.assetHealthScores]);
-
   // --- P1: Velocity + Envelope trend from stored series ---
   const [trendRange, setTrendRange] = useState<TrendTimeRange>("30D");
   const trendSeries = useMemo(() => {
@@ -159,17 +154,167 @@ export default function VibrationTab({
   const hasSpectrum = latestRun != null && latestRun.peaks.length > 0;
   const hasWaveform = latestRun != null && latestRun.waveform.length > 0;
 
-  // --- H1: class-filtered worst-assets table ---
-  const worstAssets = useMemo(() => {
-    return [...assets]
-      .filter((a) => assetFilter === "All" || assetClassTier(a.criticality) === (assetFilter === "Class A" ? "A" : "BC"))
-      .filter((a) => a.overallVelocity != null)
-      .sort((a, b) => (b.overallVelocity ?? 0) - (a.overallVelocity ?? 0))
-      .slice(0, 10);
-  }, [assets, assetFilter]);
+  // --- VB1/VB2/VB3: stored per-point workspace drives filters, KPI cards & triage ---
+  const workspace = (data?.vibrationWorkspace ?? null) as
+    | (VibrationWorkspace & { filterOptions?: Partial<Record<VibrationFilterKey, string[] | null>> | null })
+    | null;
+  const workspacePoints = workspace?.points ?? [];
+  // Honest fallback: tenants without a stored per-point workspace keep the
+  // stored asset-level overall velocity in the canonical table. Point-level
+  // columns stay withheld (never fabricated) and the class filter still applies.
+  const assetLevelRows = useMemo(
+    () =>
+      (data?.assetHealthScores ?? []).map((asset) => {
+        const match = String(asset.scoreComponents ?? "").match(/overall\s+([\d.]+)/);
+        return {
+          assetId: asset.assetId,
+          assetName: asset.assetName,
+          overallVelocityMmS: match ? Number(match[1]) : null
+        };
+      }),
+    [data?.assetHealthScores]
+  );
+  const basePoints = useMemo(
+    () => (workspacePoints.length > 0 ? workspacePoints : assetLevelPoints(assetLevelRows)),
+    [workspacePoints, assetLevelRows]
+  );
+  const classScopedPoints = useMemo(() => {
+    if (assetFilter === "All") return basePoints;
+    const wanted = assetFilter === "Class A" ? "A" : "BC";
+    const allowed = new Set(
+      (data?.assetHealthScores ?? [])
+        .filter((asset) => assetClassTier(asset.criticality) === wanted)
+        .map((asset) => asset.assetId)
+    );
+    return basePoints.filter((point) => allowed.has(point.assetId));
+  }, [basePoints, data?.assetHealthScores, assetFilter]);
+  const urlVmc = useQueryParam("vmc");
+  const urlVdt = useQueryParam("vdt");
+  const urlVbt = useQueryParam("vbt");
+  const urlVfc = useQueryParam("vfc");
+  const filters: VibrationFilterState = {
+    machineClass: urlVmc,
+    driveType: urlVdt,
+    bearingType: urlVbt,
+    faultCategory: urlVfc
+  };
+  const applyFilters = (next: VibrationFilterState) => {
+    const params = new URLSearchParams(window.location.search);
+    params.set("tab", "vibration");
+    const keys: Array<[VibrationFilterKey, string]> = [
+      ["machineClass", "vmc"],
+      ["driveType", "vdt"],
+      ["bearingType", "vbt"],
+      ["faultCategory", "vfc"]
+    ];
+    for (const [key, param] of keys) {
+      const value = next[key];
+      if (value != null && value !== "") params.set(param, value);
+      else params.delete(param);
+    }
+    navigateApp(`?${params.toString()}`);
+  };
+
+  const [kpiFocus, setKpiFocus] = useState<VibrationKpiFocus | null>(null);
+  const [selectedPointId, setSelectedPointId] = useState<string | null>(null);
+  // --- VB4: master-detail single selected-run state ---
+  const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
+  // --- VB8: analyst verdict (agree/override) with provenance ---
+  const [analystVerdict, setAnalystVerdict] = useState<"agree" | "override" | null>(null);
+  const [overrideNote, setOverrideNote] = useState<string | null>(null);
+  const selectedRunCtx = useMemo(() => {
+    if (selectedRunId == null) return null;
+    for (const point of workspacePoints) {
+      const run = point.runs.find((r) => r.runId === selectedRunId);
+      if (run != null) return { point, run };
+    }
+    return null;
+  }, [workspacePoints, selectedRunId]);
+  // All stored runs across points, newest first — VB5 run selector source.
+  const allRuns = useMemo(() => {
+    const collected: Array<{ point: VibrationPoint; run: VibrationPointRun }> = [];
+    for (const point of workspacePoints) {
+      for (const run of point.runs) collected.push({ point, run });
+    }
+    return collected.sort((a, b) => {
+      const ta = a.run.timestamp ? Date.parse(a.run.timestamp) : NaN;
+      const tb = b.run.timestamp ? Date.parse(b.run.timestamp) : NaN;
+      return tb - ta;
+    });
+  }, [workspacePoints]);
+  const kpiSummary = useMemo(() => computeVibrationKpis(workspacePoints), [workspacePoints]);
+  const focusedPoints = useMemo(() => {
+    if (kpiFocus == null) return classScopedPoints;
+    return classScopedPoints.filter((point) => {
+      const sensor = point.sensor;
+      if (kpiFocus === "sensors") {
+        return (
+          (sensor?.status != null && !isSensorConnected(sensor.status)) ||
+          (sensor?.batteryPercent != null && sensor.batteryPercent < 20) ||
+          sensor?.missedReading === true
+        );
+      }
+      if (kpiFocus === "alarms") {
+        return (
+          (point.velocityMmS != null &&
+            point.overallLimitMmS != null &&
+            point.velocityMmS > point.overallLimitMmS) ||
+          (point.envelopeG != null &&
+            point.envelopeLimitG != null &&
+            point.envelopeG > point.envelopeLimitG)
+        );
+      }
+      if (kpiFocus === "stages") return bearingStageFor(point) != null;
+      return sensor?.acknowledged === false;
+    });
+  }, [classScopedPoints, kpiFocus]);
+  const triageRows = useMemo(() => vibrationTriageRows(focusedPoints), [focusedPoints]);
 
   return (
     <div className="w-full min-w-0 bg-slate-950 text-slate-100 space-y-0">
+      {/* VB1/VB2: top ribbon — live URL-synced filters + four stored-evidence KPI cards.
+          Cards whose evidence is absent render verbatim "not recorded" and do not drill. */}
+      <div className={`${CARD} mb-6`}>
+        <VibrationFilterBar
+          options={workspace?.filterOptions ?? null}
+          filters={filters}
+          onChange={applyFilters}
+        />
+        <div className="mt-3">
+          <VibrationKpiCards summary={kpiSummary} focus={kpiFocus} onFocus={setKpiFocus} />
+        </div>
+        {kpiFocus != null && (
+          <div
+            className="mt-2 flex items-center gap-2 text-[10px] text-slate-400"
+            data-testid="vibration-drillthrough"
+          >
+            <span>
+              Drill-through active: {kpiFocus} · {focusedPoints.length} stored point
+              {focusedPoints.length === 1 ? "" : "s"}
+            </span>
+            <button
+              type="button"
+              onClick={() => setKpiFocus(null)}
+              className="rounded border border-white/20 px-2 py-0.5 text-[9px] font-bold text-slate-300 hover:bg-white/10 focus-visible:ring-2 focus-visible:ring-white"
+            >
+              Clear drill-through
+            </button>
+          </div>
+        )}
+        {workspace == null &&
+          (basePoints.length === 0 ? (
+            <p className="mt-3 text-[10px] text-slate-400">
+              Per-point vibration workspace not recorded for this tenant — filters, KPI counts and
+              triage rows are withheld, never inferred.
+            </p>
+          ) : (
+            <p className="mt-3 text-[10px] text-slate-400">
+              Per-point vibration workspace not recorded for this tenant — the triage table shows
+              only the stored asset-level overall velocity; point-level columns are withheld.
+            </p>
+          ))}
+      </div>
+
       <div className={`${CARD} mb-6`}>
         <h3 className="text-lg font-bold text-white mb-4">Vibration — ISO 20816, mm/s RMS</h3>
         <p className="text-[10px] text-slate-400 mb-4">
@@ -216,120 +361,31 @@ export default function VibrationTab({
           />
         )}
 
-        {/* Worst-assets table (H1: class-filtered; H5: verbatim "not recorded"/"withheld" empty state) */}
+        {/* VB3: worst-first expandable triage — one canonical table (replaces the
+            flat worst-assets table). Expanding reveals stored measurement points;
+            clicking a point selects the shared workbench context in place. */}
         <div className="mt-6">
           <h4 className="text-xs font-bold uppercase tracking-widest text-slate-400 mb-2">
             Worst assets (vibration){assetFilter !== "All" && ` · Class ${assetFilter === "Class A" ? "A (Critical)" : "B/C"}`}
+            <span className="ml-2 normal-case font-normal tracking-normal text-[9px] text-slate-500">
+              expand a row to reveal stored measurement points · one canonical triage table
+            </span>
           </h4>
-          {worstAssets.length > 0 ? (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-[11px]">
-                <thead>
-                  <tr className="border-b border-white/10">
-                    <th className="px-3 pb-2 text-slate-400 font-semibold">Asset</th>
-                    <th className="px-3 pb-2 text-slate-400 font-semibold text-right">Overall (mm/s RMS)</th>
-                    <th className="px-3 pb-2 text-slate-400 font-semibold text-right">Crest / Peak</th>
-                    <th className="px-3 pb-2 text-slate-400 font-semibold text-right">Health</th>
-                    <th className="px-3 pb-2 text-slate-400 font-semibold text-left">Operating State</th>
-                    <th className="px-3 pb-2 text-slate-400 font-semibold">Class</th>
-                    <th className="px-3 pb-2 text-slate-400 font-semibold text-right">Last Recorded</th>
-                    <th className="px-3 pb-2 text-slate-400 font-semibold">Provenance</th>
-                    <th className="px-3 pb-2 text-slate-400 font-semibold">Trend</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {worstAssets.map((a) => {
-                    const lane = data?.techLanes?.find((l) => l.key === "vibration");
-                    const reading = measuredReadings?.find((r) => r.assetId === a.assetId);
-                    const assetTrend = (data?.vibrationTrendSeries ?? []).filter(
-                      (p) => p.assetId === a.assetId && p.overallVelocityMmS != null
-                    );
-                    const sparklineData = assetTrend.map((p, i) => ({
-                      t: i + 1,
-                      v: p.overallVelocityMmS!
-                    }));
-                    return (
-                      <tr
-                        key={a.assetId}
-                        className="border-b border-white/10 focus-visible:ring-2 focus-visible:ring-white outline-none"
-                        tabIndex={0}
-                        onClick={() => navigateApp(`/trend-analyzer?tab=vibration&asset=${a.assetId}`)}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter" || e.key === " ") {
-                            e.preventDefault();
-                            navigateApp(`/trend-analyzer?tab=vibration&asset=${a.assetId}`);
-                          }
-                        }}
-                      >
-                        <td className="py-2 text-slate-300">{a.assetName}</td>
-                        <td className="py-2 text-right font-mono text-slate-100">
-                          {a.overallVelocity != null ? `${a.overallVelocity.toFixed(2)} mm/s RMS` : "—"}
-                        </td>
-                        <td className="py-2 text-right text-slate-400 font-mono text-[10px]">
-                          {a.overallVelocity != null ? "withheld" : "not recorded"}
-                        </td>
-                        <td className="py-2 text-right text-slate-400">
-                          {a.healthScore != null ? `${a.healthScore}` : "not recorded"}
-                        </td>
-                        <td className="py-2 text-right text-slate-400 font-mono text-[10px]">
-                          not recorded
-                        </td>
-                        <td className="py-2">
-                          <span className="inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[10px] font-bold border-slate-600 text-slate-500">
-                            {assetClassTier(a.criticality) ?? "not recorded"}
-                          </span>
-                        </td>
-                        <td className="py-2 text-right text-slate-400 font-mono text-[10px]">
-                          {lane?.lastRecorded ? new Date(lane.lastRecorded).toLocaleDateString() : "not recorded"}
-                        </td>
-                        <td className="py-2">
-                          {reading ? (
-                            <span className="inline-flex items-center gap-1 rounded border border-green-500/50 bg-green-500/10 px-1.5 py-0.5 text-[9px] font-bold uppercase text-green-400">
-                              {reading.provenance}
-                            </span>
-                          ) : (
-                            <span className="text-[9px] text-slate-500">not recorded</span>
-                          )}
-                        </td>
-                        <td className="py-2 text-right">
-                          {sparklineData.length > 0 ? (
-                            <svg className="w-16 h-6 text-slate-400" viewBox="0 0 100 30" fill="none">
-                              <polyline
-                                points={sparklineData
-                                  .map((p, i) => `${(i / 4) * 100},${30 - (p.v / 10) * 25}`)
-                                  .join(" ")}
-                                stroke="cyan-400"
-                                strokeWidth="1.5"
-                              />
-                            </svg>
-                          ) : (
-                            <span className="text-[9px] text-slate-500">not recorded</span>
-                          )}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          ) : (
-            <EmptyStatusCard
-              title="No worst-assets data"
-              message={
-                assets.some((a) => a.overallVelocity != null)
-                  ? "No worst assets match the selected class filter."
-                  : "No vibration overall-velocity readings recorded for this tenant."
-              }
-              links={
-                <>
-                  <span className="text-slate-500">not recorded</span>{" "}
-                  <span className="text-slate-500">withheld</span>{" "}
-                  <MigrationLink />
-                  <TrendAnalyzerLink />
-                </>
-              }
-            />
-          )}
+          <VibrationTriageTable
+            rows={triageRows}
+            selectedPointId={selectedPointId}
+            onSelectPoint={(point) => setSelectedPointId(point.pointId)}
+            onOpenTrendAnalyzer={(point) =>
+              navigateApp(`/trend-analyzer?tab=vibration&asset=${point.assetId}`)
+            }
+            emptyMessage={
+              basePoints.length === 0
+                ? "No vibration measurement points stored for this tenant — triage withheld, never inferred."
+                : focusedPoints.length === 0
+                  ? "No stored measurement point matches the active drill-through/filter."
+                  : "No vibration triage rows stored for this tenant."
+            }
+          />
         </div>
       </div>
 
@@ -871,6 +927,265 @@ export default function VibrationTab({
               );
             })()}
           </div>
+        )}
+      </div>
+
+      {/* VB4-VB7: master-detail workbench — selected run drives FFT + waveform together */}
+      <div className={`${CARD} mb-6`}>
+        <div className="flex items-center justify-between mb-3">
+          <h3 className="text-lg font-bold text-white">Run Workbench</h3>
+          <p className="text-[9px] text-slate-400">
+            Select a stored run to view its FFT spectrum and time waveform. Point-level data only —
+            {selectedRunId == null ? "no run selected." : `run ${selectedRunId} selected.`}
+          </p>
+        </div>
+
+        {/* VB5: run selector — clickable timestamp chips select the shared run context */}
+        <div className="flex flex-wrap gap-2 mb-4">
+          <span className="text-[9px] font-bold uppercase tracking-wider text-slate-400">
+            Stored runs{allRuns.length === 0 ? " — none stored" : ""}
+          </span>
+          {allRuns.length === 0 ? (
+            <span className="text-[9px] text-slate-500">No stored per-point runs for this tenant — workbench withheld.</span>
+          ) : (
+            allRuns.map(({ point, run }) => {
+              const selected = selectedRunId === run.runId;
+              const ts = run.timestamp != null ? new Date(run.timestamp).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "timestamp not recorded";
+              return (
+                <button
+                  key={run.runId}
+                  type="button"
+                  onClick={() => setSelectedRunId(run.runId)}
+                  className={`flex items-center gap-1.5 px-2.5 py-1 rounded border text-[9px] font-semibold transition-colors ${
+                    selected
+                      ? "bg-cyan-400/10 border-cyan-400 text-cyan-300 focus-visible:ring-2 focus-visible:ring-white"
+                      : "border-white/10 bg-slate-950 text-slate-400 hover:border-white/30 hover:text-white focus-visible:ring-2 focus-visible:ring-white"
+                  }`}
+                >
+                  <span className="font-mono">{run.runId}</span>
+                  <span className="text-slate-500">{ts}</span>
+                  <span className="ml-auto text-[8px] font-mono text-slate-600">
+                    {run.rpm != null ? `${run.rpm} RPM` : "RPM not recorded"}
+                  </span>
+                </button>
+              );
+            })
+          )}
+        </div>
+
+        {selectedRunCtx == null ? (
+          <div className="rounded-lg border border-white/10 bg-slate-950/40 px-3 py-2 text-[10px] text-slate-400">
+            Select a stored run above to load its FFT spectrum and time waveform.
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <VibrationFftViewer point={selectedRunCtx.point} run={selectedRunCtx.run} demo={demo} />
+            <VibrationWaveformViewer run={selectedRunCtx.run} demo={demo} />
+          </div>
+        )}
+      </div>
+
+      {/* VB8: AI breakdown — rule-derived fault callout + Agree/Override with provenance */}
+      <div className={`${CARD} mb-6`}>
+        <div className="flex items-center justify-between mb-3">
+          <h3 className="text-lg font-bold text-white">AI Breakdown — Stored Evidence</h3>
+          <p className="text-[9px] text-slate-400">
+            Rule-derived dominant-fault callout from stored spectral peaks + envelope. No ML probability.
+            {selectedRunCtx == null ? " No run selected." : ""}
+          </p>
+        </div>
+        {selectedRunCtx == null ? (
+          <div className="rounded-lg border border-white/10 bg-slate-950/40 px-3 py-2 text-[10px] text-slate-400">
+            Select a stored run to load the AI breakdown.
+          </div>
+        ) : (
+          (() => {
+            const callout = faultCallout(selectedRunCtx.point);
+            return (
+              <div className="space-y-3">
+                <div className="rounded-lg border border-white/10 bg-slate-950/40 p-3">
+                  <p className="text-[9px] font-bold uppercase tracking-wider text-slate-400 mb-1">
+                    Dominant fault
+                  </p>
+                  <p className="text-lg font-mono text-slate-100 mb-1">
+                    {callout.fault ?? "not recorded"}
+                  </p>
+                  <p className="text-[9px] text-slate-400">
+                    {callout.confidence != null ? `Confidence: ${callout.confidence}` : "Confidence withheld"}
+                  </p>
+                  <p className="text-[9px] text-slate-500">{callout.basis}</p>
+                </div>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAnalystVerdict("agree");
+                      setOverrideNote(null);
+                    }}
+                    className={`px-3 py-1 rounded border text-[9px] font-bold transition-colors ${
+                      analystVerdict === "agree"
+                        ? "bg-green-500/10 border-green-500 text-green-400"
+                        : "border-white/10 bg-slate-950 text-slate-400 hover:border-white/30 hover:text-white"
+                    }`}
+                  >
+                    Agree
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAnalystVerdict("override");
+                      setOverrideNote(null);
+                    }}
+                    className={`px-3 py-1 rounded border text-[9px] font-bold transition-colors ${
+                      analystVerdict === "override"
+                        ? "bg-amber-500/10 border-amber-500 text-amber-400"
+                        : "border-white/10 bg-slate-950 text-slate-400 hover:border-white/30 hover:text-white"
+                    }`}
+                  >
+                    Override
+                  </button>
+                </div>
+                {analystVerdict === "override" && (
+                  <div className="rounded-lg border border-white/10 bg-slate-950/40 p-3">
+                    <p className="text-[9px] font-bold uppercase tracking-wider text-slate-400 mb-1">
+                      Override verdict
+                    </p>
+                    <textarea
+                      value={overrideNote ?? ""}
+                      onChange={(e) => setOverrideNote(e.target.value || null)}
+                      className="w-full min-h-[60px] rounded border border-white/10 bg-slate-900 p-2 text-[10px] text-slate-100 focus-visible:ring-2 focus-visible:ring-white"
+                      placeholder="Enter override verdict..."
+                    />
+                  </div>
+                )}
+                {analystVerdict != null && (
+                  <div className="rounded-lg border border-white/10 bg-slate-950/40 p-3">
+                    <p className="text-[9px] font-bold uppercase tracking-wider text-slate-400 mb-1">
+                      Persisted verdict + provenance
+                    </p>
+                    <p className="text-[9px] text-slate-300 font-mono">
+                      {analystVerdict === "agree"
+                        ? `Analyst agreed with rule-derived callout: "${callout.fault}". Basis: ${callout.basis}`
+                        : `Analyst overrode callout. Override: "${overrideNote ?? ""}". Original rule-derived: "${callout.fault}" — ${callout.basis}`}
+                    </p>
+                  </div>
+                )}
+              </div>
+            );
+          })()
+        )}
+      </div>
+
+      {/* VB9: metadata card — verbatim per absent field */}
+      <div className={`${CARD} mb-6`}>
+        <div className="flex items-center justify-between mb-3">
+          <h3 className="text-lg font-bold text-white">Point Metadata</h3>
+          <p className="text-[9px] text-slate-400">
+            Nameplate fields rendered verbatim; null = "not recorded", never inferred.
+            {selectedRunCtx == null ? " No run selected." : ""}
+          </p>
+        </div>
+        {selectedRunCtx == null ? (
+          <div className="rounded-lg border border-white/10 bg-slate-950/40 px-3 py-2 text-[10px] text-slate-400">
+            Select a stored run to load point metadata.
+          </div>
+        ) : (
+          (() => {
+            const fields = nameplateFields(selectedRunCtx.point);
+            return [
+              { label: "Motor HP", value: fields.motorHp },
+              { label: "Motor kW", value: fields.motorKw },
+              { label: "RPM", value: fields.rpm },
+              { label: "Bearing DE Model", value: fields.bearingDeModel },
+              { label: "Bearing NDE Model", value: fields.bearingNdeModel },
+              { label: "Mounting Orientation", value: fields.mountingOrientation }
+            ].map(({ label, value }) => (
+              <div key={label} className="rounded-lg border border-white/10 bg-slate-950/40 p-3">
+                <p className="text-[9px] font-bold uppercase tracking-wider text-slate-400 mb-1">
+                  {label}
+                </p>
+                <p className="text-sm font-mono text-slate-100">
+                  {value != null ? String(value) : "not recorded"}
+                </p>
+              </div>
+            ));
+          })()
+        )}
+      </div>
+
+      {/* VB10: work-order export — prefill + annotated FFT snapshot attach */}
+      <div className={`${CARD} mb-6`}>
+        <div className="flex items-center justify-between mb-3">
+          <h3 className="text-lg font-bold text-white">Work-Order Export</h3>
+          <p className="text-[9px] text-slate-400">
+            Pre-fills fault + corrective action from stored evidence; attaches annotated FFT snapshot.
+            {selectedRunCtx == null ? " No run selected." : ""}
+          </p>
+        </div>
+        {selectedRunCtx == null ? (
+          <div className="rounded-lg border border-white/10 bg-slate-950/40 px-3 py-2 text-[10px] text-slate-400">
+            Select a stored run to enable work-order export.
+          </div>
+        ) : (
+          (() => {
+            const markers = availableMarkers(selectedRunCtx.point, selectedRunCtx.run).markers;
+            const prefill = buildWorkOrderPrefill({
+              point: selectedRunCtx.point,
+              run: selectedRunCtx.run,
+              axis: "x",
+              unit: "velocity",
+              markers,
+              demo
+            });
+            const disabled = prefill == null;
+            const disabledReason = disabled
+              ? selectedRunCtx.run == null
+                ? "No stored run for this point."
+                : "No stored fault or corrective-action mapping — work-order prefill withheld."
+              : null;
+            return (
+              <div className="space-y-3">
+                <button
+                  type="button"
+                  disabled={disabled}
+                  onClick={() => {
+                    if (prefill != null) {
+                      navigateApp(
+                        `/work-queue?tab=open&asset=${prefill.assetId}&prefillAsset=${prefill.assetId}&workOrderFault=${encodeURIComponent(prefill.fault)}&workOrderAction=${encodeURIComponent(prefill.action)}&attachmentRef=${prefill.attachmentRef}`
+                      );
+                    }
+                  }}
+                  className={`px-3 py-1.5 rounded border text-[9px] font-bold transition-colors ${
+                    disabled
+                      ? "border-white/10 bg-slate-950 text-slate-400 cursor-not-allowed"
+                      : "border-cyan-400/40 text-cyan-300 bg-cyan-400/10 hover:bg-cyan-400/10 cursor-pointer"
+                  }`}
+                  title={disabledReason ?? "Create pre-filled work order with FFT snapshot attachment"}
+                >
+                  {disabled ? "Export work order — withheld" : "Export work order + attach FFT snapshot"}
+                </button>
+                {disabled && (
+                  <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3">
+                    <p className="text-[9px] font-bold uppercase tracking-wider text-amber-400 mb-1">
+                      Disabled — honest reason
+                    </p>
+                    <p className="text-[9px] text-slate-400">{disabledReason}</p>
+                  </div>
+                )}
+                {!disabled && prefill != null && (
+                  <div className="rounded-lg border border-white/10 bg-slate-950/40 p-3">
+                    <p className="text-[9px] font-bold uppercase tracking-wider text-slate-400 mb-1">
+                      Prefill summary
+                    </p>
+                    <p className="text-[9px] text-slate-300 font-mono mb-1">Asset: {prefill.assetId}</p>
+                    <p className="text-[9px] text-slate-300 font-mono mb-1">Fault: {prefill.fault}</p>
+                    <p className="text-[9px] text-slate-300 font-mono mb-1">Action: {prefill.action}</p>
+                    <p className="text-[9px] text-slate-300 font-mono">Attachment: {prefill.attachmentRef}</p>
+                  </div>
+                )}
+              </div>
+            );
+          })()
         )}
       </div>
     </div>

@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-10T17:12:59.267Z",
+  "generatedAt": "2026-12-10T19:58:20.784Z",
   "totalHits": 52,
   "highCount": 0,
   "rules": [
@@ -397,45 +397,45 @@
         "disposition": "KEEP-FIX-LATER"
       },
       {
-        "line": 15555,
+        "line": 15773,
         "rule": "R11",
         "severity": "MED",
-        "evidence": "duplicated block (>40 lines) also at server.ts:15665",
+        "evidence": "duplicated block (>40 lines) also at server.ts:15883",
         "disposition": "KEEP-FIX-LATER"
       },
       {
-        "line": 15665,
+        "line": 15883,
         "rule": "R11",
         "severity": "MED",
-        "evidence": "duplicated block (>40 lines) also at server.ts:15555",
+        "evidence": "duplicated block (>40 lines) also at server.ts:15773",
         "disposition": "KEEP-FIX-LATER"
       },
       {
-        "line": 15588,
+        "line": 15806,
         "rule": "R11",
         "severity": "MED",
-        "evidence": "duplicated block (>40 lines) also at server.ts:15697",
+        "evidence": "duplicated block (>40 lines) also at server.ts:15915",
         "disposition": "KEEP-FIX-LATER"
       },
       {
-        "line": 15697,
+        "line": 15915,
         "rule": "R11",
         "severity": "MED",
-        "evidence": "duplicated block (>40 lines) also at server.ts:15588",
+        "evidence": "duplicated block (>40 lines) also at server.ts:15806",
         "disposition": "KEEP-FIX-LATER"
       },
       {
-        "line": 19831,
+        "line": 20049,
         "rule": "R11",
         "severity": "MED",
-        "evidence": "duplicated block (>40 lines) also at server.ts:19841",
+        "evidence": "duplicated block (>40 lines) also at server.ts:20059",
         "disposition": "KEEP-FIX-LATER"
       },
       {
-        "line": 19841,
+        "line": 20059,
         "rule": "R11",
         "severity": "MED",
-        "evidence": "duplicated block (>40 lines) also at server.ts:19831",
+        "evidence": "duplicated block (>40 lines) also at server.ts:20049",
         "disposition": "KEEP-FIX-LATER"
       }
     ]
