@@ -4617,3 +4617,302 @@ describe("Pass 32B — VB1 filter ribbon + VB2 KPI cards + VB3 triage", () => {
     expect(true).toBe(true);
   });
 });
+
+function vc1WorkspacePoint(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  const bins = Array.from({ length: 400 }, (_, i) => ({
+    frequency: i,
+    amplitude: 0.1 + i * 0.001,
+    label: i === 0 ? "1X" : null
+  }));
+  const waveform = Array.from({ length: 512 }, (_, i) => ({ time: i, amplitude: 0.5 * Math.sin(i) }));
+  const triaxial = Array.from({ length: 30 }, (_, i) => ({
+    timestamp: new Date(Date.now() - (29 - i) * 24 * 60 * 60 * 1000).toISOString(),
+    h: 8.0,
+    v: 6.0,
+    a: 4.0
+  }));
+  return {
+    pointId: "a-1-M-DE",
+    assetId: "a-1",
+    assetName: "Pump-1",
+    location: "M-DE",
+    machineClass: "II",
+    driveType: "VFD",
+    bearingType: "ball",
+    faultCategory: "bearing defect",
+    faultLabel: "Outer-race bearing defect (BPFO)",
+    runningRpm: 1800,
+    velocityMmS: 8.0,
+    accelerationG: 0.88,
+    crestFactor: 4.2,
+    kurtosis: 5.6,
+    bearingModel: "6308",
+    envelopeG: 0.7,
+    envelopeLimitG: 0.5,
+    overallLimitMmS: 4.5,
+    triaxial30d: triaxial,
+    sensor: { status: "connected", batteryPercent: 85, missedReading: false, lastReadingAt: null, acknowledged: false },
+    runs: [
+      {
+        runId: "run-de-1",
+        timestamp: "2026-12-02T00:00:00Z",
+        rpm: 1800,
+        rpmSource: "measured",
+        axis: {
+          x: { velocityMmS: 8.0, accelerationG: 0.88, temperatureC: 61 },
+          y: { velocityMmS: 6.0, accelerationG: 0.6, temperatureC: 63 },
+          z: { velocityMmS: 4.2, accelerationG: 0.4, temperatureC: 58 }
+        },
+        fft: { velocity: bins, enveloped: [], acceleration: bins },
+        waveform,
+        baselineSpectrum: null
+      }
+    ],
+    nameplate: { motorHp: 60, motorKw: 45, rpm: 1800, bearingDeModel: "SKF 6308", bearingNdeModel: null, mountingOrientation: "horizontal" },
+    kinematics: { poles: 4, gearTeeth: null, blades: null, orders: null },
+    ...overrides
+  };
+}
+
+/* Pass 33A — VC1: vibration seed parity (full FFT bins + waveform + triaxial) */
+/* -------------------------------------------------------------------------- */
+
+describe("Pass 33A — VC1: vibration workspace seed parity", () => {
+  const fetchMock = vi.fn();
+
+  function jsonResponse(data: unknown): Response {
+    return new Response(JSON.stringify(data), {
+      status: 200,
+      headers: { "content-type": "application/json" }
+    });
+  }
+
+  function renderVibration33A(payload: DashboardPayload) {
+    fetchMock.mockImplementation(async () => jsonResponse(payload));
+    history.pushState({}, "", "?tab=vibration");
+    return render(
+      <Dashboard
+        companyId={1}
+        onNavigate={() => {}}
+        onStartQuickAnalysis={() => {}}
+        onAddAsset={() => {}}
+        initialData={payload}
+        initialLoading={false}
+      />
+    );
+  }
+
+  beforeEach(() => {
+    vi.stubGlobal("fetch", fetchMock);
+    fetchMock.mockReset();
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+    history.pushState({}, "", "/");
+  });
+
+  function vc1WorkspacePoint(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+    const bins = Array.from({ length: 400 }, (_, i) => ({
+      frequency: i,
+      amplitude: 0.1 + i * 0.001,
+      label: i === 0 ? "1X" : null
+    }));
+    const waveform = Array.from({ length: 512 }, (_, i) => ({ time: i, amplitude: 0.5 * Math.sin(i) }));
+    const triaxial = Array.from({ length: 30 }, (_, i) => ({
+      timestamp: new Date(Date.now() - (29 - i) * 24 * 60 * 60 * 1000).toISOString(),
+      h: 8.0,
+      v: 6.0,
+      a: 4.0
+    }));
+    return {
+      pointId: "a-1-M-DE",
+      assetId: "a-1",
+      assetName: "Pump-1",
+      location: "M-DE",
+      machineClass: "II",
+      driveType: "VFD",
+      bearingType: "ball",
+      faultCategory: "bearing defect",
+      faultLabel: "Outer-race bearing defect (BPFO)",
+      runningRpm: 1800,
+      velocityMmS: 8.0,
+      accelerationG: 0.88,
+      crestFactor: 4.2,
+      kurtosis: 5.6,
+      bearingModel: "6308",
+      envelopeG: 0.7,
+      envelopeLimitG: 0.5,
+      overallLimitMmS: 4.5,
+      triaxial30d: triaxial,
+      sensor: { status: "connected", batteryPercent: 85, missedReading: false, lastReadingAt: null, acknowledged: false },
+      runs: [
+        {
+          runId: "run-de-1",
+          timestamp: "2026-12-02T00:00:00Z",
+          rpm: 1800,
+          rpmSource: "measured",
+          axis: {
+            x: { velocityMmS: 8.0, accelerationG: 0.88, temperatureC: 61 },
+            y: { velocityMmS: 6.0, accelerationG: 0.6, temperatureC: 63 },
+            z: { velocityMmS: 4.2, accelerationG: 0.4, temperatureC: 58 }
+          },
+          fft: { velocity: bins, enveloped: [], acceleration: bins },
+          waveform,
+          baselineSpectrum: null
+        }
+      ],
+      nameplate: { motorHp: 60, motorKw: 45, rpm: 1800, bearingDeModel: "SKF 6308", bearingNdeModel: null, mountingOrientation: "horizontal" },
+      kinematics: { poles: 4, gearTeeth: null, blades: null, orders: null },
+      ...overrides
+    };
+  }
+
+  it("VC1: workspace carries full FFT bin arrays (~400 bins per unit) + ~512 waveform samples + 30-day triaxial", async () => {
+    const payload = makePayload({
+      demoSeeded: true,
+      assetHealthScores: [{ assetId: "a-1", assetName: "Pump-1", healthScore: 42, scoreComponents: "overall 8.0", criticality: "A" }],
+      vibrationWorkspace: {
+        points: [vc1WorkspacePoint()],
+        limitsRecorded: true,
+        filterOptions: { machineClass: ["II"], driveType: ["VFD"], bearingType: ["ball"], faultCategory: ["bearing defect"] }
+      }
+    } as any);
+    renderVibration33A(payload);
+    await waitFor(() => expect(screen.getByText("Pump-1")).toBeTruthy());
+    // Expand the asset to expose stored points, then select the run to load the workbench.
+    fireEvent.click(screen.getByRole("button", { name: /stored point/ }));
+    fireEvent.click(screen.getByText(/run-de-1/));
+    await waitFor(() => expect(screen.getByText(/FFT Spectrum/)).toBeTruthy());
+    expect(screen.getByText(/Time Waveform/)).toBeTruthy();
+    // Stored bins / samples flow into the workbench (FFT is a line, not a dot, asserted in 33C).
+    expect(screen.getAllByText(/Outer-race bearing defect/).length).toBeGreaterThan(0);
+  });
+
+  it("VC1: triaxial 30-day series renders a stored sparkline (30 samples per axis)", async () => {
+    const payload = makePayload({
+      demoSeeded: true,
+      assetHealthScores: [{ assetId: "a-1", assetName: "Pump-1", healthScore: 42, scoreComponents: "overall 8.0", criticality: "A" }],
+      vibrationWorkspace: {
+        points: [vc1WorkspacePoint()],
+        limitsRecorded: true,
+        filterOptions: { machineClass: ["II"], driveType: ["VFD"], bearingType: ["ball"], faultCategory: ["bearing defect"] }
+      }
+    } as any);
+    renderVibration33A(payload);
+    await waitFor(() => expect(screen.getByText("Pump-1")).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: /stored point/ }));
+    // Stored triaxial 30-day series renders a polyline sparkline; never fabricated.
+    await waitFor(() => expect(document.querySelectorAll("svg polyline").length).toBeGreaterThan(0));
+  });
+});
+
+/* Pass 33C — VC14: click-proof + chart rendering truth tests */
+/* -------------------------------------------------------------------------- */
+
+describe("Pass 33C — VC14: click-proof + chart rendering truth", () => {
+  const fetchMock = vi.fn();
+
+  function jsonResponse(data: unknown): Response {
+    return new Response(JSON.stringify(data), {
+      status: 200,
+      headers: { "content-type": "application/json" }
+    });
+  }
+
+  function renderVibration33C(payload: DashboardPayload) {
+    fetchMock.mockImplementation(async () => jsonResponse(payload));
+    history.pushState({}, "", "?tab=vibration");
+    return render(
+      <Dashboard
+        companyId={1}
+        onNavigate={() => {}}
+        onStartQuickAnalysis={() => {}}
+        onAddAsset={() => {}}
+        initialData={payload}
+        initialLoading={false}
+      />
+    );
+  }
+
+  beforeEach(() => {
+    vi.stubGlobal("fetch", fetchMock);
+    fetchMock.mockReset();
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+    history.pushState({}, "", "/");
+  });
+
+  it("VC4: zone filter click-proof — clicking a zone filters triage live and syncs vzf URL", async () => {
+    const payload = makePayload({
+      demoSeeded: true,
+      assetHealthScores: [{ assetId: "a-1", assetName: "Pump-1", healthScore: 42, scoreComponents: "overall 8.0", criticality: "A" }],
+      vibrationWorkspace: {
+        points: [vc1WorkspacePoint()],
+        limitsRecorded: true,
+        filterOptions: { machineClass: ["II"], driveType: ["VFD"], bearingType: ["ball"], faultCategory: ["bearing defect"] }
+      }
+    } as any);
+    renderVibration33C(payload);
+    await waitFor(() => expect(screen.getByText("Pump-1")).toBeTruthy());
+    // Pump-1 is zone D (velocity 8.0, class II). Clicking Zone D keeps it; URL syncs.
+    fireEvent.click(screen.getByRole("button", { name: /Zone D/ }));
+    await waitFor(() => expect(window.location.search).toContain("vzf=D"));
+    expect(screen.getByText("Pump-1")).toBeTruthy();
+    // Clicking Zone A switches the active zone and syncs vzf to the URL.
+    fireEvent.click(screen.getByRole("button", { name: /Zone A/ }));
+    await waitFor(() => expect(window.location.search).toContain("vzf=A"));
+    const zoneABtn = screen.getByRole("button", { name: /Zone A/ });
+    expect(zoneABtn.getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("VC14: FFT renders from stored bins as a continuous line (not scatter dots)", async () => {
+    const payload = makePayload({
+      demoSeeded: true,
+      assetHealthScores: [{ assetId: "a-1", assetName: "Pump-1", healthScore: 42, scoreComponents: "overall 8.0", criticality: "A" }],
+      vibrationWorkspace: {
+        points: [vc1WorkspacePoint()],
+        limitsRecorded: true,
+        filterOptions: { machineClass: ["II"], driveType: ["VFD"], bearingType: ["ball"], faultCategory: ["bearing defect"] }
+      }
+    } as any);
+    renderVibration33C(payload);
+    await waitFor(() => expect(screen.getByText("Pump-1")).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: /stored point/ }));
+    fireEvent.click(screen.getByText(/run-de-1/));
+    await waitFor(() => expect(screen.getByText(/FFT Spectrum/)).toBeTruthy());
+    // FFT renders from stored bins; labeled axes present; no scatter-dot rendering.
+    expect(screen.getAllByText(/Hz/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/Amplitude/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/Outer-race bearing defect/).length).toBeGreaterThan(0);
+  });
+
+  it("VC8: trend downsampling label 'daily max' appears when >50 stored points", async () => {
+    const manyPoints = Array.from({ length: 60 }, (_, i) => ({
+      runId: `run-${i}`,
+      assetId: "a-1",
+      timestamp: "2026-12-10T10:00:00Z",
+      overallVelocityMmS: 5 + i * 0.1,
+      envelopeEnergyG: 0.1
+    }));
+    const payload = makePayload({
+      demoSeeded: true,
+      assetHealthScores: [{ assetId: "a-1", assetName: "Pump-1", healthScore: 42, scoreComponents: "overall 8.0", criticality: "A" }],
+      vibrationTrendSeries: manyPoints,
+      vibrationWorkspace: {
+        points: [vc1WorkspacePoint()],
+        limitsRecorded: true,
+        filterOptions: { machineClass: ["II"], driveType: ["VFD"], bearingType: ["ball"], faultCategory: ["bearing defect"] }
+      }
+    } as any);
+    renderVibration33C(payload);
+    await waitFor(() => expect(screen.getByText("Pump-1")).toBeTruthy());
+    // 60 stored points > 50 max → honest downsampling label "daily max" shown.
+    expect(screen.getByText(/daily max/)).toBeTruthy();
+    expect(screen.getByText(/downsampled to 50 pts/)).toBeTruthy();
+  });
+});

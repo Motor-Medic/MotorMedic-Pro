@@ -264,7 +264,39 @@ describe("seedLocalDemo multi-row INSERT integrity (F1 / F4)", () => {
   it("insertAnalysisResults: vibration rows carry waveform samples", () => {
     expect(SOURCE).toContain("waveform: buildWaveform(velocity)");
     expect(SOURCE).toContain("function buildWaveform(");
-    expect(SOURCE).toContain("sampleCount = 64");
+    expect(SOURCE).toContain("sampleCount = 512");
+  });
+
+  // --- VC1: vibration workspace seed parity (full FFT bins + waveform + triaxial) ---
+  it("insertAnalysisResults: vibration workspace stores full FFT bin arrays (~400 bins: 1X/2X/3X + harmonics + noise floor)", () => {
+    expect(SOURCE).toContain("function buildBins(");
+    expect(SOURCE).toContain("count = 400");
+    // Labeled shaft peaks.
+    expect(SOURCE).toContain('name: "1X"');
+    expect(SOURCE).toContain('name: "2X"');
+    expect(SOURCE).toContain('name: "3X"');
+    // Noise floor present (never zero-filled).
+    expect(SOURCE).toContain("noise floor");
+    // Workspace runs consume buildBins for the velocity FFT.
+    expect(SOURCE).toContain("velocity: bins.map((bin) => (");
+  });
+
+  it("insertAnalysisResults: vibration workspace stores ~512 waveform samples, zero-centered with impacting for bearing-fault assets", () => {
+    expect(SOURCE).toContain("buildWaveform(runVelocity, 512, bearingFault)");
+    // Impacting spikes are added only on bearing-fault (degrade) assets.
+    expect(SOURCE).toContain("impacting = false");
+    expect(SOURCE).toContain("bearingFault");
+    const wsIdx = SOURCE.indexOf("function buildVibrationWorkspace(");
+    const wsEnd = SOURCE.indexOf("function buildTelemetry(", wsIdx);
+    const wsBlock = SOURCE.slice(wsIdx, wsEnd);
+    // The workspace waveform call passes impacting=bearingFault (degrade assets spike).
+    expect(wsBlock).toContain("buildWaveform(runVelocity, 512, bearingFault)");
+  });
+
+  it("insertAnalysisResults: vibration workspace stores 30-day triaxial H/V/A series (30 samples per axis)", () => {
+    expect(SOURCE).toContain("function triaxialFor(");
+    expect(SOURCE).toContain("Array.from({ length: 30 }");
+    expect(SOURCE).toContain("ageDays = 29 - i");
   });
 
   it("insertAnalysisResults: vibration rows carry per-run trend points (overall_velocity + load_percent)", () => {

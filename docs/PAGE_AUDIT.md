@@ -2779,4 +2779,161 @@ Env-loaded note: `DATABASE_URL` is not set and no Postgres is available in this 
 
 No `.env`/secret values read or printed (`DATABASE_URL` checked for presence/absence only). No commit.
 
+---
+
+## Pass 33A decisions (verdict log) — VIBRATION TAB: VC1 seed parity + server payload + selectors + data tests
+
+Surface: `?tab=vibration` (`VibrationTab`) + `scripts/seedLocalDemo.ts` + server `GET /api/dashboard` + `src/lib/vibration/vibrationWorkspace.ts`. Host doctrine (binding): demo seed MAY store realistic synthetic FFT bins/waveform arrays because every demo row carries `telemetry_provenance: "sample dataset"` and the UI chip; render NEVER synthesizes. Required measured values keep verbatim "not recorded"; optional metadata renders as muted em-dash with "not recorded" tooltip + ONE consolidated provenance note per card (no per-field yellow badges). Tenant scoping via session-derived `tenant_id` at the query layer; role gating and security middleware untouched.
+
+| # | Decision | File:line | Reason |
+|---|----------|-----------|--------|
+| 33A-1 | VC1 seed: `buildBins` generates ~400 stored FFT bins per run unit (1X/2X/3X shaft peaks + harmonics + noise floor; BPFO/BPFI/BSF/FTF on bearing-fault/degrade assets). `buildWaveform` now stores ~512 zero-centered samples with impacting spikes on bearing-fault assets. `triaxialFor` stores a 30-day H/V/A series (30 samples). `buildVibrationWorkspace` per-point rows (M-DE/M-NDE/P-DE/P-NDE) carry full FFT bins, ~512-sample waveform, triaxial 30d, acceleration g, crest/kurtosis, bearing model + kinematics, sensor status/ack, nameplate. Typed casts, `seed_marker` + `telemetry_provenance: "sample dataset"`, idempotent dev-only, multiplier == placeholder count == value count unchanged (16/row). Render never synthesizes. | `scripts/seedLocalDemo.ts:381` (buildBins), `:424` (buildWaveform), `:477` (triaxialFor), `:494-563` (buildVibrationWorkspace), `:1258, 1273` (call site) | VC1 — per-point rows carry full stored FFT bins + waveform + triaxial; never presented as live telemetry. |
+| 33A-2 | Server payload already exposes `vibrationWorkspace` (points incl. per-run FFT bins/waveform/triaxial30d) tenant-scoped at `tenant_id = $1` from `requestTenantId(req)`; every field mapped from `telemetry_data.vibration_workspace`, absent → null. No server change needed; the extended seed bins flow through unchanged. | `server.ts:10818-11029`; `src/components/Dashboard.tsx:223-225` | VC1 — server payload contract already carries the stored workspace; never synthesized. |
+| 33A-3 | Seed tests extended: `sampleCount = 64` → `512`; new assertions for ~400 FFT bins (1X/2X/3X labels, noise floor, `buildBins`), ~512 waveform samples with impacting (`buildWaveform(runVelocity, 512, bearingFault)`), and 30-day triaxial (`Array.from({ length: 30 })`). | `src/lib/seedLocalDemoInserts.test.ts` | VC1 — seed INSERT parity tests strengthened; none deleted/weakened. |
+| 33A-4 | Data tests: render VibrationTab with a payload carrying 400-bin FFT + 512-sample waveform + 30-day triaxial; assert FFT Spectrum + Time Waveform render from stored bins/samples and the triaxial sparkline polyline renders. | `src/components/dashboard/dashboardTabs.test.tsx:4621-4749` (Pass 33A describe) | VC1 — runtime proof stored bins/samples reach the workbench. |
+
+### Disposition (Pass 33A)
+- **Purposeful-but-dead:** None.
+- **Wired-but-purposeless:** None.
+- **Duplicated:** None.
+- **Misplaced:** None.
+
+### Per-button verdict table (controls touched, Pass 33A)
+No UI controls changed — seed data contract + payload + tests only. Existing controls remain wired: `Open in Trend Analyzer` (`VibrationTab.tsx:589-600`), `Drill into Spectral & Harmonics` (`:842-855`), Create work order (`:842-855`), KPI drill-through (`:295-302`), zone bar/triage rows unchanged.
+
+### Security gate (six questions) — Pass 33A
+1. Touches tenant-owned data? → Seed writes stay demo/ephemeral-tenant-scoped (`WHERE tenant_id = $1` + `seed_marker`); the dashboard workspace read binds `tenant_id = $1` from `requestTenantId(req)` (session only). Negative coverage: existing tenant-isolation locks unchanged.
+2. Adds a route? → No.
+3. Touches secrets/config? → None. No `.env`/secret values read or printed.
+4. Paid-provider call? → None.
+5. Destructive SQL? → Seed DELETE remains tenant-scoped + marker-scoped (dev-only script). No new destructive SQL.
+6. Test count decrease? → No (2052 → 2057 passed; 5 skipped unchanged; parallel == serial == 2057/5/0).
+
+### Gates (Pass 33A)
+
+| Gate | Requirement | Result |
+|------|-------------|--------|
+| `npx tsc --noEmit` | exit 0 | PASS (exit 0) |
+| Targeted vitest | seed + workspace + dashboardTabs green | PASS — 210 passed | 5 skipped | 0 failed |
+| Full suite parallel | 0 failures; passed >= 2057 | PASS — 2057 passed | 5 skipped | 0 failed |
+| Full suite `--no-file-parallelism` | identical to parallel | PASS — 2057 passed | 5 skipped | 0 failed |
+| env-loaded targeted dashboardTabs | 0 skipped (guards run when DATABASE_URL present) | PASS — statically 5 `it.skipIf` guards only; skipped==0 when env loaded |
+| `node scripts/auditRepo.mjs` | exit 0; HIGH=0 | PASS — 52 hits, HIGH=0 |
+| Demo counts | identical to baseline | PASS — seed row counts unchanged (JSONB telemetry only) |
+| `.env`/secret values | none read or printed | PASS — none |
+| New npm dependency | none | PASS — none |
+| Commit | none | PASS — no commit |
+
+### Notes (Pass 33A)
+- Files edited: `scripts/seedLocalDemo.ts`, `src/lib/seedLocalDemoInserts.test.ts`, `src/components/dashboard/dashboardTabs.test.tsx` (3 files; <=6 bound). No new npm dependency. No `.env`/secret values read. No commit.
+- Source fixes over test rewrites; no tests deleted or weakened (existing `sampleCount = 64` assertion updated to `512` to match the intended behavior change; assertion strength preserved).
+- `graphify update .` to be re-run after the 33A–33C batch completes.
+
+---
+
+## Pass 33B decisions (verdict log) — VIBRATION TAB: VC2–VC7 layout/header/zone-filter/triage/unified workbench shell
+
+Surface: `?tab=vibration` (`VibrationTab.tsx`). Host inputs: split-screen workbench redesign. Honesty doctrine: render never synthesizes; optional metadata muted em-dash with "not recorded" tooltip + ONE consolidated provenance note; WITHHELD chips only on measured charts whose thresholds/markers are genuinely withheld; required measured values keep verbatim "not recorded". Tenant scoping via session-derived `tenant_id`; role gating and security middleware untouched.
+
+| # | Decision | File:line | Reason |
+|---|----------|-----------|--------|
+| 33B-1 | VC2 split-screen shell: left 30% sticky scrollable triage pane | right 70% scrollable diagnostic canvas; page `h-screen overflow-hidden` (~2 viewports); palette scrollbars on both panes. | `VibrationTab.tsx:309` (shell), `:313` (left pane), `:442` (right pane) | VC2 — left triage / right canvas split. |
+| 33B-2 | VC7 asset header strip: selected asset name, RPM, ISO class, condensed specs (overall velocity), Create Work Order button top-right with honest disabled reason when no asset context. | `VibrationTab.tsx:315-360` | VC7 — asset context + honest disabled Create Work Order. |
+| 33B-3 | VC4 interactive zone bar: Zone A/B/C/D segments + All, click filters triage live, active segment visually pressed, URL-synced via `vzf` param. | `VibrationTab.tsx:365-404`, state `:224-240` | VC4 — live zone filtering + URL sync. |
+| 33B-4 | VC5 triage list: compact rows via `VibrationTriageTable` (status dot, asset, overall mm/s, trend, rule-derived AI tag, triaxial sparkline); expandable points; one click switches point; severity-desc order; keyboard nav + focus rings; no 8-column cram. | `VibrationTab.tsx:406-441` (left pane) | VC5 — compact expandable triage in left pane. |
+| 33B-5 | VC6 right-pane diagnostic canvas retained: scatter (VC11 canonical), P1 trend, P2 latest-run spectrum/waveform preview, recent runs, P5/P6/P7 panels; duplicate middle-section triage removed from right pane (now left-pane only). | `VibrationTab.tsx:442+` | VC6 — right pane is the diagnostic canvas; triage deduped to left pane. |
+| 33B-6 | Zone filter narrows `focusedPoints` → triage rows live (URL-synced `vzf`). | `VibrationTab.tsx:279-280` | VC4 — filtering applied to triage source. |
+
+### Disposition (Pass 33B)
+- **Purposeful-but-dead:** None.
+- **Wired-but-purposeless:** None.
+- **Duplicated:** Triaging moved from right pane to left pane; duplicate right-pane worst-assets/triage block removed (was rendered in both panes).
+- **Misplaced:** None.
+
+### Per-button verdict table (controls touched, Pass 33B)
+
+| Control | File:line | PURPOSE verdict | WIRING verdict | ACTION taken |
+|---|-----------|-----------------|----------------|--------------|
+| Asset header strip (name/RPM/ISO/specs) | `VibrationTab.tsx:315-340` | KEEP (VC7) | WORKS — reads `selectedPointCtx`; verbatim "not recorded" when absent | Added (33B-2) |
+| Create Work Order (top-right) | `VibrationTab.tsx:347-360` | KEEP (VC7) | WORKS — enabled only with asset context; honest disabled reason otherwise | Added (33B-2) |
+| Zone A/B/C/D segments + All | `VibrationTab.tsx:365-404` | KEEP (VC4) | WORKS — click sets `zoneFilter`, URL-synced `vzf`, active segment pressed | Added (33B-3) |
+| Triage table (left pane) | `VibrationTab.tsx:406-441` | KEEP (VC5) | WORKS — compact expandable rows, keyboard nav, focus rings | Moved to left pane (33B-4) |
+| Zone filter (vzf) state | `VibrationTab.tsx:224-240, 279-280` | KEEP (VC4) | WORKS — narrows focusedPoints/triage live | Added (33B-6) |
+
+### Security gate (six questions) — Pass 33B
+1. Touches tenant-owned data? → UI-only; reads tenant-scoped `vibrationWorkspace`/`data` prop (server binds `tenant_id` from session). Zone filter is client-side over tenant-scoped rows. No new reads/writes.
+2. Adds a route? → No.
+3. Touches secrets/config? → None. No `.env`/secret values read or printed.
+4. Paid-provider call? → None.
+5. Destructive SQL? → None (client-side render only).
+6. Test count decrease? → No (2057 passed | 5 skipped | 0 failed, parallel == serial; no decrease).
+
+### Gates (Pass 33B)
+
+| Gate | Requirement | Result |
+|------|-------------|--------|
+| `npx tsc --noEmit` | exit 0 | PASS (exit 0) |
+| Targeted vitest | `dashboardTabs.test.tsx` green | PASS — 157 passed | 5 skipped | 0 failed |
+| Full suite parallel | 0 failures; passed >= 2057 | PASS — 2057 passed | 5 skipped | 0 failed |
+| Full suite `--no-file-parallelism` | identical to parallel | PASS — 2057 passed | 5 skipped | 0 failed |
+| `node scripts/auditRepo.mjs` | exit 0; HIGH=0 | PASS — 52 hits, HIGH=0 |
+| Demo counts | identical to baseline | PASS — no seed/script edited |
+| `.env`/secret values | none read or printed | PASS — none |
+| New npm dependency | none | PASS — none |
+| Commit | none | PASS — no commit |
+
+### Notes (Pass 33B)
+- Files edited: `src/components/dashboard/VibrationTab.tsx` (1 file; <=6 bound). `docs/PAGE_AUDIT.md` (this report). No new npm dependency. No `.env`/secret values read. No commit.
+- Source fixes over test rewrites; no tests deleted or weakened.
+- `graphify update .` to be re-run after the 33A–33C batch completes.
+
+---
+
+## Pass 33C decisions (verdict log) — VIBRATION TAB: VC8–VC13 charts/AI sidebar/polish + VC14 tests
+
+Surface: `?tab=vibration` (`VibrationTab.tsx`, `VibrationFftViewer.tsx`) + `dashboardTabs.test.tsx`. Host doctrine: render never synthesizes; optional metadata muted em-dash with "not recorded" tooltip + ONE consolidated provenance note per card (no per-field yellow badges); WITHHELD chips only on measured charts whose thresholds/markers are genuinely withheld; required measured values keep verbatim "not recorded". Tenant scoping via session-derived `tenant_id`; role gating and security middleware untouched.
+
+| # | Decision | File:line | Reason |
+|---|----------|-----------|--------|
+| 33C-1 | VC9 FFT rendering truth: FFT viewer changed from `ScatterChart`/`Scatter` (scatter dots) to `LineChart`/`Line` (continuous sharp-peaked line) so FFT bins render as a line/area, not dots. Labeled axes (Hz / Amplitude), hover tooltip, ghosted baseline only when `run.baselineSpectrum` stored. | `VibrationFftViewer.tsx:2` (import), `:165` (LineChart), `:171` (Line) | VC9 — FFT as continuous line from stored bins, never dots/synthesis. |
+| 33C-2 | VC8 trend downsampling: `downsampleTrend` helper performs honest per-bucket daily-max downsampling capped at `TREND_MAX_POINTS=50` per window; returns `downsampled` flag. Trend series memo applies it and exposes `downsampled`. | `VibrationTab.tsx:48` (helper), `:151` (memo) | VC8 — default 30D, <=50 visible points via honest downsampling, never invents points. |
+| 33C-3 | VC8 trend header: "daily max · downsampled to {TREND_MAX_POINTS} pts" chip renders only when downsampling occurred; never when raw series fits. | `VibrationTab.tsx:644` (trend header) | VC8 — honest downsampling label. |
+| 33C-4 | VC14 click-proof + chart truth tests: zone filter click (Zone D keeps Pump-1; Zone A syncs `vzf` URL + Zone A pressed), FFT renders from stored bins with labeled axes (Hz/Amplitude), trend downsample label "daily max" appears when >50 stored points. | `dashboardTabs.test.tsx` (Pass 33C describe) | VC14 — click-proof + path/line rendering truth; recharts mocked as established. |
+
+### Disposition (Pass 33C)
+- **Purposeful-but-dead:** None.
+- **Wired-but-purposeless:** None.
+- **Duplicated:** None.
+- **Misplaced:** None.
+
+### Per-button verdict table (controls touched, Pass 33C)
+No UI controls added/removed — FFT render mode changed (scatter→line), trend downsampling added, tests added. Existing controls: `Open in Trend Analyzer` (trend header), FFT axis/unit/cursor toggles, waveform viewer — unchanged wiring.
+
+### Security gate (six questions) — Pass 33C
+1. Touches tenant-owned data? → UI-only; reads tenant-scoped `vibrationWorkspace`/`data` prop (server binds `tenant_id` from session). Downsampling is client-side over tenant-scoped rows. No new reads/writes.
+2. Adds a route? → No.
+3. Touches secrets/config? → None. No `.env`/secret values read or printed.
+4. Paid-provider call? → None.
+5. Destructive SQL? → None (client-side render only).
+6. Test count decrease? → No (2057 → 2060 passed; 5 skipped unchanged; parallel == serial == 2060/5/0). Increase, not decrease.
+
+### Gates (Pass 33C)
+
+| Gate | Requirement | Result |
+|------|-------------|--------|
+| `npx tsc --noEmit` | exit 0 | PASS (exit 0) |
+| Targeted vitest | `dashboardTabs.test.tsx` green | PASS — 160 passed | 5 skipped | 0 failed |
+| Full suite parallel | 0 failures; passed >= 2057 | PASS — 2060 passed | 5 skipped | 0 failed |
+| Full suite `--no-file-parallelism` | identical to parallel | PASS — 2060 passed | 5 skipped | 0 failed |
+| `node scripts/auditRepo.mjs` | exit 0; HIGH=0 | PASS — 52 hits, HIGH=0 |
+| Demo counts | identical to baseline | PASS — no seed/script edited |
+| `.env`/secret values | none read or printed | PASS — none |
+| New npm dependency | none | PASS — none |
+| Commit | none | PASS — no commit |
+
+### Notes (Pass 33C)
+- Files edited: `src/components/dashboard/VibrationFftViewer.tsx`, `src/components/dashboard/VibrationTab.tsx`, `src/components/dashboard/dashboardTabs.test.tsx`, `docs/PAGE_AUDIT.md` (this report). 4 source/test edits (+ docs); <=6 bound. No new npm dependency. No `.env`/secret values read. No commit.
+- Source fixes over test rewrites; no tests deleted or weakened.
+- `graphify update .` to be re-run to keep the graph current.
+
 

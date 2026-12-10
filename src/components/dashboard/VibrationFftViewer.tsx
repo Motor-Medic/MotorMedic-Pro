@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from "react";
-import { ResponsiveContainer, ScatterChart, Scatter, XAxis, YAxis, CartesianGrid, Tooltip } from "recharts";
+import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip } from "recharts";
 import {
   availableMarkers,
   sidebandMarkers,
@@ -162,13 +162,13 @@ export default function VibrationFftViewer({
 
       <div className="h-48 w-full mb-3">
         <ResponsiveContainer width="100%" height="100%">
-          <ScatterChart data={bins.map((b, i) => ({ ...b, i }))}>
+          <LineChart data={bins.map((b, i) => ({ ...b, i }))}>
             <CartesianGrid strokeDasharray="3 3" stroke="slate-700" />
             <XAxis dataKey="frequency" type="number" name="Hz" tick={{ fontSize: 10, fill: "slate-500" }} />
             <YAxis dataKey="amplitude" type="number" name="Amplitude" tick={{ fontSize: 10, fill: "slate-500" }} />
             <Tooltip />
-            <Scatter dataKey="amplitude" name="FFT bins" fill="#22d3ee" />
-          </ScatterChart>
+            <Line type="monotone" dataKey="amplitude" name="FFT bins" stroke="#22d3ee" strokeWidth="1.5" dot={false} />
+          </LineChart>
         </ResponsiveContainer>
       </div>
 

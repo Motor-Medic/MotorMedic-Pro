@@ -375,11 +375,61 @@ function buildEnvelope(spec: AssetSpec, velocity: number, t: number) {
   ];
 }
 
-/** 64-point time-waveform sample (mm/s RMS) synthesized around overall velocity. */
-function buildWaveform(velocity: number, sampleCount = 64): number[] {
+/** ~400 stored FFT bins: 1X/2X/3X shaft peaks + harmonics + noise floor.
+ *  Bearing-fault assets (degrade) additionally carry BPFO/BPFI/BSF/FTF peaks.
+ *  Every bin is stored data; nothing is synthesized at render time. */
+function buildBins(
+  spec: AssetSpec,
+  velocity: number,
+  t: number,
+  count = 400
+): Array<{ frequency: number; amplitude: number; label: string | null }> {
+  const h1 = spec.rpm / 60;
+  const maxFreq = Math.max(h1 * 12, 100);
+  const step = maxFreq / (count - 1);
+  const bearingFault = spec.trend === "degrade";
+  const bins: Array<{ frequency: number; amplitude: number; label: string | null }> = [];
+  for (let i = 0; i < count; i += 1) {
+    const frequency = round(i * step, 2);
+    // Deterministic noise floor (never zero, never fabricated above evidence).
+    let amplitude = round(velocity * 0.03 * (1 + deterministicNoise(i * 7 + 1) * 0.4), 4);
+    let label: string | null = null;
+    const peakOrders: Array<{ order: number; name: string | null; amp: number }> = [
+      { order: 1, name: "1X", amp: 0.75 },
+      { order: 2, name: "2X", amp: 0.3 },
+      { order: 3, name: "3X", amp: 0.12 }
+    ];
+    if (bearingFault) {
+      peakOrders.push(
+        { order: 3.58, name: "BPFO", amp: 0.18 + 0.22 * t },
+        { order: 5.42, name: "BPFI", amp: 0.18 + 0.22 * t },
+        { order: 2.33, name: "BSF", amp: 0.12 + 0.15 * t },
+        { order: 0.4, name: "FTF", amp: 0.06 + 0.08 * t }
+      );
+    }
+    for (const { order, name, amp } of peakOrders) {
+      const target = h1 * order;
+      if (Math.abs(frequency - target) < step / 2) {
+        amplitude = round(velocity * amp, 4);
+        label = name;
+      }
+    }
+    bins.push({ frequency, amplitude, label });
+  }
+  return bins;
+}
+
+/** ~512 stored time-waveform samples, zero-centered oscillation. Bearing-fault
+ *  assets (degrade) add impacting spikes. Nothing is synthesized at render. */
+function buildWaveform(velocity: number, sampleCount = 512, impacting = false): number[] {
   return Array.from({ length: sampleCount }, (_, i) => {
-    const phase = (i / sampleCount) * 2 * Math.PI;
-    return round(velocity * (0.7 * Math.sin(phase) + 0.2 * Math.sin(2 * phase) + 0.05 * Math.sin(3 * phase)), 4);
+    const phase = (i / sampleCount) * 2 * Math.PI * 3;
+    let amplitude = velocity * (0.6 * Math.sin(phase) + 0.2 * Math.sin(2 * phase) + 0.05 * Math.sin(3 * phase));
+    if (impacting) {
+      const hit = Math.sin(i * 0.13) > 0.965;
+      amplitude += hit ? velocity * 0.9 : 0;
+    }
+    return round(amplitude, 4);
   });
 }
 
@@ -425,8 +475,8 @@ function nameplateFor(spec: AssetSpec) {
 }
 
 function triaxialFor(velocity: number, assetId: number, pointIndex: number) {
-  return Array.from({ length: 10 }, (_, i) => {
-    const ageDays = 29 - i * 3;
+  return Array.from({ length: 30 }, (_, i) => {
+    const ageDays = 29 - i;
     const drift = 1 + (assetId % 5) * 0.01 + i * 0.004;
     const noise = deterministicNoise(assetId * 7 + pointIndex * 13 + i);
     return {
@@ -446,7 +496,7 @@ function buildVibrationWorkspace(
   assetId: number,
   velocity: number,
   fault: string,
-  peaks: Array<{ frequency: number; amplitude: number; label: string }>,
+  bins: Array<{ frequency: number; amplitude: number; label: string | null }>,
   timestampIso: string
 ): Record<string, unknown> {
   const locations = ["M-DE", "M-NDE", "P-DE", "P-NDE"];
@@ -455,6 +505,7 @@ function buildVibrationWorkspace(
   const nameplate = nameplateFor(spec);
   const gearTeeth = /Gearbox/i.test(spec.type) ? 31 : null;
   const blades = /Fan/i.test(spec.type) ? 12 : null;
+  const bearingFault = spec.trend === "degrade";
 
   const points = locations.map((location, index) => {
     const pointVelocity = round(velocity * factors[index], 3);
@@ -477,10 +528,10 @@ function buildVibrationWorkspace(
           z: { velocityMmS: round(runVelocity * 0.51, 3), accelerationG: round(runVelocity * 0.06, 3), temperatureC: round(50 + runIndex * 0.4, 1) }
         },
         fft: {
-          velocity: peaks.map((peak) => ({
-            frequency: peak.frequency,
-            amplitude: round(peak.amplitude * factors[index], 3),
-            label: peak.label
+          velocity: bins.map((bin) => ({
+            frequency: bin.frequency,
+            amplitude: round(bin.amplitude * factors[index], 4),
+            label: bin.label
           })),
           enveloped: buildEnvelope(spec, pointVelocity, 0.5).map((bin) => ({
             frequency: bin.frequency,
@@ -489,22 +540,25 @@ function buildVibrationWorkspace(
           })),
           ...(index === 0
             ? {
-                acceleration: peaks.map((peak) => ({
-                  frequency: peak.frequency,
-                  amplitude: round(peak.amplitude * 0.12, 3),
-                  label: peak.label
+                acceleration: bins.map((bin) => ({
+                  frequency: bin.frequency,
+                  amplitude: round(bin.amplitude * 0.12, 4),
+                  label: bin.label
                 }))
               }
             : {})
         },
-        waveform: buildWaveform(runVelocity).map((amplitude, w) => ({ time: w, amplitude })),
+        waveform: buildWaveform(runVelocity, 512, bearingFault).map((amplitude, w) => ({
+          time: w,
+          amplitude
+        })),
         baselineSpectrum:
           (assetId + index) % 3 === 0
             ? []
-            : peaks.map((peak) => ({
-                frequency: peak.frequency,
-                amplitude: round(peak.amplitude * factors[index] * 0.7, 3),
-                label: peak.label
+            : bins.map((bin) => ({
+                frequency: bin.frequency,
+                amplitude: round(bin.amplitude * factors[index] * 0.7, 3),
+                label: bin.label
               }))
       };
     });
@@ -1201,6 +1255,7 @@ async function insertAnalysisResults(
       const fault = faultFor(spec, t);
       const severity = severityForHealth(health);
       const peaks = buildPeaks(spec, velocity, t);
+      const bins = buildBins(spec, velocity, t);
       const timestampIso = new Date(
         Date.now() - daysAgoForDay(day) * 24 * 60 * 60 * 1000
       ).toISOString();
@@ -1215,7 +1270,7 @@ async function insertAnalysisResults(
         peaks,
         loadPercent,
         day === DAYS - 1
-          ? buildVibrationWorkspace(spec, assetId, velocity, fault, peaks, timestampIso)
+          ? buildVibrationWorkspace(spec, assetId, velocity, fault, bins, timestampIso)
           : null
       );
       const zone = zoneForVelocity(velocity);

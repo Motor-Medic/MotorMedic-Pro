@@ -31,6 +31,7 @@ import {
   faultCallout,
   isSensorConnected,
   nameplateFields,
+  pointIsoZone,
   vibrationTriageRows,
   assetLevelPoints,
   type VibrationFilterKey,
@@ -45,6 +46,42 @@ import VibrationWaveformViewer from "./VibrationWaveformViewer";
 
 const CARD = "bg-slate-900/50 border border-white/10 rounded-xl p-6";
 const TIME_RANGES: TrendTimeRange[] = ["7D", "30D", "90D", "1Y"];
+const TREND_MAX_POINTS = 50;
+
+/** Honest downsampling to <= maxPoints using per-bucket daily max; never
+ *  invents points. Returns the input unchanged when already within budget,
+ *  and flags whether downsampling occurred (for the "daily max" label). */
+interface DownsampledTrend {
+  points: Array<{ runId: string; timestamp: string | null; overallVelocityMmS: number | null; envelopeEnergyG: number | null }>;
+  downsampled: boolean;
+}
+function downsampleTrend(
+  rows: Array<{ runId: string; timestamp: string | null; overallVelocityMmS: number | null; envelopeEnergyG: number | null }>,
+  maxPoints: number
+): DownsampledTrend {
+  if (rows.length <= maxPoints) return { points: rows, downsampled: false };
+  const buckets: Array<Array<typeof rows[number]>> = [];
+  let current: Array<typeof rows[number]> = [];
+  let currentDay: string | null = null;
+  for (const row of rows) {
+    const day = row.timestamp != null ? row.timestamp.slice(0, 10) : null;
+    if (day != null && day !== currentDay) {
+      if (current.length > 0) buckets.push(current);
+      current = [];
+      currentDay = day;
+    }
+    current.push(row);
+  }
+  if (current.length > 0) buckets.push(current);
+  const points = buckets.map((bucket) => {
+    const byVel = bucket.filter((r) => r.overallVelocityMmS != null);
+    return byVel.length > 0
+      ? byVel.reduce((best, r) => (r.overallVelocityMmS ?? 0) > (best.overallVelocityMmS ?? 0) ? r : best)
+      : bucket[0];
+  });
+  return { points, downsampled: true };
+}
+const ZONE_IDS = ["A", "B", "C", "D"] as const;
 
 type TrendPoint = NonNullable<DashboardPayload["vibrationTrendSeries"]>[number];
 type LatestRun = NonNullable<DashboardPayload["vibrationLatestRun"]>;
@@ -144,9 +181,10 @@ export default function VibrationTab({
   const [trendRange, setTrendRange] = useState<TrendTimeRange>("30D");
   const trendSeries = useMemo(() => {
     const rows = data?.vibrationTrendSeries ?? [];
-    if (rows.length === 0) return { points: [], withheld: false };
+    if (rows.length === 0) return { points: [], withheld: false, downsampled: false };
     const windowed = filterTrendByTimeRange(rows, trendRange);
-    return { points: windowed, withheld: false };
+    const { points, downsampled } = downsampleTrend(windowed, TREND_MAX_POINTS);
+    return { points, withheld: false, downsampled };
   }, [data?.vibrationTrendSeries, trendRange]);
 
   // --- P2: latest-run spectrum + waveform preview ---
@@ -217,6 +255,34 @@ export default function VibrationTab({
 
   const [kpiFocus, setKpiFocus] = useState<VibrationKpiFocus | null>(null);
   const [selectedPointId, setSelectedPointId] = useState<string | null>(null);
+  // VC4 zone filter — URL-synced, filters triage live.
+  const urlZone = useQueryParam("vzf");
+  const [zoneFilter, setZoneFilter] = useState<"A" | "B" | "C" | "D" | null>(
+    (urlZone ?? "").match(/^[ABCD]$/) ? (urlZone as "A" | "B" | "C" | "D") : null
+  );
+  const zoneCounts = useMemo(
+    () =>
+      ["A", "B", "C", "D"].reduce<Record<string, number>>(
+        (acc, z) => {
+          acc[z] = classScopedPoints.filter((p) => pointIsoZone(p) === z).length;
+          return acc;
+        },
+        {} as Record<string, number>
+      ),
+    [classScopedPoints]
+  );
+  const zoneCountsTotal = useMemo(
+    () => Object.values(zoneCounts).reduce((a, b) => a + b, 0),
+    [zoneCounts]
+  );
+  // VC6 master-detail: single selected point drives the unified right-pane workbench.
+  const selectedPointCtx = useMemo(() => {
+    if (selectedPointId == null) return null;
+    const point = classScopedPoints.find((p) => p.pointId === selectedPointId);
+    if (point == null) return null;
+    const run = point.runs.length > 0 ? point.runs[0] : null;
+    return { point, run };
+  }, [classScopedPoints, selectedPointId]);
   // --- VB4: master-detail single selected-run state ---
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
   // --- VB8: analyst verdict (agree/override) with provenance ---
@@ -244,8 +310,13 @@ export default function VibrationTab({
   }, [workspacePoints]);
   const kpiSummary = useMemo(() => computeVibrationKpis(workspacePoints), [workspacePoints]);
   const focusedPoints = useMemo(() => {
-    if (kpiFocus == null) return classScopedPoints;
-    return classScopedPoints.filter((point) => {
+    let pts = classScopedPoints;
+    // VC4: zone filter narrows triage live (URL-synced via vzf).
+    if (zoneFilter != null) {
+      pts = pts.filter((point) => pointIsoZone(point) === zoneFilter);
+    }
+    if (kpiFocus == null) return pts;
+    return pts.filter((point) => {
       const sensor = point.sensor;
       if (kpiFocus === "sensors") {
         return (
@@ -271,12 +342,153 @@ export default function VibrationTab({
   const triageRows = useMemo(() => vibrationTriageRows(focusedPoints), [focusedPoints]);
 
   return (
-    <div className="w-full min-w-0 bg-slate-950 text-slate-100 space-y-0">
-      {/* VB1/VB2: top ribbon — live URL-synced filters + four stored-evidence KPI cards.
-          Cards whose evidence is absent render verbatim "not recorded" and do not drill. */}
-      <div className={`${CARD} mb-6`}>
-        <VibrationFilterBar
-          options={workspace?.filterOptions ?? null}
+    <div className="flex flex-col h-screen overflow-hidden bg-slate-950 text-slate-100">
+      {/* VC2 split-screen: left 30% sticky scrollable triage pane | right 70% diagnostic canvas.
+          Palette scrollbars on both panes; page stays within ~2 viewports. */}
+      <div className="flex flex-1 min-w-0 overflow-hidden">
+        {/* LEFT PANE — triage (30%, sticky, scrollable) */}
+        <aside className="w-3/10 shrink-0 min-w-0 border-r border-white/10 overflow-y-auto scrollbar-thin scrollbar-thumb-slate-600 scrollbar-track-slate-950">
+          {/* VC7 asset header strip — name, RPM, ISO class, condensed specs, Create Work Order top-right */}
+          <div className="px-3 py-2 border-b border-white/10 bg-slate-950/80 sticky top-0 z-10">
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0 flex-1">
+                <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-0.5">
+                  Selected asset
+                </p>
+                <h4 className="text-sm font-bold text-slate-100 truncate leading-tight">
+                  {selectedPointCtx?.point.assetName ?? "No point selected"}
+                </h4>
+                <div className="flex flex-wrap gap-2 text-[9px] text-slate-400 mt-1">
+                  <span>
+                    {selectedPointCtx?.point.runningRpm != null
+                      ? `${selectedPointCtx.point.runningRpm} RPM`
+                      : "RPM not recorded"}
+                  </span>
+                  <span>·</span>
+                  <span>
+                    {selectedPointCtx?.point.machineClass != null
+                      ? `ISO ${selectedPointCtx.point.machineClass}`
+                      : "ISO class not recorded"}
+                  </span>
+                  <span>·</span>
+                  <span>
+                    {selectedPointCtx?.point.velocityMmS != null
+                      ? `${selectedPointCtx.point.velocityMmS.toFixed(2)} mm/s RMS`
+                      : "overall not recorded"}
+                  </span>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={selectedPointCtx == null || selectedPointCtx.point.assetId == null}
+                onClick={() =>
+                  selectedPointCtx?.point.assetId != null
+                    ? navigateApp(`/work-queue?tab=open&asset=${selectedPointCtx.point.assetId}&prefillAsset=${selectedPointCtx.point.assetId}`)
+                    : undefined
+                }
+                className={`px-2.5 py-1 rounded border text-[9px] font-bold transition-colors cursor-pointer ${selectedPointCtx != null && selectedPointCtx.point.assetId != null ? "border-cyan-400/40 text-cyan-300 bg-cyan-400/10 hover:bg-cyan-400/10" : "border-white/10 bg-slate-950 text-slate-500 cursor-not-allowed"} focus-visible:ring-2 focus-visible:ring-white`}
+                title={
+                  selectedPointCtx == null || selectedPointCtx.point.assetId == null
+                    ? "Create work order — no asset context yet (select a point)."
+                    : "Create pre-filled work order for selected asset"
+                }
+              >
+                Create Work Order
+              </button>
+            </div>
+          </div>
+
+          {/* VC4 interactive zone bar — clicking a segment/card filters triage live, URL-synced */}
+          <div className="px-3 py-2 border-b border-white/10 bg-slate-950/60">
+            <p className="text-[9px] font-bold uppercase tracking-wider text-slate-400 mb-1">
+              Health zone filter
+            </p>
+            <div className="flex items-center gap-1 text-[9px]">
+              {ZONE_IDS.map((zone) => {
+                const active = zoneFilter === zone;
+                const count = zoneCounts[zone];
+                return (
+                  <button
+                    key={zone}
+                    type="button"
+                    role="button"
+                    aria-pressed={active}
+                    onClick={() => {
+                      const next = zoneFilter === zone ? null : zone;
+                      setZoneFilter(next);
+                      const params = new URLSearchParams(window.location.search);
+                      params.set("tab", "vibration");
+                      if (next != null) params.set("vzf", next);
+                      else params.delete("vzf");
+                      navigateApp(`?${params.toString()}`);
+                    }}
+                    className={`flex h-6 items-center justify-center rounded border px-1.5 text-[9px] font-bold transition-colors cursor-pointer ${
+                      active
+                        ? "bg-cyan-400 border-cyan-400 text-cyan-950 shadow-sm"
+                        : "border-white/10 bg-slate-950 text-slate-400 hover:border-white/30 hover:text-white focus-visible:ring-2 focus-visible:ring-white"
+                    }`}
+                  >
+                    Zone {zone}
+                    <span className="ml-0.5 opacity-70">{count}</span>
+                  </button>
+                );
+              })}
+
+              <button
+                type="button"
+                onClick={() => setZoneFilter(null)}
+                className="ml-1 flex h-6 items-center justify-center rounded border border-white/10 px-1.5 text-[9px] font-bold text-slate-400 hover:border-white/30 hover:text-white focus-visible:ring-2 focus-visible:ring-white"
+              >
+                All
+              </button>
+            </div>
+            <p className="text-[8px] text-slate-500 mt-1">
+              Click a zone segment/card to filter triage live (URL-synced).
+            </p>
+          </div>
+
+          {/* VC5 triage list — compact rows, status dot + asset + overall + trend + AI tag; expandable points */}
+          <div className="px-2 pb-4">
+            <div className="flex items-center justify-between mb-2">
+              <h4 className="text-xs font-bold uppercase tracking-widest text-slate-400">
+                Worst assets (vibration){zoneFilter != null ? ` · Zone ${zoneFilter}` : ""}
+              </h4>
+              <span className="text-[9px] text-slate-500">{triageRows.length} rows</span>
+            </div>
+            {triageRows.length === 0 ? (
+              <div className="rounded-lg border border-white/10 bg-slate-950/40 px-3 py-2 text-[10px] text-slate-400 max-h-[120px]">
+                {zoneCountsTotal === 0
+                  ? "No vibration measurement points stored for this tenant — triage withheld, never inferred."
+                  : `No stored measurement point matches the Zone ${zoneFilter} filter.`}
+              </div>
+            ) : (
+              <div className="overflow-y-auto max-h-[62vh] scrollbar-thin scrollbar-thumb-slate-600 scrollbar-track-slate-950 pr-1">
+                <VibrationTriageTable
+                  rows={triageRows}
+                  selectedPointId={selectedPointId}
+                  onSelectPoint={(point) => setSelectedPointId(point.pointId)}
+                  onOpenTrendAnalyzer={(point) =>
+                    navigateApp(`/trend-analyzer?tab=vibration&asset=${point.assetId}`)
+                  }
+                  emptyMessage={
+                    basePoints.length === 0
+                      ? "No vibration measurement points stored for this tenant — triage withheld, never inferred."
+                      : focusedPoints.length === 0
+                        ? "No stored measurement point matches the active drill-through/filter."
+                        : "No vibration triage rows stored for this tenant."
+                  }
+                />
+              </div>
+            )}
+          </div>
+        </aside>
+
+        {/* RIGHT PANE — diagnostic canvas (70%, scrollable) */}
+        <main className="w-7/10 shrink-0 min-w-0 overflow-y-auto scrollbar-thin scrollbar-thumb-slate-600 scrollbar-track-slate-950">
+          {/* Right-pane content rendered below (unified workbench VC6) */}
+          <div className="p-4 space-y-3 min-w-0">
+          <VibrationFilterBar
+            options={workspace?.filterOptions ?? null}
           filters={filters}
           onChange={applyFilters}
         />
@@ -313,7 +525,6 @@ export default function VibrationTab({
               only the stored asset-level overall velocity; point-level columns are withheld.
             </p>
           ))}
-      </div>
 
       <div className={`${CARD} mb-6`}>
         <h3 className="text-lg font-bold text-white mb-4">Vibration — ISO 20816, mm/s RMS</h3>
@@ -360,33 +571,6 @@ export default function VibrationTab({
             links={[<MigrationLink />, <TrendAnalyzerLink />]}
           />
         )}
-
-        {/* VB3: worst-first expandable triage — one canonical table (replaces the
-            flat worst-assets table). Expanding reveals stored measurement points;
-            clicking a point selects the shared workbench context in place. */}
-        <div className="mt-6">
-          <h4 className="text-xs font-bold uppercase tracking-widest text-slate-400 mb-2">
-            Worst assets (vibration){assetFilter !== "All" && ` · Class ${assetFilter === "Class A" ? "A (Critical)" : "B/C"}`}
-            <span className="ml-2 normal-case font-normal tracking-normal text-[9px] text-slate-500">
-              expand a row to reveal stored measurement points · one canonical triage table
-            </span>
-          </h4>
-          <VibrationTriageTable
-            rows={triageRows}
-            selectedPointId={selectedPointId}
-            onSelectPoint={(point) => setSelectedPointId(point.pointId)}
-            onOpenTrendAnalyzer={(point) =>
-              navigateApp(`/trend-analyzer?tab=vibration&asset=${point.assetId}`)
-            }
-            emptyMessage={
-              basePoints.length === 0
-                ? "No vibration measurement points stored for this tenant — triage withheld, never inferred."
-                : focusedPoints.length === 0
-                  ? "No stored measurement point matches the active drill-through/filter."
-                  : "No vibration triage rows stored for this tenant."
-            }
-          />
-        </div>
       </div>
 
       {/* Vibration vs load scatter (deep-link to Trend Analyzer) — H3: no tall blank axis canvas; honest empty status card instead */}
@@ -465,7 +649,14 @@ export default function VibrationTab({
       <div className={`${CARD} mb-6`}>
         <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
           <div>
-            <h3 className="text-lg font-bold text-white">Velocity + Envelope Trend</h3>
+            <div className="flex items-center gap-2">
+              <h3 className="text-lg font-bold text-white">Velocity + Envelope Trend</h3>
+              {trendSeries.downsampled && (
+                <span className="inline-flex items-center gap-1 rounded border border-cyan-400/40 bg-cyan-400/10 px-1.5 py-0.5 text-[9px] font-bold text-cyan-300">
+                  daily max · downsampled to {TREND_MAX_POINTS} pts
+                </span>
+              )}
+            </div>
             <p className="text-[10px] text-slate-400 mb-1">
               Stored per-run series only. {demo ? "Sample dataset — demo seed, not live plant telemetry." : "No series synthesized when nothing is stored."}
             </p>
@@ -1188,6 +1379,9 @@ export default function VibrationTab({
           })()
         )}
       </div>
+        </div>
+      </main>
     </div>
+  </div>
   );
 }
