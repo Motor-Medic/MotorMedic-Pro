@@ -1,6 +1,6 @@
 # Repo Audit — Pass 30A (auditRepo.mjs)
 
-Generated: 2026-12-10T13:23:31.764Z | scanner: scripts/auditRepo.mjs (node fs/path only)
+Generated: 2026-12-10T15:40:53.465Z | scanner: scripts/auditRepo.mjs (node fs/path only)
 Total hits: 52 | HIGH: 0 | exit code: 0
 
 ## Counts per rule
@@ -62,12 +62,12 @@ Total hits: 52 | HIGH: 0 | exit code: 0
 | src/lib/tenantInvites.test.ts:336 | R11 | MED | duplicated block (>40 lines) also at src/lib/notifications.test.ts:333 | KEEP-FIX-LATER |
 | server.ts:3142 | R11 | MED | duplicated block (>40 lines) also at server.ts:3161 | KEEP-FIX-LATER |
 | server.ts:3161 | R11 | MED | duplicated block (>40 lines) also at server.ts:3142 | KEEP-FIX-LATER |
-| server.ts:15517 | R11 | MED | duplicated block (>40 lines) also at server.ts:15627 | KEEP-FIX-LATER |
-| server.ts:15627 | R11 | MED | duplicated block (>40 lines) also at server.ts:15517 | KEEP-FIX-LATER |
-| server.ts:15550 | R11 | MED | duplicated block (>40 lines) also at server.ts:15659 | KEEP-FIX-LATER |
-| server.ts:15659 | R11 | MED | duplicated block (>40 lines) also at server.ts:15550 | KEEP-FIX-LATER |
-| server.ts:19793 | R11 | MED | duplicated block (>40 lines) also at server.ts:19803 | KEEP-FIX-LATER |
-| server.ts:19803 | R11 | MED | duplicated block (>40 lines) also at server.ts:19793 | KEEP-FIX-LATER |
+| server.ts:15555 | R11 | MED | duplicated block (>40 lines) also at server.ts:15665 | KEEP-FIX-LATER |
+| server.ts:15665 | R11 | MED | duplicated block (>40 lines) also at server.ts:15555 | KEEP-FIX-LATER |
+| server.ts:15588 | R11 | MED | duplicated block (>40 lines) also at server.ts:15697 | KEEP-FIX-LATER |
+| server.ts:15697 | R11 | MED | duplicated block (>40 lines) also at server.ts:15588 | KEEP-FIX-LATER |
+| server.ts:19831 | R11 | MED | duplicated block (>40 lines) also at server.ts:19841 | KEEP-FIX-LATER |
+| server.ts:19841 | R11 | MED | duplicated block (>40 lines) also at server.ts:19831 | KEEP-FIX-LATER |
 
 ---
 *R08/R09/R10/R11 flagged only (MED). R01/R02/R03/R04/R05/R06/R07/R12 HIGH must be fixed in pass 30B..*

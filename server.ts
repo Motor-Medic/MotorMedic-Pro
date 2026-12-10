@@ -10061,7 +10061,42 @@ app.get("/api/dashboard", async (req, res) => {
     // Tenant comes from the verified session, never req.query.company_id.
     const companyId = requestTenantId(req);
     if (companyId == null) {
-      return res.json(emptyPayload);
+      return res.json({ ...emptyPayload, timeframe: null, criticality: null, area: null });
+    }
+
+    // OV9: scope params bound tenant-scoped in SQL (tenant_id = $1 from session only).
+    // timeframe: 24h / 7d / 30d — filters alarms & recent analyses to the stored window.
+    // criticality: "Tier 1 / A" / "Balance of Plant" — filters assets by stored registry criticality.
+    // area: route/area name — filters assets by stored route area.
+    // Never trusted from client for tenant derivation; tenant_id always comes from the session.
+    const rawTimeframe = String(req.query.timeframe ?? "");
+    const timeframe = /^(24h|7d|30d)$/.test(rawTimeframe) ? rawTimeframe : null;
+    const rawCriticality = String(req.query.criticality ?? "");
+    const criticality = /^(Tier 1 \/ A|Balance of Plant)$/.test(rawCriticality) ? rawCriticality : null;
+    const rawArea = String(req.query.area ?? "");
+    const area = rawArea.length > 0 ? rawArea : null;
+
+    // Build the tenant + optional scope predicate params. tenant_id = $1 is always first (session-derived).
+    // Used for asset-scoped queries (count + asset list). analysis_results/alerts/work_orders use tenant_id = $1 directly.
+    const scopeParams: any[] = [companyId];
+    let scopeAnd = "";
+    let paramIdx = 2;
+    if (criticality !== null) {
+      scopeAnd += ` AND ast.criticality = $${paramIdx}`;
+      scopeParams.push(criticality === "Tier 1 / A" ? "Critical" : "Medium");
+      paramIdx += 1;
+    }
+    if (area !== null) {
+      scopeAnd += ` AND rt.area = $${paramIdx}`;
+      scopeParams.push(area);
+      paramIdx += 1;
+    }
+
+    // OV9 timeframe window applied to alarms & recent-analyses queries (stored timestamp basis).
+    let timeframeSql = "";
+    if (timeframe !== null) {
+      const days = timeframe === "24h" ? 1 : timeframe === "7d" ? 7 : 30;
+      timeframeSql = `AND a.created_at >= NOW() - INTERVAL '${days} days'`;
     }
 
     // 3) Plant name
@@ -10084,8 +10119,8 @@ app.get("/api/dashboard", async (req, res) => {
            FROM assets ast
            LEFT JOIN routes rt ON ast.route_id = rt.id
            LEFT JOIN plants pl ON rt.plant_id = pl.id
-          WHERE pl.company_id = $1`,
-        [companyId]
+          WHERE pl.company_id = $1${scopeAnd}`,
+        scopeParams
       );
       assetCount = Number(assetsRes.rows[0]?.n) || 0;
     } catch (err) {
@@ -10100,10 +10135,9 @@ app.get("/api/dashboard", async (req, res) => {
         FROM assets ast
         LEFT JOIN routes rt ON ast.route_id = rt.id
         LEFT JOIN plants pl ON rt.plant_id = pl.id
-        WHERE pl.company_id = $1
+        WHERE pl.company_id = $1${scopeAnd}
       `;
-      const params: any[] = [companyId];
-      const assetsRes = await pool.query(assetsQuery, params);
+      const assetsRes = await pool.query(assetsQuery, scopeParams);
       allAssets = assetsRes.rows;
     } catch (err) {
       console.error("[dashboard] assets query failed:", err);
@@ -10208,7 +10242,7 @@ app.get("/api/dashboard", async (req, res) => {
                 ar.analysis_type
          FROM alerts a
          LEFT JOIN analysis_results ar ON a.analysis_result_id = ar.id
-         WHERE a.tenant_id = $1
+         WHERE a.tenant_id = $1 ${timeframeSql}
          ORDER BY a.created_at DESC
          LIMIT 20`,
         [companyId]
@@ -10511,6 +10545,7 @@ app.get("/api/dashboard", async (req, res) => {
              ) AS rn
            FROM analysis_results
            WHERE tenant_id = $1
+             ${timeframe ? `AND timestamp >= NOW() - INTERVAL '${timeframe === "24h" ? 1 : timeframe === "7d" ? 7 : 30} days'` : ""}
              AND analysis_type IN ('vibration','thermography','ultrasound','mca','oil')
          ) sub
          WHERE rn <= 5
@@ -11015,6 +11050,9 @@ app.get("/api/dashboard", async (req, res) => {
       assetHealthScores,
       fleetAggregates,
       demoSeeded: isDemoSeeded,
+      timeframe,
+      criticality,
+      area,
       vibrationTrendSeries,
       vibrationLatestRun,
       vibrationWorkOrders,

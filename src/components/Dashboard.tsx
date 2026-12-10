@@ -158,6 +158,10 @@ export type DashboardPayload = {
     /** Stored analysis technology of the run; lets tech tabs select their own runs from the shared recent-analyses payload. */
     analysis_type?: string | null;
   }>;
+  /** OV9: scope params applied by the server (tenant-scoped, session-derived). Echoed back so the client reflects the live scope. */
+  timeframe?: string | null;       // "24h" | "7d" | "30d" | null (not recorded)
+  criticality?: string | null;     // "Tier 1 / A" | "Balance of Plant" | null (not recorded)
+  area?: string | null;            // route/area name | null (not recorded)
   correlationData: unknown[];
   error?: string;
   assetHealthScores: AssetHealthScore[];
@@ -469,6 +473,17 @@ export default function Dashboard({
   const [activeTab, setActiveTab] = useState<DashboardTab>(
     (urlTab ?? "overview") as DashboardTab
   );
+  // OV9: scope params are URL-synced and trigger a server-side re-query.
+  const urlTimeframe = useQueryParam("timeframe");
+  const urlCriticality = useQueryParam("criticality");
+  const urlArea = useQueryParam("area");
+  const [timeframe, setTimeframe] = useState<string | null>(
+    (urlTimeframe ?? "").match(/^(24h|7d|30d)$/) ? urlTimeframe : null
+  );
+  const [criticality, setCriticality] = useState<string | null>(
+    (urlCriticality ?? "").match(/^(Tier 1 \/ A|Balance of Plant)$/) ? urlCriticality : null
+  );
+  const [area, setArea] = useState<string | null>(urlArea != null && urlArea.length > 0 ? urlArea : null);
 
   useEffect(() => {
     if (urlTab && TABS.some((t) => t.key === urlTab)) {
@@ -514,10 +529,15 @@ export default function Dashboard({
     setError(null);
     (async () => {
       try {
-        const q =
-          companyId != null && Number.isFinite(companyId)
-            ? `?company_id=${encodeURIComponent(String(companyId))}`
-            : "";
+        const params: string[] = [];
+        if (companyId != null && Number.isFinite(companyId)) {
+          params.push(`company_id=${encodeURIComponent(String(companyId))}`);
+        }
+        // OV9: scope params bound tenant-scoped in SQL; re-query server-side on change.
+        if (timeframe) params.push(`timeframe=${encodeURIComponent(timeframe)}`);
+        if (criticality) params.push(`criticality=${encodeURIComponent(criticality)}`);
+        if (area) params.push(`area=${encodeURIComponent(area)}`);
+        const q = params.length > 0 ? `?${params.join("&")}` : "";
         const res = await fetch(`/api/dashboard${q}`);
         const json = (await res.json().catch(() => ({}))) as DashboardPayload;
         if (!res.ok) {
@@ -539,7 +559,7 @@ export default function Dashboard({
     return () => {
       cancelled = true;
     };
-  }, [companyId]);
+  }, [companyId, timeframe, criticality, area]);
 
   if (loading) {
     return (
@@ -565,6 +585,64 @@ export default function Dashboard({
               sample dataset
             </span>
           )}
+        </div>
+        {/* OV1: global context bar — plant/site, area/line, criticality tier, timeframe.
+            Live, URL-synced, re-fetching server-side via OV9 params (tenant_id from session).
+            Dimensions not stored render disabled with verbatim "not recorded" reason — never fake options. */}
+        <div className="flex flex-wrap items-center gap-3 border-b border-white/5 pb-1 mb-1 text-[10px]">
+          <span className="font-semibold text-slate-300">Scope:</span>
+          {/* Plant/site is shown in Row 0 above (single plant, honest state; never a fabricated multi-site selector). */}
+          {/* Timeframe — live, URL-synced, re-queries server-side (alarms + recent-analyses window). */}
+          <span className="flex items-center gap-1">
+            <span className="text-slate-500">Timeframe:</span>{" "}
+            <select
+              value={timeframe ?? "24h"}
+              onChange={(e) => {
+                const v = e.target.value as "24h" | "7d" | "30d";
+                setTimeframe(v);
+                navigateApp(
+                  `?tab=overview&timeframe=${v}${criticality ? `&criticality=${encodeURIComponent(criticality)}` : ""}${
+                    area ? `&area=${encodeURIComponent(area)}` : ""
+                  }`
+                );
+              }}
+              className="bg-slate-800 border border-white/10 rounded px-1.5 py-0.5 text-[10px] text-slate-100 focus-visible:ring-2 focus-visible:ring-yellow-500"
+            >
+              <option value="24h">24h</option>
+              <option value="7d">7d</option>
+              <option value="30d">30d</option>
+            </select>
+          </span>
+          <span className="w-px bg-white/10 h-3 self-center mx-1" />
+          {/* Criticality tier — Tier 1 / A vs Balance of Plant, URL-synced, re-queries server-side. */}
+          <span className="flex items-center gap-1">
+            <span className="text-slate-500">Tier:</span>{" "}
+            <select
+              value={criticality ?? "all"}
+              onChange={(e) => {
+                const v = e.target.value as "Tier 1 / A" | "Balance of Plant" | "all";
+                setCriticality(v === "all" ? null : v);
+                navigateApp(
+                  `?tab=overview&timeframe=${timeframe ?? "24h"}${
+                    v !== "all" ? `&criticality=${encodeURIComponent(v)}` : ""
+                  }${area ? `&area=${encodeURIComponent(area)}` : ""}`
+                );
+              }}
+              className="bg-slate-800 border border-white/10 rounded px-1.5 py-0.5 text-[10px] text-slate-100 focus-visible:ring-2 focus-visible:ring-yellow-500"
+            >
+              <option value="all">All tiers</option>
+              <option value="Tier 1 / A">Tier 1 / A</option>
+              <option value="Balance of Plant">Balance of Plant</option>
+            </select>
+          </span>
+          <span className="w-px bg-white/10 h-3 self-center mx-1" />
+          {/* Area / line — not stored on this payload → disabled, verbatim "not recorded", never fabricated options. */}
+          <span className="flex items-center gap-1 opacity-60">
+            <span className="text-slate-500">Area:</span>{" "}
+            <select disabled className="bg-slate-950 border border-white/10 rounded px-1.5 py-0.5 text-[10px] text-slate-500">
+              <option>not recorded</option>
+            </select>
+          </span>
         </div>
         {/* Row 1: class filter pills (R4: rendered whenever tenant context exists — on an empty tenant the pills filter nothing, which is the honest empty state) */}
         <div className="flex items-center gap-2">

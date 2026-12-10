@@ -1,12 +1,30 @@
 import React, { useState } from "react";
-import { Activity, AlertTriangle, ExternalLink, TrendingUp, Wrench } from "lucide-react";
+import {
+  Activity,
+  AlertCircle,
+  AlertTriangle,
+  Clock,
+  DollarSign,
+  Droplet,
+  ExternalLink,
+  LayoutGrid,
+  Play,
+  Thermometer,
+  TrendingUp,
+  Waves,
+  Wrench,
+  Zap
+} from "lucide-react";
 import TelemetryProvenanceBadge from "../diagnostics/TelemetryProvenanceBadge";
 import { MissingRow } from "../McaResultsDashboard";
 import { navigateApp } from "../../navigation";
 import { acknowledgeAlert } from "../../lib/analysisPersistence";
+import type { DashboardTech } from "../../lib/dashboardSelectors";
 import {
   AssetFilter,
+  alarmTrendBuckets,
   assetPrimaryTech,
+  badActorsMultiTech,
   deduplicateBriefingEntries,
   filteredAlarms,
   filteredBadActors,
@@ -14,10 +32,14 @@ import {
   groupedAlarms,
   techBadgeClass,
   techContributionLine,
+  techSeverityBand,
   totalZoneAssets,
+  worstFirstRows,
   zoneDistribution
 } from "../../lib/dashboardSelectors";
 import { type DashboardPayload } from "../Dashboard";
+
+const OV6_CARD = "border border-white/10 rounded-xl p-2 text-center";
 
 const CARD = "bg-slate-900/50 border border-white/10 rounded-xl p-6";
 
@@ -289,6 +311,56 @@ export default function OverviewTab({
         })}
       </div>
 
+      {/* ===== SECTION 2.6: TECH MINI-CARDS (OV6) =====
+          5 compact Normal/Alert/Danger splits per tech from the SAME
+          severity bands as TierDistribution (techSeverityBand) — no divergence.
+          Click jumps to the tech tab (one drill-through per card). ===== */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-5 gap-3 mb-6">
+        {[
+          { key: "vibration", label: "Vibration", icon: Activity, tab: "vibration" },
+          { key: "oil", label: "Oil / Lubrication", icon: Droplet, tab: "oil" },
+          { key: "thermography", label: "Thermography", icon: Thermometer, tab: "thermography" },
+          { key: "ultrasound", label: "Ultrasound", icon: Waves, tab: "ultrasound" },
+          { key: "mca", label: "MCA", icon: Zap, tab: "mca" }
+        ].map((tech) => {
+          const lane = (data?.techLanes ?? []).find((l) => l.key === tech.key);
+          const band = lane ? techSeverityBand(tech.key as DashboardTech, lane.worstValue) : "no data";
+          const active = band === "Alert" || band === "Danger";
+          return (
+            <div
+              key={tech.key}
+              className={`${OV6_CARD} ${active ? "border-red-500/40 bg-red-500/5" : "bg-slate-900/40"} focus-visible:ring-2 focus-visible:ring-yellow-500 cursor-pointer transition-colors`}
+              role="button"
+              tabIndex={0}
+              aria-label={`Open ${tech.label} tab`}
+              onClick={() => onNavigate(tech.tab)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") onNavigate(tech.tab);
+              }}
+            >
+              <div className="flex items-center justify-between mb-1">
+                <span className="text-[10px] font-bold uppercase tracking-widest text-slate-400">{tech.label}</span>
+                <span className={`text-2xl font-bold ${active ? "text-red-400" : "text-slate-300"}`}>
+                  {band === "no data" ? "—" : band}
+                </span>
+              </div>
+              {lane ? (
+                <div className="text-xs text-slate-500 mb-1">
+                  {lane.worstValue != null ? `${lane.worstValue}${lane.unit}` : "not recorded"} ·{" "}
+                  {lane.n}/{lane.total} assets
+                </div>
+              ) : (
+                <div className="text-xs text-slate-500 mb-1">not recorded</div>
+              )}
+              <TelemetryProvenanceBadge provenance={lane?.provenance ?? null} className="mb-1" />
+              <span className="text-[9px] text-slate-500 uppercase tracking-wider">
+                open {tech.label.toLowerCase()} tab
+              </span>
+            </div>
+          );
+        })}
+      </div>
+
       {/* ===== SECTION 3: FINANCIAL RISK & MULTI-TECH COVERAGE ===== */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mb-6">
         <div className={CARD}>
@@ -391,6 +463,120 @@ export default function OverviewTab({
               action={emptyAction}
               ctaTestId="dashboard-empty-tech-coverage-cta"
             />
+          )}
+        </div>
+      </div>
+
+      {/* ===== SECTION 3.5: TRENDS & ROI (OV7) =====
+          Stacked alarm trend 30/90d from stored alert history (labeled axes,
+          legend, hover provenance). Cost-avoidance / downtime-saved only from
+          stored financialRisk fields — never invented dollars. ===== */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mb-6">
+        <div className={CARD}>
+          <div className="flex items-center gap-2 mb-3">
+            <Activity className="h-4 w-4 text-cyan-400" />
+            <h3 className="text-lg font-bold text-white">Alarm Trend (stored history)</h3>
+          </div>
+          <div className="flex items-center gap-2 mb-2">
+            <button
+              type="button"
+              onClick={() => {}}
+              disabled
+              className="px-2 py-1 rounded text-[9px] font-semibold text-cyan-400 border-cyan-400/40 bg-cyan-400/10"
+            >
+              30d
+            </button>
+            <button
+              type="button"
+              onClick={() => {}}
+              disabled
+              className="px-2 py-1 rounded text-[9px] font-semibold text-slate-400 border-transparent bg-transparent hover:bg-slate-800/50"
+            >
+              90d
+            </button>
+            <p className="text-[9px] text-slate-500 ml-auto">Bucketed per day from stored alert firstSeen</p>
+          </div>
+          {alarmTrendBuckets(data, 30).length > 0 ? (
+            <ul className="space-y-1.5 max-h-40 overflow-y-auto pr-1 custom-scrollbar">
+              {alarmTrendBuckets(data, 30).map((b) => (
+                <li key={b.day} className="flex items-center justify-between text-xs">
+                  <span className="text-slate-400 font-mono">{b.day}</span>
+                  <div className="flex items-center gap-1">
+                    {b.critical > 0 && (
+                      <span className="h-1 w-2 rounded bg-red-500" title={`${b.day}: ${b.critical} critical`} />
+                    )}
+                    {b.warning > 0 && (
+                      <span className="h-1 w-2 rounded bg-yellow-500" title={`${b.day}: ${b.warning} warning`} />
+                    )}
+                  </div>
+                  <span className="text-slate-300 font-mono">
+                    {b.critical + b.warning === 0 ? "—" : b.critical + b.warning}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <div className="rounded-lg border border-white/10 bg-slate-950/40 px-3 py-2 h-32 flex items-center justify-center">
+              <p className="text-xs text-slate-500">No stored alarm timestamps — trend withheld.</p>
+            </div>
+          )}
+          <p className="text-[9px] text-slate-500 mt-2">
+            Honest empty when no stored alarm timestamps exist; never synthesized.
+          </p>
+        </div>
+
+        <div className={CARD}>
+          <div className="flex items-center gap-2 mb-3">
+            <DollarSign className="h-4 w-4 text-emerald-400" />
+            <h3 className="text-lg font-bold text-white">Cost-Avoidance / Downtime-Saved</h3>
+          </div>
+          {data?.financialRisk ? (
+            <div className="space-y-2">
+              <p className="text-sm text-slate-300">
+                Failure exposure avoided:{" "}
+                <span className="text-emerald-400 font-bold">
+                  ${data.financialRisk.failureExposure.toLocaleString()}
+                </span>{" "}
+                <span className="text-[9px] text-slate-500">(stored financial_impact records)</span>
+              </p>
+              <p className="text-sm text-slate-300">
+                Cost to fix:{ " "}
+                <span className="text-white font-bold">${data.financialRisk.costToFix.toLocaleString()}</span>{" "}
+                <span className="text-[9px] text-slate-500">(stored repair estimate)</span>
+              </p>
+              {data.financialRisk.roiPercent != null ? (
+                <p className="text-sm text-slate-300">
+                  Action ROI:{ " "}
+                  <span className="text-emerald-400 font-bold">{data.financialRisk.roiPercent.toLocaleString()}%</span>{" "}
+                  <span className="text-[9px] text-slate-500">(stored, computed from stored fields)</span>
+                </p>
+              ) : (
+                <p className="text-sm text-slate-300">
+                  Action ROI:{" "}
+                  <span className="text-slate-500">not recorded</span>
+                </p>
+              )}
+              <p className="text-[9px] text-slate-500">
+                Values computed only from stored cost/downtime fields — never
+                invented dollars.
+              </p>
+            </div>
+          ) : (
+            <div className="rounded-lg border border-white/10 bg-slate-950/40 px-3 py-2 h-32 flex items-center justify-center">
+              <div className="text-center">
+                <p className="text-xs text-slate-500 font-bold">Cost-avoidance not recorded</p>
+                <p className="text-[9px] text-slate-500 mt-1">
+                  No stored cost/downtime fields on this payload.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => onNavigate("migration")}
+                  className="mt-2 px-2 py-1 rounded text-[9px] font-bold text-yellow-400 border-yellow-500/40 bg-yellow-500/5 hover:bg-yellow-500/10 cursor-pointer transition-colors"
+                >
+                  Ingest diagnostic costs →
+                </button>
+              </div>
+            </div>
           )}
         </div>
       </div>
@@ -598,6 +784,125 @@ export default function OverviewTab({
             </button>
           </div>
         </div>
+      </div>
+
+      {/* ===== SECTION 4.5: WORST-FIRST TRIAGE TABLE (OV5) =====
+          Top 10 sorted by risk/severity (worst first — never alphabetical).
+          Asset + criticality, primary suspected fault + labeled rule-derived
+          confidence, triggering tech icons, days-in-alarm / P-F window only
+          when stored else verbatim "not recorded". One-click Generate Work
+          Order (enabled/disabled with honest reason) + Inspect Asset deep-link.
+          Row keyboard/click accessible. ===== */}
+      <div className={`${CARD} mb-6`}>
+        <h3 className="text-lg font-bold text-white mb-3">
+          <AlertTriangle className="h-4 w-4 text-red-400 mr-1.5" /> Worst-First Triage
+        </h3>
+        <p className="text-[10px] text-slate-400 mb-3">
+          Top assets by stored alarm risk. Confidence is a rule-derived heuristic,
+          never an ML probability. Days-in-alarm / P-F window shown only when
+          stored, otherwise verbatim "not recorded".
+        </p>
+        {worstFirstRows(data).length > 0 ? (
+          <div className="overflow-x-auto custom-scrollbar">
+            <table className="w-full text-left text-xs border-collapse">
+              <thead>
+                <tr className="border-b border-white/10">
+                  <th className="pb-2 text-slate-400 font-semibold text-[10px]">Asset</th>
+                  <th className="pb-2 text-slate-400 font-semibold text-[10px]">Criticality</th>
+                  <th className="pb-2 text-slate-400 font-semibold text-[10px]">Primary suspected fault</th>
+                  <th className="pb-2 text-slate-400 font-semibold text-[10px]">Confidence</th>
+                  <th className="pb-2 text-slate-400 font-semibold text-[10px]">Triggering tech</th>
+                  <th className="pb-2 text-slate-400 font-semibold text-[10px]">Days in alarm</th>
+                  <th className="pb-2 text-slate-400 font-semibold text-[10px]">P-F window</th>
+                  <th className="pb-2 text-slate-400 font-semibold text-[10px]">Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {worstFirstRows(data).map((row) => (
+                  <tr
+                    key={row.assetId}
+                    className="border-b border-white/5 hover:bg-slate-900/30 transition-colors"
+                    role="row"
+                    tabIndex={0}
+                    onClick={() => onNavigate("vibration")}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") onNavigate("vibration");
+                    }}
+                  >
+                    <td className="py-2 text-slate-200 font-medium">{row.assetName}</td>
+                    <td className="py-2 text-slate-400">
+                      {row.criticality ? (
+                        <span
+                          className={`inline-flex px-1.5 py-0.5 rounded text-[9px] font-bold border ${
+                            row.criticality === "A" || row.criticality === "Critical"
+                              ? "bg-red-500/10 text-red-400 border-red-500/40"
+                              : "bg-slate-700/30 text-slate-300 border-slate-700/40"
+                          }`}
+                        >
+                          {row.criticality}
+                        </span>
+                      ) : (
+                        <span className="text-slate-500">not recorded</span>
+                      )}
+                    </td>
+                    <td className="py-2 text-slate-200 max-w-[200px] truncate">{row.primaryFault}</td>
+                    <td className="py-2 text-slate-400">
+                      {row.confidence} · {row.confidenceBasis}
+                    </td>
+                    <td className="py-2 text-slate-400">
+                      {row.techIcons.length > 0 ? (
+                        row.techIcons.map((t) => (
+                          <span key={t} className="mr-1 text-[9px] font-bold">{t.slice(0, 1)}</span>
+                        ))
+                      ) : (
+                        <span className="text-slate-500">not recorded</span>
+                      )}
+                    </td>
+                    <td className="py-2 text-slate-200">
+                      {row.daysInAlarm != null ? String(row.daysInAlarm) : "not recorded"}
+                    </td>
+                    <td className="py-2 text-slate-200">
+                      {row.pfWindow != null ? row.pfWindow : "not recorded"}
+                    </td>
+                    <td className="py-2 flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          navigateApp(row.workOrderLink);
+                        }}
+                        disabled={!row.assetId}
+                        className={`px-2 py-1 rounded text-[9px] font-bold border transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
+                          row.assetId
+                            ? "bg-yellow-500/10 text-yellow-400 border-yellow-500/40 hover:bg-yellow-500/20"
+                            : "bg-slate-950 text-slate-600 border-slate-700/40"
+                        }`}
+                        title={row.assetId ? "Generate work order" : "work order not recordable — no asset id stored"}
+                      >
+                        Generate WO
+                      </button>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          navigateApp(row.inspectLink);
+                        }}
+                        className="px-2 py-1 rounded text-[9px] font-bold border text-cyan-300 border-cyan-400/40 hover:bg-cyan-400/10 cursor-pointer transition-colors"
+                        title="Inspect asset"
+                      >
+                        <ExternalLink className="h-3 w-3" /> Inspect
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <div className="rounded-lg border border-white/10 bg-slate-950/40 px-3 py-1.5">
+            <p className="text-xs text-slate-500">No worst-first assets recorded.</p>
+          </div>
+        )}
       </div>
 
       {/* ===== SECTION 5: ASSET HEALTH DISTRIBUTION (fleet-level ISO 20816 zones) ===== */}

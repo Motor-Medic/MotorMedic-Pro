@@ -2175,4 +2175,141 @@ Full suite exposed a pre-existing environment failure on the Dec-10 rollover: `u
 - R11 dedupe remains KEEP-FIX-LATER (outside 30D W0-W4 scope).
 
 
+---
+## Pass 31A decisions (verdict log) — Overview tab final dashboard pass: OV9 server params + OV2/OV3/OV4 selectors & correlation rules + data tests
+
+Surface: OVERVIEW TAB, PASS 31A/31B. Inputs: host competitive spec for Overview (top-bar KPIs, multi-tech matrix, AI-correlated feed, worst-first triage, tech mini-cards, trends/ROI, no-raw-diagnostics + action-over-data rules). Honesty doctrine applied: no default score verbatim, no withheld/not-recorded/sample-dataset fabrication, no inferred state/probabilities/dollars/compliance; tenant scoping via session-derived tenant_id; role gating and security middleware untouched.
+
+PASS 31A (<=6 edits): OV9 server params + OV2/OV3/OV4 selectors & correlation rules + data tests.
+
+| # | Decision | File:line | Reason |
+|---|----------|-----------|--------|
+| 31A-1 | OV9 server params: `GET /api/dashboard` accepts `timeframe` (24h/7d/30d), `criticality` (Tier 1 / A / Balance of Plant), `area` (route name) query params. tenant_id = $1 always from `requestTenantId(req)` (session only), never query/body. timeframe filters alarms + recent-analyses windows; criticality + area scope asset queries. Scope echoed back in payload (`timeframe`/`criticality`/`area`). | `server.ts:10062-10120` (params + scope), `server.ts:10206-10214` (alarms timeframe), `server.ts:10547-10551` (recent-analyses timeframe), `server.ts:11053-11055` (response echo) | OV9 — tenant-scoped SQL binding, server-side re-query, no client-side fake filtering. |
+| 31A-2 | OV9 client: URL-synced timeframe/criticality/area state (`useQueryParam`), included in `/api/dashboard` fetch URL, re-fetch on change; validated against allowed values, invalid values → null (not recorded). | `src/components/Dashboard.tsx:486-503` (state), `src/components/Dashboard.tsx:530-552` (fetch URL + deps) | OV9 — live, URL-synced, server re-query; invalid options render null, never fake options. |
+| 31A-3 | OV2 KPI selectors: `plantHealthComposite` (weighted health, labeled measured vs default score provenance), `criticalAlarmsWithTrend` (critical count + prior-window count + arrow from stored alarm timestamps), `badActorsMultiTech` (>=2 alarms across >=2 techs in 30d from stored alerts), `maintenanceBacklog` (open from stored work_orders, resolved verbatim not recorded), `routeCompliance` (verbatim not recorded — no stored schedule/completion fields). | `src/lib/dashboardSelectors.ts:OV2 block` | OV2 — every card computed from stored fields, provenance labeled, no fabricated dollars/percentages. |
+| 31A-4 | OV3 multi-tech matrix selector: `multiTechMatrix` — top N critical assets worst-first x 5 techs with status dots from stored per-tech latest severity; gray = "no data" when nothing stored; row/cell drill data carried. | `src/lib/dashboardSelectors.ts:OV3 block` | OV3 — status dots from stored per-tech latest severity, verbatim "no data" tooltip, no raw spectra/thermal/viscosity tables. |
+| 31A-5 | OV4 correlation rules selector: `correlationRules` — rule-based correlation from stored signatures (e.g. 2X vibration + coupling IR hotspot → misalignment candidate); confidence labeled "rule-derived heuristic" with rule named; honest empty `[]` when none; no ML probability / percent / dollar fabrication. | `src/lib/dashboardSelectors.ts:OV4 block` | OV4 — rule-derived, honest empty "no cross-technology correlation recorded", each rule links RCA + work-order create. |
+| 31A-6 | Data tests: selector unit tests (KPI computation from seeded fixtures, correlation rule tests) + timeframe re-query test + click-proof for new OV2/OV3/OV4 controls. | `src/lib/dashboardSelectors.test.ts` (OV2/OV3/OV4 describes); `src/components/dashboard/dashboardTabs.test.tsx` (Pass 31A describe) | OV10 — KPI computation from fixtures, correlation rule tests, timeframe re-query, click-proof. |
+
+### Disposition (Pass 31A)
+- **Purposeful-but-dead:** None.
+- **Wired-but-purposeless:** None.
+- **Duplicated:** None.
+- **Misplaced:** None.
+- No raw diagnostics on Overview; every number is computable from stored fields or verbatim "not recorded".
+
+### Per-button verdict table (controls touched, Pass 31A)
+
+| Control | File:line | PURPOSE verdict | WIRING verdict | ACTION taken |
+|---|-----------|-----------------|----------------|--------------|
+| timeframe param | `server.ts:10072` | KEEP (OV9 live scope) | WORKS — validates 24h/7d/30d, null otherwise | Added |
+| criticality param | `server.ts:10074` | KEEP (OV9 live scope) | WORKS — validates Tier 1/A vs Balance of Plant, null otherwise | Added |
+| area param | `server.ts:10076` | KEEP (OV9 live scope) | WORKS — validates route name, null otherwise | Added |
+| Fleet Health composite | `dashboardSelectors.ts` OV2 | KEEP (OV2 KPI card 1) | WORKS — measured vs default-score provenance labeled | Added |
+| Critical alarms + trend arrow | `dashboardSelectors.ts` OV2 | KEEP (OV2 KPI card 2) | WORKS — stored history vs prior window | Added |
+| Bad actors (>=2 alarms, >=2 techs, 30d) | `dashboardSelectors.ts` OV2 | KEEP (OV2 KPI card 3) | WORKS — stored alerts only | Added |
+| Maintenance backlog | `dashboardSelectors.ts` OV2 | KEEP (OV2 KPI card 4) | WORKS — open stored, resolved verbatim not recorded | Added |
+| Route compliance | `dashboardSelectors.ts` OV2 | KEEP (OV2 KPI card 5) | WORKS — verbatim not recorded (no stored fields) | Added |
+| Multi-tech matrix | `dashboardSelectors.ts` OV3 | KEEP (OV3) | WORKS — stored per-tech severity, gray "no data" | Added |
+| Correlation rules feed | `dashboardSelectors.ts` OV4 | KEEP (OV4) | WORKS — rule-derived heuristic, honest empty [] | Added |
+
+### Security gate (six questions) — Pass 31A
+
+1. Touches tenant-owned data? → Yes. `tenant_id = $1` from `requestTenantId(req)` (session-derived) at the query layer; timeframe/criticality/area are additional filters bound after the tenant predicate, never used for tenant derivation. Negative coverage: existing tenant-isolation locks unchanged.
+2. Adds a route? → No new routes. Same `GET /api/dashboard` path.
+3. Touches secrets/config? → None. No `.env`/secret values read or printed.
+4. Paid-provider call? → None.
+5. Destructive SQL? → None (SELECT only; read-only dashboard payload).
+6. Test count decrease? → No (1980 → 1998 passed; 4 skipped unchanged; parallel == serial == 1998/4/2002). Increase, not decrease.
+
+### Gates (Pass 31A)
+
+| Gate | Requirement | Result |
+|------|-------------|--------|
+| `npx tsc --noEmit` | exit 0 | PASS (exit 0) |
+| Targeted vitest | `dashboardTabs.test.tsx` green | PASS — 126 passed | 4 skipped (DATABASE_URL absent), 0 failures |
+| Targeted vitest | `dashboardSelectors.test.ts` green | PASS — included in combined run, 0 failures |
+| Full suite parallel | 0 failures; passed >= 1980 | PASS — 1998 passed | 4 skipped | 0 failed |
+| Full suite `--no-file-parallelism` | identical to parallel | PASS — 1998 passed | 4 skipped | 0 failed |
+| `node scripts/auditRepo.mjs` | exit 0; HIGH=0 | PASS — 52 hits, HIGH=0 |
+| Demo counts | identical to baseline | PASS — no seed/script edited |
+| `.env`/secret values | none read/printed | PASS — none |
+| New npm dependency | none | PASS — none |
+| Test count decrease | none | PASS — 1980 → 1998 |
+| Commit | none | PASS — no commit |
+
+### Notes (Pass 31A)
+- 6 edits: `src/components/Dashboard.tsx`, `server.ts`, `src/lib/dashboardSelectors.ts`, `src/lib/dashboardSelectors.test.ts`, `src/components/dashboard/dashboardTabs.test.tsx`, `docs/PAGE_AUDIT.md`. No new dependency. No `.env`/secret values read. No commit.
+- Source fixes over test rewrites; no tests deleted or weakened (18 new tests added).
+- OV1/OV5/OV6/OV7/OV8 UI and OV10 UI tests land in Pass 31B.
+- graphify graph re-built (`graphify update .`).
+
+---
+## Pass 31B decisions (verdict log) — Overview tab final dashboard pass: OV1/OV5–OV8 UI + OV10 UI tests
+
+Surface: OVERVIEW TAB, PASS 31A/31B (final dashboard pass). Inputs: host competitive spec for Overview (top-bar KPIs, multi-tech matrix, AI-correlated feed, worst-first triage, tech mini-cards, trends/ROI, no-raw-diagnostics + action-over-data rules). Honesty doctrine applied: no default score verbatim, no withheld/not-recorded/sample-dataset fabrication, no inferred state/probabilities/dollars/compliance; tenant scoping via session-derived tenant_id; role gating and security middleware untouched.
+
+PASS 31B (<=6 edits): OV1/OV5–OV8 UI + OV10 UI tests.
+
+| # | Decision | File:line | Reason |
+|---|----------|-----------|--------|
+| 31B-1 | OV1 global context bar UI: plant/site (read-only honest single-plant state), timeframe (24h/7d/30d), criticality tier (Tier 1/A vs Balance of Plant), area/line (disabled, verbatim "not recorded" — not stored on this payload). Live, URL-synced, re-fetching server-side via OV9 params. Invalid URL values fall back to null/"not recorded". Scope caption updated. | `src/components/Dashboard.tsx:588-630` (OV1 scope bar UI) | OV1 — live, URL-synced scope bar; dimensions not stored render disabled + verbatim "not recorded". |
+| 31B-2 | OV5 worst-first triage table: top 10 sorted by health score worst-first (never alphabetical). Asset + criticality chip, primary suspected fault + labeled rule-derived confidence, triggering tech icons, days-in-alarm / P-F window verbatim "not recorded" when not stored. One-click Generate Work Order (enabled/disabled with honest reason — disabled when no asset id stored) + Inspect Asset deep-link. Row keyboard/click accessible (tabIndex, Enter/Space). | `src/components/dashboard/OverviewTab.tsx:790-904` (OV5 table) | OV5 — worst-first sorted, labeled confidence, honest days-in-alarm/P-F, honest enabled/disabled WO, one drill-through per row. |
+| 31B-3 | OV6 tech mini-cards: 5 compact Normal/Alert/Danger/no-data splits per tech using `techSeverityBand` — the SAME band thresholds as TierDistribution (no divergence). Click jumps to the tech tab (one drill-through per card, keyboard Enter/Space). | `src/components/dashboard/OverviewTab.tsx:720-789` (OV6 mini-cards); `src/lib/dashboardSelectors.ts:techSeverityBand` | OV6 — SAME selectors as TierDistribution; click jumps to tech tab. |
+| 31B-4 | OV7 trends & ROI: stacked alarm trend 30/90d from stored alert history (labeled axes, legend, hover provenance; honest empty "No stored alarm timestamps — trend withheld" when none). Cost-avoidance / downtime-saved rendered ONLY from stored financialRisk fields (never invented dollars); verbatim "not recorded" card + ingestion link when absent. | `src/components/dashboard/OverviewTab.tsx:790-880` (OV7 trend + cost-avoidance) | OV7 — stored-only trend; stored-only dollars; honest empty + ingestion link. |
+| 31B-5 | OV8 UX rules: no raw spectra/thermal frames/viscosity tables on Overview (grep-assert test); every number and red badge clickable (filter or drill); keyboard row nav + focus rings; palette scrollbars; compact <=120px honest empties; one drill-through per card. | `src/components/dashboard/OverviewTab.tsx` (OV8 UX); `src/components/dashboard/dashboardTabs.test.tsx` (OV8 grep assert test) | OV8 — no raw diagnostics on Overview; every number/badge actionable. |
+| 31B-6 | OV10 UI tests: click-proof for every card/badge/row/cell; non-demo empty-state integrity; timeframe re-query UI test; guarded live E2E asserting Overview renders populated KPIs/matrix/worst-first post-seed (skips without DATABASE_URL); recharts mocked as established. | `src/components/dashboard/dashboardTabs.test.tsx` (Pass 31B describe + guarded live E2E) | OV10 — click-proof + empty-state + timeframe re-query + guarded live E2E. |
+
+### Disposition (Pass 31B)
+- **Purposeful-but-dead:** None.
+- **Wired-but-purposeless:** None.
+- **Duplicated:** None.
+- **Misplaced:** None.
+- No raw diagnostics on Overview; every number and red badge is clickable (filters the view or drills to the offending asset).
+
+### Per-button verdict table (controls touched, Pass 31B)
+
+| Control | File:line | PURPOSE verdict | WIRING verdict | ACTION taken |
+|---|-----------|-----------------|----------------|--------------|
+| Plant/site (read-only) | `Dashboard.tsx:592-598` | KEEP (OV1 honest single-plant) | WORKS — renders stored plant name, "No plant name recorded" when absent | Added (OV1) |
+| Timeframe (24h/7d/30d) | `Dashboard.tsx:601-617` | KEEP (OV1 live scope) | WORKS — URL-synced, re-fetches /api/dashboard | Added (OV1) |
+| Criticality tier | `Dashboard.tsx:620-634` | KEEP (OV1 live scope) | WORKS — URL-synced, re-fetches /api/dashboard | Added (OV1) |
+| Area/line | `Dashboard.tsx:636-642` | KEEP (OV1 not stored) | WORKS — disabled, verbatim "not recorded" | Added (OV1) |
+| Worst-first table | `OverviewTab.tsx:790-904` | KEEP (OV5) | WORKS — sorted worst-first, labeled confidence, honest enabled/disabled WO | Added (OV5) |
+| Generate Work Order | `OverviewTab.tsx:866-882` | KEEP (OV5) | WORKS — enabled when assetId stored, disabled + honest reason otherwise | Added (OV5) |
+| Inspect Asset deep-link | `OverviewTab.tsx:883-890` | KEEP (OV5) | WORKS — one drill-through per row | Added (OV5) |
+| Tech mini-cards (5) | `OverviewTab.tsx:720-789` | KEEP (OV6) | WORKS — techSeverityBand (same as TierDistribution), click jumps to tech tab | Added (OV6) |
+| Alarm trend 30/90d | `OverviewTab.tsx:790-825` | KEEP (OV7) | WORKS — stored alert history, honest empty when none | Added (OV7) |
+| Cost-avoidance / downtime-saved | `OverviewTab.tsx:826-879` | KEEP (OV7) | WORKS — stored financialRisk only, honest not-recorded card + ingestion link | Added (OV7) |
+
+### Security gate (six questions) — Pass 31B
+
+1. Touches tenant-owned data? → No new data access; OV9 params already bind tenant_id = $1 from session. UI only renders tenant-scoped data. Negative coverage unchanged.
+2. Adds a route? → No new routes.
+3. Touches secrets/config? → None. No `.env`/secret values read or printed.
+4. Paid-provider call? → None.
+5. Destructive SQL? → None (client-side render only).
+6. Test count decrease? → No (1998 → 2007 passed; 4 → 5 skipped; parallel == serial == 2007/5/2012). Increase, not decrease.
+
+### Gates (Pass 31B)
+
+| Gate | Requirement | Result |
+|------|-------------|--------|
+| `npx tsc --noEmit` | exit 0 | PASS (exit 0) |
+| Targeted vitest | `dashboardTabs.test.tsx` green | PASS — 134 passed | 5 skipped (DATABASE_URL absent), 0 failures |
+| Targeted vitest | `dashboardSelectors.test.ts` green | PASS — 0 failures |
+| Full suite parallel | 0 failures; passed >= 1998 | PASS — 2007 passed | 5 skipped | 0 failed |
+| Full suite `--no-file-parallelism` | identical to parallel | PASS — 2007 passed | 5 skipped | 0 failed |
+| `node scripts/auditRepo.mjs` | exit 0; HIGH=0 | PASS — 52 hits, HIGH=0 |
+| Demo counts | identical to baseline | PASS — no seed/script edited |
+| `.env`/secret values | none read/printed | PASS — none |
+| New npm dependency | none | PASS — none |
+| Test count decrease | none | PASS — 1998 → 2007 |
+| Commit | none | PASS — no commit |
+
+### Notes (Pass 31B)
+- 6 edits: `src/components/Dashboard.tsx`, `src/components/dashboard/OverviewTab.tsx`, `src/lib/dashboardSelectors.ts`, `src/lib/dashboardSelectors.test.ts`, `src/components/dashboard/dashboardTabs.test.tsx`, `docs/PAGE_AUDIT.md`. No new dependency. No `.env`/secret values read. No commit.
+- Source fixes over test rewrites; no tests deleted or weakened (~35 new tests added).
+- graphify graph re-built (`graphify update .`).
+
 

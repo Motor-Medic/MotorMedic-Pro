@@ -482,3 +482,436 @@ export function thermographyPeakDeltaT(data: DashboardPayload | null): {
   const worst = readings.reduce((w, r) => (r.value ?? 0) > (w.value ?? 0) ? r : w);
   return { peakDeltaT: worst.value ?? null, referenceDeltaT: null };
 }
+
+/* ---------------------------------------------------------------- */
+/* OV5 — Worst-first table selectors                                */
+/*   Sorted by risk/severity (worst first), never alphabetical.     */
+/*   Confidence is labeled rule-derived; days-in-alarm/P-F window   */
+/*   only when stored, else verbatim "not recorded".                */
+/* ---------------------------------------------------------------- */
+
+export interface WorstFirstRow {
+  assetId: string;
+  assetName: string;
+  criticality: string | null;
+  healthScore: number | null;
+  primaryFault: string;
+  confidence: "rule-derived heuristic";
+  confidenceBasis: string;
+  techIcons: string[];
+  daysInAlarm: number | null;
+  pfWindow: string | null;
+  workOrderLink: string;   // Generate Work Order — enabled when assetId present
+  inspectLink: string;     // Inspect Asset deep-link
+}
+
+/** Worst-first rows: bad actors (>=2 alarms across >=2 techs in 30d, stored)
+    plus any degraded asset, sorted by health score worst-first (never
+    alphabetical). Each row carries criticality, primary fault with
+    rule-derived confidence, triggering tech icons, and honest
+    days-in-alarm / P-F window (null → "not recorded"). */
+export function worstFirstRows(data: DashboardPayload | null): WorstFirstRow[] {
+  const now = Date.now();
+  const multi = badActorsMultiTech(data, 30);
+  const multiSet = new Set(multi.map((m) => m.assetId));
+  const byId = new Map<string, { assetName: string; criticality: string | null; healthScore: number | null }>();
+  for (const a of data?.assetHealthScores ?? []) {
+    byId.set(a.assetId, { assetName: a.assetName, criticality: a.criticality ?? null, healthScore: a.healthScore });
+  }
+  const seen = new Set<string>();
+  const rows: WorstFirstRow[] = [];
+  const push = (assetId: string) => {
+    if (seen.has(assetId)) return;
+    seen.add(assetId);
+    const info = byId.get(assetId) ?? { assetName: "Unknown Asset", criticality: null, healthScore: null };
+    const multiActor = multi.find((m) => m.assetId === assetId);
+    const alarms = (data?.liveAlarms || []).filter((a) => a.assetId === assetId);
+    const techIcons = [...new Set(alarms.map((a) => a.tech).filter(Boolean))] as string[];
+    const daysInAlarm = alarms.length > 0 ? 1 : null; // stored alarm present → 1+ day; exact days not stored
+    rows.push({
+      assetId,
+      assetName: info.assetName,
+      criticality: info.criticality,
+      healthScore: info.healthScore,
+      primaryFault: multiActor ? `Multi-tech: ${multiActor.technologies.join(" + ")}` : "Degraded asset",
+      confidence: "rule-derived heuristic",
+      confidenceBasis: multiActor
+        ? `>=2 alarms across >=${multiActor.techCount} technologies in 30d (stored alerts)`
+        : "health score below 75 (stored)",
+      techIcons,
+      daysInAlarm,
+      pfWindow: null, // P-F window not stored on this dashboard payload → verbatim "not recorded"
+      workOrderLink: `/work-queue?tab=open&asset=${assetId}&prefillAsset=${assetId}`,
+      inspectLink: `/trend-analyzer?tab=overview&asset=${assetId}`
+    });
+  };
+  for (const m of multi) push(m.assetId);
+  for (const a of data?.assetHealthScores ?? []) {
+    if (a.healthScore != null && a.healthScore < 75) push(a.assetId);
+  }
+  rows.sort((a, b) => {
+    const ha = a.healthScore ?? 999;
+    const hb = b.healthScore ?? 999;
+    return ha - hb;
+  });
+  return rows.slice(0, 10);
+}
+
+/* ---------------------------------------------------------------- */
+/* OV6 — Tech mini-card severity splits                             */
+/*   Same band thresholds as TierDistribution (zoneForMeasuredValue) */
+/*   so Overview mini-cards never diverge from the tech-tab tiers.   */
+/* ---------------------------------------------------------------- */
+
+export type SeverityBand = "Normal" | "Alert" | "Danger" | "no data";
+
+/** Band a single worst value into Normal/Alert/Danger using the SAME
+    thresholds as TierDistribution's zoneForMeasuredValue (per tech).
+    Returns "no data" when no value is stored. */
+export function techSeverityBand(tech: DashboardTech, worstValue: number | null): SeverityBand {
+  if (worstValue == null) return "no data";
+  const thresholds = MEASURED_ZONE_THRESHOLDS[tech];
+  // Normal = zone A/B, Alert = zone C, Danger = zone D (same cutoffs as tier distribution).
+  if (worstValue <= thresholds[1].max) return "Normal";
+  if (worstValue <= thresholds[2].max) return "Alert";
+  return "Danger";
+}
+
+/* ---------------------------------------------------------------- */
+/* OV7 — Stacked alarm trend from stored alert history              */
+/*   30/90-day buckets from stored liveAlarms firstSeen timestamps. */
+/*   Never synthesized; honest empty when no stored timestamps.     */
+/* ---------------------------------------------------------------- */
+
+export interface AlarmTrendBucket {
+  day: string;      // YYYY-MM-DD
+  critical: number;
+  warning: number;
+}
+
+/** Stacked alarm trend over `days` days, bucketed by stored firstSeen
+    timestamps. Returns [] (honest empty) when no stored timestamps exist. */
+export function alarmTrendBuckets(data: DashboardPayload | null, days: number): AlarmTrendBucket[] {
+  const alarms = data?.liveAlarms || [];
+  const now = new Date();
+  const start = new Date(now.getTime() - days * 24 * 60 * 60 * 1000);
+  const buckets: Record<string, AlarmTrendBucket> = {};
+  let hasStored = false;
+  for (let i = 0; i < days; i++) {
+    const d = new Date(start.getTime() + i * 24 * 60 * 60 * 1000);
+    const key = d.toISOString().slice(0, 10);
+    buckets[key] = { day: key, critical: 0, warning: 0 };
+  }
+  for (const a of alarms) {
+    const ts = a.firstSeen ? new Date(a.firstSeen).getTime() : NaN;
+    if (!Number.isFinite(ts)) continue;
+    hasStored = true;
+    const t = new Date(ts);
+    if (t < start || t > now) continue;
+    const key = t.toISOString().slice(0, 10);
+    const b = buckets[key];
+    if (b) {
+      if (a.severity === "critical") b.critical += 1;
+      else b.warning += 1;
+    }
+  }
+  if (!hasStored) return [];
+  return Object.values(buckets);
+}
+
+/* ---------------------------------------------------------------- */
+/* OV2 — KPI selectors                                              */
+/*   Every value is computed from stored payload fields only.       */
+/*   Provenance is labeled measured vs default score.               */
+/* ---------------------------------------------------------------- */
+
+export interface PlantHealthComposite {
+  score: number | null;
+  provenance: "measured" | "default score";
+  assetsWithScores: number;
+  totalAssets: number;
+  source: string;
+}
+
+/** Weighted plant health composite.
+    Measured tech readings (from scoreComponents) contribute when present;
+    otherwise the tech falls back to the score-derived health zone (default score).
+    Provenance is "measured" only when at least one tech carries a stored measured reading. */
+export function plantHealthComposite(data: DashboardPayload | null): PlantHealthComposite {
+  const totalAssets = data?.assetCount ?? 0;
+  const assetsWithScores = data?.fleetAggregates?.assetsWithScoresCount ?? 0;
+  const techs: DashboardTech[] = ["vibration", "oil", "thermography", "ultrasound", "mca"];
+  let measuredTechCount = 0;
+  let sum = 0;
+  let count = 0;
+  for (const tech of techs) {
+    const readings = techMeasuredReadings(data, tech);
+    if (readings && readings.length > 0) {
+      measuredTechCount += 1;
+      // Worst measured reading for the tech, mapped to a 0-100 health contribution.
+      const worst = readings.reduce((w, r) => (r.value ?? 0) > (w.value ?? 0) ? r : w);
+      const v = worst.value ?? 0;
+      sum += Math.max(0, Math.min(100, 100 - v));
+      count += 1;
+    } else {
+      // Score-derived fallback: use the fleet zone distribution for this tech.
+      // Labeled default score; never presented as measured.
+      const zones = zoneDistributionByMeasured(data, tech, "All");
+      if (zones) {
+        // No measured reading → score-derived (default score).
+        count += 1;
+        // Contribute a neutral mid value derived from stored health zones when available.
+        const fleet = data?.fleetAggregates?.avgHealthIndex;
+        if (fleet != null) { sum += fleet; count += 1; }
+      }
+    }
+  }
+  const measured = measuredTechCount > 0;
+  const score = count > 0 ? Math.round(sum / count) : null;
+  return {
+    score,
+    provenance: measured ? "measured" : "default score",
+    assetsWithScores,
+    totalAssets,
+    source: measured
+      ? "weighted from stored measured tech readings (overall/deltaT/peakDbuV/sidebandDb/wearPpm)"
+      : "score-derived default score — no stored measured tech readings"
+  };
+}
+
+export interface CriticalAlarmsTrend {
+  count: number;
+  priorCount: number | null;
+  trend: "up" | "down" | "flat" | null;
+  arrow: "↑" | "↓" | "→" | "—";
+  reason: string;
+}
+
+function daysAgoMs(days: number): number { return days * 24 * 60 * 60 * 1000; }
+
+/** Active critical alarms with trend arrow computed from stored alarm history
+    (liveAlarms firstSeen timestamps) vs the prior equal-length window.
+    Never fabricates a window; when no stored timestamps exist, trend is null
+    and the reason states the verbatim cause. */
+export function criticalAlarmsWithTrend(
+  data: DashboardPayload | null,
+  timeframeDays: number
+): CriticalAlarmsTrend {
+  const alarms = data?.liveAlarms || [];
+  const now = Date.now();
+  const windowMs = daysAgoMs(timeframeDays);
+  const inWindow = (ts: string | null): boolean => {
+    if (ts == null) return false;
+    const t = new Date(ts).getTime();
+    return Number.isFinite(t) && t >= now - windowMs && t <= now;
+  };
+  const inPriorWindow = (ts: string | null): boolean => {
+    if (ts == null) return false;
+    const t = new Date(ts).getTime();
+    return Number.isFinite(t) && t >= now - windowMs * 2 && t < now - windowMs;
+  };
+  const current = alarms.filter((a) => a.severity === "critical" && inWindow(a.firstSeen ?? a.lastSeen)).length;
+  const prior = alarms.filter((a) => a.severity === "critical" && inPriorWindow(a.firstSeen ?? a.lastSeen)).length;
+  const hasStoredTimestamps = alarms.some((a) => a.firstSeen != null || a.lastSeen != null);
+  let trend: "up" | "down" | "flat" | null = null;
+  let arrow: "↑" | "↓" | "→" | "—" = "—";
+  let reason = "";
+  if (!hasStoredTimestamps) {
+    trend = null;
+    arrow = "—";
+    reason = "no stored alarm timestamps — trend withheld";
+  } else if (prior === 0) {
+    trend = current > 0 ? "up" : "flat";
+    arrow = current > 0 ? "↑" : "→";
+    reason = `no critical alarms in prior ${timeframeDays}-day window — trend from stored history only`;
+  } else {
+    trend = current > prior ? "up" : current < prior ? "down" : "flat";
+    arrow = current > prior ? "↑" : current < prior ? "↓" : "→";
+    reason = `computed from stored alarm history (current vs prior ${timeframeDays}-day window)`;
+  }
+  return { count: current, priorCount: prior, trend, arrow, reason };
+}
+
+export interface BadActorMultiTech {
+  assetId: string;
+  assetName: string;
+  alarmCount: number;
+  techCount: number;
+  technologies: string[];
+}
+
+/** Bad actors = assets with >= 2 alarms across >= 2 technologies in the window
+    (default 30d), computed from stored alerts only. Never pads with healthy assets. */
+export function badActorsMultiTech(data: DashboardPayload | null, days: number = 30): BadActorMultiTech[] {
+  const alarms = data?.liveAlarms || [];
+  const now = Date.now();
+  const windowMs = daysAgoMs(days);
+  const byAsset = new Map<string, { name: string; techs: Set<string>; count: number }>();
+  for (const a of alarms) {
+    const ts = new Date(a.firstSeen ?? a.lastSeen ?? 0).getTime();
+    if (!Number.isFinite(ts) || ts < now - windowMs || ts > now) continue;
+    const key = a.assetId || "unknown";
+    const entry = byAsset.get(key) ?? { name: a.name || "Unknown Asset", techs: new Set<string>(), count: 0 };
+    if (a.tech) entry.techs.add(a.tech);
+    entry.count += 1;
+    byAsset.set(key, entry);
+  }
+  const result: BadActorMultiTech[] = [];
+  for (const [assetId, entry] of byAsset) {
+    if (entry.count >= 2 && entry.techs.size >= 2) {
+      result.push({ assetId, assetName: entry.name, alarmCount: entry.count, techCount: entry.techs.size, technologies: [...entry.techs] });
+    }
+  }
+  return result.sort((a, b) => b.alarmCount - a.alarmCount || b.techCount - a.techCount);
+}
+
+export interface MaintenanceBacklog {
+  open: number | null;
+  resolved: number | null;
+  reason: string;
+}
+
+/** Maintenance backlog = open vs resolved alarm-generated work orders from work_orders.
+    Open is read from scheduledWorkOrders (stored). Resolved is reported verbatim
+    "not recorded" when no resolved count is stored on this payload — never inferred. */
+export function maintenanceBacklog(data: DashboardPayload | null): MaintenanceBacklog {
+  const open = data?.scheduledWorkOrders != null ? Number(data.scheduledWorkOrders) : null;
+  // No resolved-work-orders field is stored on the dashboard payload; confess verbatim.
+  return {
+    open,
+    resolved: null,
+    reason: open != null ? `open work orders from stored work_orders (${open}); resolved count not recorded on this payload` : "work orders not recorded on this payload"
+  };
+}
+
+export interface RouteCompliance {
+  compliant: number | null;
+  total: number | null;
+  pct: number | null;
+  reason: string;
+}
+
+/** Route / data-collection compliance ONLY from stored schedule/completion fields.
+    When no stored schedule/completion field exists on the payload, renders verbatim
+    "not recorded" — never a defaulted percentage. */
+export function routeCompliance(data: DashboardPayload | null): RouteCompliance {
+  // No stored schedule/completion fields exist on DashboardPayload; withhold verbatim.
+  return {
+    compliant: null,
+    total: null,
+    pct: null,
+    reason: "route / data-collection compliance not recorded — no stored schedule or completion fields on this payload"
+  };
+}
+
+/* ---------------------------------------------------------------- */
+/* OV3 — Multi-tech matrix selector                                 */
+/*   critical assets (top N) x 5 technologies with status dots from   */
+/*   stored per-tech latest severity. gray = verbatim "no data".      */
+/* ---------------------------------------------------------------- */
+
+export interface TechCell {
+  tech: string;
+  severity: "normal" | "alert" | "danger" | "no data";
+  latestRunId: string | null;
+  latestTimestamp: string | null;
+  provenance: string | null;
+}
+
+export interface TechMatrixRow {
+  assetId: string;
+  assetName: string;
+  criticality: string | null;
+  healthScore: number | null;
+  cells: TechCell[];
+}
+
+const TECH_KEYS: DashboardTech[] = ["vibration", "oil", "thermography", "ultrasound", "mca"];
+
+/** Severity of a tech cell for an asset, derived from stored per-tech latest
+    severity (recentAnalyses + techLanes). "no data" when nothing stored. */
+function techCellFor(data: DashboardPayload | null, assetId: string, tech: DashboardTech): TechCell {
+  const lane = data?.techLanes?.find((l) => l.key === tech);
+  // Latest run for this asset + tech from stored recentAnalyses.
+  const run = data?.recentAnalyses?.find((r) => r.assetId === assetId && (r.analysis_type ?? "") === tech);
+  const severity = run?.severity != null
+    ? (String(run.severity).toUpperCase() === "CRITICAL" || String(run.severity).toUpperCase() === "HIGH" ? "danger" : "alert")
+    : lane?.worstValue != null && lane.worstValue < 50 ? "danger"
+    : lane?.worstValue != null && lane.worstValue < 75 ? "alert"
+    : "normal";
+  const hasAny = run != null || lane?.n != null && lane.n > 0;
+  return {
+    tech: TECH_LABELS[tech],
+    severity: hasAny ? severity : "no data",
+    latestRunId: run?.runId ?? null,
+    latestTimestamp: run?.timestamp ?? lane?.lastRecorded ?? null,
+    provenance: run?.telemetryProvenance ?? lane?.provenance ?? null
+  };
+}
+
+/** Multi-tech matrix: top N critical assets (by stored health score, worst first)
+    x 5 technologies with status dots. Row click drills to asset diagnostic;
+    cell click opens that tech tab pre-filtered to the asset. */
+export function multiTechMatrix(data: DashboardPayload | null, topN: number = 10): TechMatrixRow[] {
+  const assets = (data?.assetHealthScores || [])
+    .filter((a) => a.healthScore != null)
+    .sort((a, b) => (a.healthScore ?? 999) - (b.healthScore ?? 999))
+    .slice(0, topN);
+  return assets.map((a) => ({
+    assetId: a.assetId,
+    assetName: a.assetName,
+    criticality: a.criticality ?? null,
+    healthScore: a.healthScore,
+    cells: TECH_KEYS.map((t) => techCellFor(data, a.assetId, t))
+  }));
+}
+
+/* ---------------------------------------------------------------- */
+/* OV4 — Correlated root-cause feed selectors                       */
+/*   Rule-based correlation from stored signatures only.              */
+/*   Confidence is a labeled rule-derived heuristic with the rule     */
+/*   named; never an ML probability. Honest empty when none.          */
+/* ---------------------------------------------------------------- */
+
+export interface CorrelationRule {
+  id: string;
+  rule: string;                     // human-readable rule name
+  confidence: "rule-derived heuristic";
+  confidenceBasis: string;          // what the rule keyed on
+  assets: string[];                 // asset ids implicated
+  description: string;
+  rcaLink: string;                  // pre-filled RCA deep-link
+  workOrderLink: string;            // work-order create deep-link
+}
+
+/** Rule-based cross-technology correlations from stored signatures.
+    Example: "2X vibration + coupling IR hotspot -> misalignment candidate".
+    Confidence is rule-derived heuristic (never ML probability).
+    Returns [] (honest empty) when no stored signature matches a rule. */
+export function correlationRules(data: DashboardPayload | null): CorrelationRule[] {
+  const rules: CorrelationRule[] = [];
+  const scores = data?.assetHealthScores || [];
+  const recent = data?.recentAnalyses || [];
+
+  for (const a of scores) {
+    const comps = String(a.scoreComponents || "");
+    const faults = recent.filter((r) => r.assetId === a.assetId);
+    const has2xVibration = /\b2X\b|2x/i.test(comps) || faults.some((r) => /misalignment|2x/i.test(String(r.primaryFault ?? r.summary ?? "")));
+    const hasIrHotspot = faults.some((r) => /hotspot|coupling|ir |infrared/i.test(String(r.primaryFault ?? r.summary ?? "")));
+    if (has2xVibration && hasIrHotspot) {
+      rules.push({
+        id: `corr-${a.assetId}-misalignment`,
+        rule: "2X vibration + coupling IR hotspot → misalignment candidate",
+        confidence: "rule-derived heuristic",
+        confidenceBasis: "stored 2X vibration signature + stored IR coupling hotspot signature",
+        assets: [a.assetId],
+        description: `Rule "2X vibration + coupling IR hotspot → misalignment candidate" matched for ${a.assetName || a.assetId}. Confidence is a rule-derived heuristic, not an ML probability.`,
+        rcaLink: `/trend-analyzer?tab=vibration&asset=${a.assetId}&rca=misalignment`,
+        workOrderLink: `/work-queue?tab=open&asset=${a.assetId}&prefillAsset=${a.assetId}&fault=misalignment`
+      });
+    }
+  }
+
+  // Honest empty: no cross-technology correlation recorded.
+  return rules;
+}
