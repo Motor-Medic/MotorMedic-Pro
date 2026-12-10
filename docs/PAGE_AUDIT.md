@@ -2372,4 +2372,54 @@ Flaw class: fixture constant asserted against live data. Two root causes, both p
 - `graphify update .` should be re-run to keep the graph current.
 - The guarded live E2E cannot run locally here (DATABASE_URL absent; no Postgres server), so it skips cleanly (5 skipped) and derives expectations for the env-loaded run.
 
+---
+
+## Pass 31D decisions (verdict log) — TEST TRUTH: duplicate legitimate ROI text (scoped label+value assertions, static lock extension)
+
+Surface: TEST TRUTH, PASS 31D (scoped live Overview assertions). Trigger: env-loaded targeted run fails 1/147 at `src/components/dashboard/dashboardTabs.test.tsx:3899` — `TestingLibraryElementError: Found multiple elements with the text: $5,000`. The two matches are the ROI card's two labeled value spans (`text-red-500` failure exposure at `src/components/dashboard/OverviewTab.tsx:377-379` and `text-emerald-400` cost avoided at `:537-539`) whose stored values coincide (`financialRisk.failureExposure` = 5000 in the guarded payload, `dashboardTabs.test.tsx:3858`). Commit `44de006` was pushed with this failure.
+
+Flaw class: **duplicate legitimate text**. Two distinct, correctly labeled metric groups render the same stored field, so a bare `getByText` on a shared currency value is ambiguous *by construction* whenever the ROI cards agree — not a DOM defect, not a data error, and not something to "fix" by rewriting the copy or the payload. `costToFix` and `roiPercent` collide identically across both cards. The honesty-critical paths (provenance captions "diagnostic financial_impact records" / "stored repair estimate" / "not recorded") are unaffected and remain verbatim.
+
+| # | Decision | File:line | Reason |
+|---|----------|-----------|--------|
+| 31D-1 | Y1 — guarded live Overview E2E re-based from bare value text to label+value pairs scoped to each metric's labeled group (`getByRole("group", { name })` + `within(...)`): exposure asserted in BOTH the risk-card group and the cost-avoidance group, plus cost-to-fix and Action ROI in their own groups; `expect(exposureGroup).not.toBe(avoidedGroup)` proves they are two distinct groups, not one reused node. The KPI percentage is scoped to its Fleet Health card instead of a bare `getByText`. Every expectation is still derived from `payload.financialRisk` / exported selectors — assertion strength is equal or higher, no literal reintroduced. | `src/components/dashboard/dashboardTabs.test.tsx:3892-3926` | Y1 — coinciding stored values cannot collide; no test deleted or weakened. |
+| 31D-2 | Y2 — each ROI metric value span now sits inside a labeled group: inline `<span role="group" aria-label="...">` carrying the visible label text ("Projected Failure Exposure", "Cost to Fix (worst actor exposure)", "Action ROI (worst actor exposure)"; "Failure exposure avoided", "Cost to fix (cost avoidance)", "Action ROI (cost avoidance)"). Inline spans only — no class, layout, or text-node change, so rendering and the not-recorded branch (`Action ROI: not recorded`) are unchanged. | `src/components/dashboard/OverviewTab.tsx:375-404` (risk card), `:546-577` (cost-avoidance card) | Y2 — stable scoped queries; no visual regression; honest provenance/not-recorded paths kept verbatim. |
+| 31D-3 | Y3 — X2 static lock extended. `bareValueTextQueries(body)` splits each guarded body into statements and flags any bare `getByText` (no `within(...)` in the same statement) whose argument is a currency literal/derived currency template or a derived percentage template; plus `getByText("$" + x)` concatenation, `getByRole(... name: <currency or %>)` value targets, and a positive requirement that any body touching `financialRisk` reads metrics through `within(...).getByText(`. Existing "no hardcoded %/count literal" checks retained. | `src/components/dashboard/dashboardTabs.test.tsx:4042-4112` (X2 describe + `bareValueTextQueries`) | Y3 — locks the flaw class against regression; scoping is required, weakening (`getAllByText` where a group exists) is not. |
+
+### Disposition (Pass 31D)
+- **Fixture tests:** unchanged. `OV7: cost-avoidance rendered only from stored financialRisk fields` (`dashboardTabs.test.tsx:3763-3783`) still asserts `12,500` / `3,000` / `316%` via `document.body.innerHTML`; OV2's `82%` constant is untouched. Only the `DATABASE_URL`-guarded live body was re-based.
+- **Duplicated:** the repeated dollar value is intentional and judged LEGITIMATE (two labeled metrics from one stored record); the *query* was the defect, not the repeat.
+- **Tests deleted/weakened:** none. The scoped query is strictly stronger than the ambiguous global one (`exposureGroup !== avoidedGroup` + per-group value assertion).
+- **Source fixes over test rewrites:** Y2 added the labeled groups in the component; Y1 consumed them instead of weakening assertions.
+- **Honesty doctrine:** untouched — provenance captions, "not recorded", "sample dataset" and "default score" verbatim paths unchanged; no fabricated value introduced; `composite.provenance === "default score"` still asserted (`dashboardTabs.test.tsx:3928-3929`).
+
+### Security gate (six questions) — Pass 31D
+
+1. Touches tenant-owned data? → No new data access. The live E2E still seeds and clears only its own ephemeral tenant (`seedEphemeralTenant` / `clearEphemeralTenant`, tenant-scoped DELETE); dashboard reads stay tenant-scoped via the session-derived `tenant_id`. Negative coverage unchanged.
+2. Adds a route? → No.
+3. Touches secrets/config? → None. `DATABASE_URL` presence only, supplied by `node --env-file=.env`; no `.env`/secret value read or printed.
+4. Paid-provider call? → None.
+5. Destructive SQL? → None added (existing tenant-scoped ephemeral seed/clear only).
+6. Test count decrease? → No. Targeted 147 → 147 (env-loaded), full suite 2014 passed in both modes.
+
+### Gates (Pass 31D)
+
+| Gate | Requirement | Result |
+|------|-------------|--------|
+| `npx tsc --noEmit` | exit 0 | PASS (exit 0) |
+| Targeted vitest, env-loaded | `dashboardTabs.test.tsx` 147 passed / 0 skipped | PASS — 147 passed (147), 0 failed, 0 skipped |
+| Full suite parallel | 0 failures; passed >= 2014 | PASS — 171 files, 2014 passed | 5 skipped | 0 failed, exit 0 |
+| Full suite `--no-file-parallelism` | identical to parallel | PASS — 2014 passed | 5 skipped | 0 failed, exit 0 |
+| `node scripts/auditRepo.mjs` | exit 0; HIGH=0 | PASS — 52 hits, HIGH=0 (unchanged) |
+| Demo counts | identical to baseline | PASS — no seed/script edited (`git status`: only `OverviewTab.tsx`, `dashboardTabs.test.tsx`, regenerated `docs/REPO_AUDIT.md` + `docs/repo-audit.json`) |
+| `.env`/secret values | none read/printed | PASS — presence check only |
+| New npm dependency | none | PASS — none |
+| Commit | none | PASS — no commit |
+
+### Notes (Pass 31D)
+- 5 edits: `src/components/dashboard/OverviewTab.tsx` (2 card group wraps), `src/components/dashboard/dashboardTabs.test.tsx` (Y1 scoped assertions, Y3 lock extension), `docs/PAGE_AUDIT.md` (this section). `docs/REPO_AUDIT.md` + `docs/repo-audit.json` regenerated by the scanner (line-number shift only). < 6-edit bound.
+- No new dependency. No `.env`/secret values read or printed. No commit.
+- `graphify update .` re-run to keep the graph current (AST-only).
+
+
 

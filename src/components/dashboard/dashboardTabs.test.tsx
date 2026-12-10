@@ -3891,12 +3891,38 @@ describe("Pass 31B — OV10 guarded live E2E (DATABASE_URL)", () => {
 
         // Derived expectations from the exported selectors (single canonical source).
         const composite = plantHealthComposite(payload);
-        expect(screen.getByText(`${composite.score ?? "—"}%`)).toBeTruthy();
+        // The KPI value is scoped to its labeled card: a bare percentage query would be
+        // ambiguous as soon as the same stored value legitimately renders elsewhere.
+        const fleetHealthCard = screen.getByText("Fleet Health Score").closest("div") as HTMLElement;
+        expect(within(fleetHealthCard).getByText(`${composite.score ?? "—"}%`)).toBeTruthy();
         expect(screen.getByText("Worst-First Triage")).toBeTruthy();
         expect(screen.getByText("Alarm Trend (stored history)")).toBeTruthy();
         expect(screen.getByText("Cost-Avoidance / Downtime-Saved")).toBeTruthy();
+
+        // AUDIT-HD-31D: the stored exposure value legitimately renders in BOTH ROI cards
+        // (Financial Risk + Cost-Avoidance / Downtime-Saved), so it is asserted as a
+        // label+value pair scoped to each metric's labeled group. A bare getByText collides
+        // by construction here — each group is a distinct element carrying its own label.
+        const exposureValue = `$${payload.financialRisk!.failureExposure.toLocaleString()}`;
+        const exposureGroup = screen.getByRole("group", { name: /projected failure exposure/i });
+        const avoidedGroup = screen.getByRole("group", { name: /failure exposure avoided/i });
+        expect(within(exposureGroup).getByText(exposureValue)).toBeTruthy();
+        expect(within(avoidedGroup).getByText(exposureValue)).toBeTruthy();
+        expect(exposureGroup).not.toBe(avoidedGroup);
+
+        // Cost-to-fix and Action ROI are likewise stored-value pairs, each read from the
+        // group whose visible label names it (never matched by bare value text).
+        const costToFixValue = `$${payload.financialRisk!.costToFix.toLocaleString()}`;
         expect(
-          screen.getByText(`$${payload.financialRisk!.failureExposure.toLocaleString()}`)
+          within(
+            screen.getByRole("group", { name: /cost to fix \(worst actor exposure\)/i })
+          ).getByText(costToFixValue)
+        ).toBeTruthy();
+        const roiValue = `${payload.financialRisk!.roiPercent!.toLocaleString()}%`;
+        expect(
+          within(
+            screen.getByRole("group", { name: /action roi \(worst actor exposure\)/i })
+          ).getByText(roiValue)
         ).toBeTruthy();
 
         // Provenance honesty: default-score path labeled "default score", never "measured".
@@ -4014,7 +4040,11 @@ describe("Pass 31A — OV9 timeframe re-query + OV2/OV3/OV4 click-proof", () => 
 });
 
 // X2 STATIC LOCK: no DATABASE_URL-guarded live test body may contain a hardcoded
-// percentage or count literal. Fixture-based (non-guarded) tests may keep constants.
+// percentage or count literal. Y3 extension: no guarded body may read a currency or
+// percentage metric value with a bare getByText — two labeled metric groups may
+// legitimately render the same stored value, so the query must be scoped with
+// within(labeledGroup) or matched with getAllByText. Fixture-based (non-guarded)
+// tests may keep constants.
 describe("X2 — static lock: no hardcoded % / count literals in guarded live tests", () => {
   const SOURCE = readFileSync(fileURLToPath(import.meta.url), "utf8");
   const MARKER = "it.skipIf(!process.env.DATABASE_URL)(";
@@ -4040,6 +4070,22 @@ describe("X2 — static lock: no hardcoded % / count literals in guarded live te
     return bodies;
   }
 
+  /**
+   * Y3: statements that query a currency/percentage value with a BARE getByText — i.e.
+   * no `within(...)` in the same statement. A repeated stored value (the same exposure
+   * dollars in two ROI cards) makes a bare single-match query ambiguous by construction.
+   */
+  function bareValueTextQueries(body: string): string[] {
+    return body
+      .split(/;\s*\n/)
+      .filter((statement) => statement.includes("getByText(") && !statement.includes("within("))
+      .filter((statement) => {
+        const arg = statement.slice(statement.indexOf("getByText(") + "getByText(".length);
+        // Currency literal ("$5,000"), derived currency (`$${...}`) or derived percent (`${...}%`).
+        return /^\s*(?:`[^`]*(?:\$\{|%)|["'][^"']*\$)/.test(arg);
+      });
+  }
+
   const bodies = guardedBodies(SOURCE);
 
   it("scans at least one DATABASE_URL-guarded live test", () => {
@@ -4054,6 +4100,18 @@ describe("X2 — static lock: no hardcoded % / count literals in guarded live te
       // Hardcoded bare count asserted as rendered text, e.g. getByText("70").
       expect(body).not.toMatch(/getByText\("\d+"\)/);
       expect(body).not.toMatch(/getAllByText\("\d+"\)/);
+      // Y3: no bare single-match text query for a currency or percentage value.
+      expect(bareValueTextQueries(body)).toEqual([]);
+      // Derived-currency concatenation is equally ambiguous: getByText("$" + value).
+      expect(body).not.toMatch(/getByText\(\s*["']\$\s*["']\s*\+/);
+      // A currency/percentage literal in an accessible name is not a stable target.
+      expect(body).not.toMatch(
+        /getByRole\([^;]*?name:\s*(?:\/(?:[^/\n]*[%$])[^/\n]*\/|`[^`]*[%$]|["'][^"']*[%$])/
+      );
+      // A body that renders stored currency metrics must read them through a labeled group.
+      if (body.includes("financialRisk")) {
+        expect(body).toMatch(/within\([\s\S]*?\)\.getByText\(/);
+      }
     }
   );
 });

@@ -372,24 +372,35 @@ export default function OverviewTab({
           </div>
           {data?.financialRisk ? (
             <div>
+              {/* AUDIT-HD-31D: each metric is a labeled group (visible label + role/aria-label)
+                  so a stored value that legitimately repeats across ROI cards can be asserted
+                  as a label+value pair without a bare getByText collision. */}
               <p className="text-sm text-slate-300 leading-relaxed">
-                Projected Failure Exposure:{""}
-                <span className="text-red-500 font-bold">
-                  {formatUsd(data.financialRisk.failureExposure)}
+                <span role="group" aria-label="Projected Failure Exposure">
+                  Projected Failure Exposure:{""}
+                  <span className="text-red-500 font-bold">
+                    {formatUsd(data.financialRisk.failureExposure)}
+                  </span>{" "}
+                  <span className="text-[9px] text-slate-500 ml-1">
+                    (diagnostic financial_impact records)
+                  </span>
                 </span>{" "}
-                <span className="text-[9px] text-slate-500 ml-1">
-                  (diagnostic financial_impact records)
-                </span>{" | "}
-                Cost to Fix:{""}
-                <span className="text-white font-bold">{formatUsd(data.financialRisk.costToFix)}</span>{" "}
-                <span className="text-[9px] text-slate-500 ml-1">
-                  (stored repair estimate)
-                </span>{" | "}
-                Action ROI:{" "}
-                <span className="text-green-400 font-bold">
-                  {data.financialRisk.roiPercent != null
-                    ? `${data.financialRisk.roiPercent.toLocaleString()}%`
-                    : "\u2014"}
+                {" | "}
+                <span role="group" aria-label="Cost to Fix (worst actor exposure)">
+                  Cost to Fix:{""}
+                  <span className="text-white font-bold">{formatUsd(data.financialRisk.costToFix)}</span>{" "}
+                  <span className="text-[9px] text-slate-500 ml-1">
+                    (stored repair estimate)
+                  </span>
+                </span>{" "}
+                {" | "}
+                <span role="group" aria-label="Action ROI (worst actor exposure)">
+                  Action ROI:{" "}
+                  <span className="text-green-400 font-bold">
+                    {data.financialRisk.roiPercent != null
+                      ? `${data.financialRisk.roiPercent.toLocaleString()}%`
+                      : "\u2014"}
+                  </span>
                 </span>
               </p>
             </div>
@@ -533,27 +544,35 @@ export default function OverviewTab({
           {data?.financialRisk ? (
             <div className="space-y-2">
               <p className="text-sm text-slate-300">
-                Failure exposure avoided:{" "}
-                <span className="text-emerald-400 font-bold">
-                  ${data.financialRisk.failureExposure.toLocaleString()}
-                </span>{" "}
-                <span className="text-[9px] text-slate-500">(stored financial_impact records)</span>
+                <span role="group" aria-label="Failure exposure avoided">
+                  Failure exposure avoided:{" "}
+                  <span className="text-emerald-400 font-bold">
+                    ${data.financialRisk.failureExposure.toLocaleString()}
+                  </span>{" "}
+                  <span className="text-[9px] text-slate-500">(stored financial_impact records)</span>
+                </span>
               </p>
               <p className="text-sm text-slate-300">
-                Cost to fix:{ " "}
-                <span className="text-white font-bold">${data.financialRisk.costToFix.toLocaleString()}</span>{" "}
-                <span className="text-[9px] text-slate-500">(stored repair estimate)</span>
+                <span role="group" aria-label="Cost to fix (cost avoidance)">
+                  Cost to fix:{ " "}
+                  <span className="text-white font-bold">${data.financialRisk.costToFix.toLocaleString()}</span>{" "}
+                  <span className="text-[9px] text-slate-500">(stored repair estimate)</span>
+                </span>
               </p>
               {data.financialRisk.roiPercent != null ? (
                 <p className="text-sm text-slate-300">
-                  Action ROI:{ " "}
-                  <span className="text-emerald-400 font-bold">{data.financialRisk.roiPercent.toLocaleString()}%</span>{" "}
-                  <span className="text-[9px] text-slate-500">(stored, computed from stored fields)</span>
+                  <span role="group" aria-label="Action ROI (cost avoidance)">
+                    Action ROI:{ " "}
+                    <span className="text-emerald-400 font-bold">{data.financialRisk.roiPercent.toLocaleString()}%</span>{" "}
+                    <span className="text-[9px] text-slate-500">(stored, computed from stored fields)</span>
+                  </span>
                 </p>
               ) : (
                 <p className="text-sm text-slate-300">
-                  Action ROI:{" "}
-                  <span className="text-slate-500">not recorded</span>
+                  <span role="group" aria-label="Action ROI (cost avoidance)">
+                    Action ROI:{" "}
+                    <span className="text-slate-500">not recorded</span>
+                  </span>
                 </p>
               )}
               <p className="text-[9px] text-slate-500">
