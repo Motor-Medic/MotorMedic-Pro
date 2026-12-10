@@ -1,0 +1,443 @@
+{
+  "generatedAt": "2026-12-10T13:23:31.755Z",
+  "totalHits": 52,
+  "highCount": 0,
+  "rules": [
+    {
+      "rule": "R11",
+      "HIGH": 0,
+      "MED": 35,
+      "LOW": 0
+    },
+    {
+      "rule": "R08",
+      "HIGH": 0,
+      "MED": 17,
+      "LOW": 0
+    }
+  ],
+  "files": {
+    "src/app/api/analyze-thermography/route.ts": [
+      {
+        "line": 1,
+        "rule": "R08",
+        "severity": "MED",
+        "evidence": "file exports but is never imported anywhere",
+        "disposition": "KEEP-FIX-LATER"
+      }
+    ],
+    "src/app/api/analyze-ultrasound/route.ts": [
+      {
+        "line": 1,
+        "rule": "R08",
+        "severity": "MED",
+        "evidence": "file exports but is never imported anywhere",
+        "disposition": "KEEP-FIX-LATER"
+      }
+    ],
+    "src/app/api/analyze-vibration/route.ts": [
+      {
+        "line": 1,
+        "rule": "R08",
+        "severity": "MED",
+        "evidence": "file exports but is never imported anywhere",
+        "disposition": "KEEP-FIX-LATER"
+      }
+    ],
+    "src/components/AnalysisReport.tsx": [
+      {
+        "line": 1,
+        "rule": "R08",
+        "severity": "MED",
+        "evidence": "file exports but is never imported anywhere",
+        "disposition": "KEEP-FIX-LATER"
+      }
+    ],
+    "src/components/diagnostics/KinematicsSpecsSection.tsx": [
+      {
+        "line": 1,
+        "rule": "R08",
+        "severity": "MED",
+        "evidence": "file exports but is never imported anywhere",
+        "disposition": "KEEP-FIX-LATER"
+      }
+    ],
+    "src/components/diagnostics/MeasurementMetadataSection.tsx": [
+      {
+        "line": 1,
+        "rule": "R08",
+        "severity": "MED",
+        "evidence": "file exports but is never imported anywhere",
+        "disposition": "KEEP-FIX-LATER"
+      }
+    ],
+    "src/components/diagnostics/TelemetryContextSection.tsx": [
+      {
+        "line": 1,
+        "rule": "R08",
+        "severity": "MED",
+        "evidence": "file exports but is never imported anywhere",
+        "disposition": "KEEP-FIX-LATER"
+      }
+    ],
+    "src/components/MountingPlanner.tsx": [
+      {
+        "line": 1,
+        "rule": "R08",
+        "severity": "MED",
+        "evidence": "file exports but is never imported anywhere",
+        "disposition": "KEEP-FIX-LATER"
+      }
+    ],
+    "src/components/OilResultsDashboard.tsx": [
+      {
+        "line": 1,
+        "rule": "R08",
+        "severity": "MED",
+        "evidence": "file exports but is never imported anywhere",
+        "disposition": "KEEP-FIX-LATER"
+      }
+    ],
+    "src/components/SpecsValidation.ts": [
+      {
+        "line": 1,
+        "rule": "R08",
+        "severity": "MED",
+        "evidence": "file exports but is never imported anywhere",
+        "disposition": "KEEP-FIX-LATER"
+      }
+    ],
+    "src/components/ThermographyResultsDashboard.tsx": [
+      {
+        "line": 1,
+        "rule": "R08",
+        "severity": "MED",
+        "evidence": "file exports but is never imported anywhere",
+        "disposition": "KEEP-FIX-LATER"
+      }
+    ],
+    "src/components/UltrasoundResultsDashboard.tsx": [
+      {
+        "line": 1,
+        "rule": "R08",
+        "severity": "MED",
+        "evidence": "file exports but is never imported anywhere",
+        "disposition": "KEEP-FIX-LATER"
+      }
+    ],
+    "src/lib/analyzeThermalImage.ts": [
+      {
+        "line": 1,
+        "rule": "R08",
+        "severity": "MED",
+        "evidence": "file exports but is never imported anywhere",
+        "disposition": "KEEP-FIX-LATER"
+      }
+    ],
+    "src/lib/analyzeVibrationQwen.ts": [
+      {
+        "line": 1,
+        "rule": "R08",
+        "severity": "MED",
+        "evidence": "file exports but is never imported anywhere",
+        "disposition": "KEEP-FIX-LATER"
+      }
+    ],
+    "src/lib/diagnostics/sampleSpectralData.ts": [
+      {
+        "line": 1,
+        "rule": "R08",
+        "severity": "MED",
+        "evidence": "file exports but is never imported anywhere",
+        "disposition": "KEEP-FIX-LATER"
+      }
+    ],
+    "src/lib/vibration/vibrationDataGenerator.ts": [
+      {
+        "line": 1,
+        "rule": "R08",
+        "severity": "MED",
+        "evidence": "file exports but is never imported anywhere",
+        "disposition": "KEEP-FIX-LATER"
+      }
+    ],
+    "scripts/capture-vision-responses.ts": [
+      {
+        "line": 1,
+        "rule": "R08",
+        "severity": "MED",
+        "evidence": "file exports but is never imported anywhere",
+        "disposition": "KEEP-FIX-LATER"
+      }
+    ],
+    "src/lib/assessmentWizard.test.ts": [
+      {
+        "line": 116,
+        "rule": "R11",
+        "severity": "MED",
+        "evidence": "duplicated block (>40 lines) also at src/lib/bearingCalc.test.ts:108, src/lib/goodCatches.test.ts:110, src/lib/importBatch.test.ts:90, src/lib/multiTenantIsolation.test.ts:94, src/lib/notifications.test.ts:117, src/lib/reportsRouteIsolation.test.ts:99, src/lib/roles.test.ts:109, src/lib/routeCheckout.test.ts:113, src/lib/tenantInvites.test.ts:124",
+        "disposition": "KEEP-FIX-LATER"
+      },
+      {
+        "line": 117,
+        "rule": "R11",
+        "severity": "MED",
+        "evidence": "duplicated block (>40 lines) also at src/lib/bearingCalc.test.ts:109, src/lib/goodCatches.test.ts:111, src/lib/importBatch.test.ts:91, src/lib/multiTenantIsolation.test.ts:95, src/lib/notifications.test.ts:118, src/lib/reportsRouteIsolation.test.ts:100, src/lib/roles.test.ts:110, src/lib/routeCheckout.test.ts:114, src/lib/tenantInvites.test.ts:125",
+        "disposition": "KEEP-FIX-LATER"
+      },
+      {
+        "line": 322,
+        "rule": "R11",
+        "severity": "MED",
+        "evidence": "duplicated block (>40 lines) also at src/lib/goodCatches.test.ts:299",
+        "disposition": "KEEP-FIX-LATER"
+      }
+    ],
+    "src/lib/bearingCalc.test.ts": [
+      {
+        "line": 108,
+        "rule": "R11",
+        "severity": "MED",
+        "evidence": "duplicated block (>40 lines) also at src/lib/assessmentWizard.test.ts:116, src/lib/goodCatches.test.ts:110, src/lib/importBatch.test.ts:90, src/lib/multiTenantIsolation.test.ts:94, src/lib/notifications.test.ts:117, src/lib/reportsRouteIsolation.test.ts:99, src/lib/roles.test.ts:109, src/lib/routeCheckout.test.ts:113, src/lib/tenantInvites.test.ts:124",
+        "disposition": "KEEP-FIX-LATER"
+      },
+      {
+        "line": 109,
+        "rule": "R11",
+        "severity": "MED",
+        "evidence": "duplicated block (>40 lines) also at src/lib/assessmentWizard.test.ts:117, src/lib/goodCatches.test.ts:111, src/lib/importBatch.test.ts:91, src/lib/multiTenantIsolation.test.ts:95, src/lib/notifications.test.ts:118, src/lib/reportsRouteIsolation.test.ts:100, src/lib/roles.test.ts:110, src/lib/routeCheckout.test.ts:114, src/lib/tenantInvites.test.ts:125",
+        "disposition": "KEEP-FIX-LATER"
+      }
+    ],
+    "src/lib/goodCatches.test.ts": [
+      {
+        "line": 110,
+        "rule": "R11",
+        "severity": "MED",
+        "evidence": "duplicated block (>40 lines) also at src/lib/assessmentWizard.test.ts:116, src/lib/bearingCalc.test.ts:108, src/lib/importBatch.test.ts:90, src/lib/multiTenantIsolation.test.ts:94, src/lib/notifications.test.ts:117, src/lib/reportsRouteIsolation.test.ts:99, src/lib/roles.test.ts:109, src/lib/routeCheckout.test.ts:113, src/lib/tenantInvites.test.ts:124",
+        "disposition": "KEEP-FIX-LATER"
+      },
+      {
+        "line": 111,
+        "rule": "R11",
+        "severity": "MED",
+        "evidence": "duplicated block (>40 lines) also at src/lib/assessmentWizard.test.ts:117, src/lib/bearingCalc.test.ts:109, src/lib/importBatch.test.ts:91, src/lib/multiTenantIsolation.test.ts:95, src/lib/notifications.test.ts:118, src/lib/reportsRouteIsolation.test.ts:100, src/lib/roles.test.ts:110, src/lib/routeCheckout.test.ts:114, src/lib/tenantInvites.test.ts:125",
+        "disposition": "KEEP-FIX-LATER"
+      },
+      {
+        "line": 299,
+        "rule": "R11",
+        "severity": "MED",
+        "evidence": "duplicated block (>40 lines) also at src/lib/assessmentWizard.test.ts:322",
+        "disposition": "KEEP-FIX-LATER"
+      }
+    ],
+    "src/lib/importBatch.test.ts": [
+      {
+        "line": 90,
+        "rule": "R11",
+        "severity": "MED",
+        "evidence": "duplicated block (>40 lines) also at src/lib/assessmentWizard.test.ts:116, src/lib/bearingCalc.test.ts:108, src/lib/goodCatches.test.ts:110, src/lib/multiTenantIsolation.test.ts:94, src/lib/notifications.test.ts:117, src/lib/reportsRouteIsolation.test.ts:99, src/lib/roles.test.ts:109, src/lib/routeCheckout.test.ts:113, src/lib/tenantInvites.test.ts:124",
+        "disposition": "KEEP-FIX-LATER"
+      },
+      {
+        "line": 91,
+        "rule": "R11",
+        "severity": "MED",
+        "evidence": "duplicated block (>40 lines) also at src/lib/assessmentWizard.test.ts:117, src/lib/bearingCalc.test.ts:109, src/lib/goodCatches.test.ts:111, src/lib/multiTenantIsolation.test.ts:95, src/lib/notifications.test.ts:118, src/lib/reportsRouteIsolation.test.ts:100, src/lib/roles.test.ts:110, src/lib/routeCheckout.test.ts:114, src/lib/tenantInvites.test.ts:125",
+        "disposition": "KEEP-FIX-LATER"
+      }
+    ],
+    "src/lib/multiTenantIsolation.test.ts": [
+      {
+        "line": 94,
+        "rule": "R11",
+        "severity": "MED",
+        "evidence": "duplicated block (>40 lines) also at src/lib/assessmentWizard.test.ts:116, src/lib/bearingCalc.test.ts:108, src/lib/goodCatches.test.ts:110, src/lib/importBatch.test.ts:90, src/lib/notifications.test.ts:117, src/lib/reportsRouteIsolation.test.ts:99, src/lib/roles.test.ts:109, src/lib/routeCheckout.test.ts:113, src/lib/tenantInvites.test.ts:124",
+        "disposition": "KEEP-FIX-LATER"
+      },
+      {
+        "line": 95,
+        "rule": "R11",
+        "severity": "MED",
+        "evidence": "duplicated block (>40 lines) also at src/lib/assessmentWizard.test.ts:117, src/lib/bearingCalc.test.ts:109, src/lib/goodCatches.test.ts:111, src/lib/importBatch.test.ts:91, src/lib/notifications.test.ts:118, src/lib/reportsRouteIsolation.test.ts:100, src/lib/roles.test.ts:110, src/lib/routeCheckout.test.ts:114, src/lib/tenantInvites.test.ts:125",
+        "disposition": "KEEP-FIX-LATER"
+      }
+    ],
+    "src/lib/notifications.test.ts": [
+      {
+        "line": 117,
+        "rule": "R11",
+        "severity": "MED",
+        "evidence": "duplicated block (>40 lines) also at src/lib/assessmentWizard.test.ts:116, src/lib/bearingCalc.test.ts:108, src/lib/goodCatches.test.ts:110, src/lib/importBatch.test.ts:90, src/lib/multiTenantIsolation.test.ts:94, src/lib/reportsRouteIsolation.test.ts:99, src/lib/roles.test.ts:109, src/lib/routeCheckout.test.ts:113, src/lib/tenantInvites.test.ts:124",
+        "disposition": "KEEP-FIX-LATER"
+      },
+      {
+        "line": 118,
+        "rule": "R11",
+        "severity": "MED",
+        "evidence": "duplicated block (>40 lines) also at src/lib/assessmentWizard.test.ts:117, src/lib/bearingCalc.test.ts:109, src/lib/goodCatches.test.ts:111, src/lib/importBatch.test.ts:91, src/lib/multiTenantIsolation.test.ts:95, src/lib/reportsRouteIsolation.test.ts:100, src/lib/roles.test.ts:110, src/lib/routeCheckout.test.ts:114, src/lib/tenantInvites.test.ts:125",
+        "disposition": "KEEP-FIX-LATER"
+      },
+      {
+        "line": 333,
+        "rule": "R11",
+        "severity": "MED",
+        "evidence": "duplicated block (>40 lines) also at src/lib/tenantInvites.test.ts:336",
+        "disposition": "KEEP-FIX-LATER"
+      }
+    ],
+    "src/lib/reportsRouteIsolation.test.ts": [
+      {
+        "line": 99,
+        "rule": "R11",
+        "severity": "MED",
+        "evidence": "duplicated block (>40 lines) also at src/lib/assessmentWizard.test.ts:116, src/lib/bearingCalc.test.ts:108, src/lib/goodCatches.test.ts:110, src/lib/importBatch.test.ts:90, src/lib/multiTenantIsolation.test.ts:94, src/lib/notifications.test.ts:117, src/lib/roles.test.ts:109, src/lib/routeCheckout.test.ts:113, src/lib/tenantInvites.test.ts:124",
+        "disposition": "KEEP-FIX-LATER"
+      },
+      {
+        "line": 100,
+        "rule": "R11",
+        "severity": "MED",
+        "evidence": "duplicated block (>40 lines) also at src/lib/assessmentWizard.test.ts:117, src/lib/bearingCalc.test.ts:109, src/lib/goodCatches.test.ts:111, src/lib/importBatch.test.ts:91, src/lib/multiTenantIsolation.test.ts:95, src/lib/notifications.test.ts:118, src/lib/roles.test.ts:110, src/lib/routeCheckout.test.ts:114, src/lib/tenantInvites.test.ts:125",
+        "disposition": "KEEP-FIX-LATER"
+      }
+    ],
+    "src/lib/roles.test.ts": [
+      {
+        "line": 109,
+        "rule": "R11",
+        "severity": "MED",
+        "evidence": "duplicated block (>40 lines) also at src/lib/assessmentWizard.test.ts:116, src/lib/bearingCalc.test.ts:108, src/lib/goodCatches.test.ts:110, src/lib/importBatch.test.ts:90, src/lib/multiTenantIsolation.test.ts:94, src/lib/notifications.test.ts:117, src/lib/reportsRouteIsolation.test.ts:99, src/lib/routeCheckout.test.ts:113, src/lib/tenantInvites.test.ts:124",
+        "disposition": "KEEP-FIX-LATER"
+      },
+      {
+        "line": 110,
+        "rule": "R11",
+        "severity": "MED",
+        "evidence": "duplicated block (>40 lines) also at src/lib/assessmentWizard.test.ts:117, src/lib/bearingCalc.test.ts:109, src/lib/goodCatches.test.ts:111, src/lib/importBatch.test.ts:91, src/lib/multiTenantIsolation.test.ts:95, src/lib/notifications.test.ts:118, src/lib/reportsRouteIsolation.test.ts:100, src/lib/routeCheckout.test.ts:114, src/lib/tenantInvites.test.ts:125",
+        "disposition": "KEEP-FIX-LATER"
+      }
+    ],
+    "src/lib/routeCheckout.test.ts": [
+      {
+        "line": 113,
+        "rule": "R11",
+        "severity": "MED",
+        "evidence": "duplicated block (>40 lines) also at src/lib/assessmentWizard.test.ts:116, src/lib/bearingCalc.test.ts:108, src/lib/goodCatches.test.ts:110, src/lib/importBatch.test.ts:90, src/lib/multiTenantIsolation.test.ts:94, src/lib/notifications.test.ts:117, src/lib/reportsRouteIsolation.test.ts:99, src/lib/roles.test.ts:109, src/lib/tenantInvites.test.ts:124",
+        "disposition": "KEEP-FIX-LATER"
+      },
+      {
+        "line": 114,
+        "rule": "R11",
+        "severity": "MED",
+        "evidence": "duplicated block (>40 lines) also at src/lib/assessmentWizard.test.ts:117, src/lib/bearingCalc.test.ts:109, src/lib/goodCatches.test.ts:111, src/lib/importBatch.test.ts:91, src/lib/multiTenantIsolation.test.ts:95, src/lib/notifications.test.ts:118, src/lib/reportsRouteIsolation.test.ts:100, src/lib/roles.test.ts:110, src/lib/tenantInvites.test.ts:125",
+        "disposition": "KEEP-FIX-LATER"
+      }
+    ],
+    "src/lib/tenantInvites.test.ts": [
+      {
+        "line": 124,
+        "rule": "R11",
+        "severity": "MED",
+        "evidence": "duplicated block (>40 lines) also at src/lib/assessmentWizard.test.ts:116, src/lib/bearingCalc.test.ts:108, src/lib/goodCatches.test.ts:110, src/lib/importBatch.test.ts:90, src/lib/multiTenantIsolation.test.ts:94, src/lib/notifications.test.ts:117, src/lib/reportsRouteIsolation.test.ts:99, src/lib/roles.test.ts:109, src/lib/routeCheckout.test.ts:113",
+        "disposition": "KEEP-FIX-LATER"
+      },
+      {
+        "line": 125,
+        "rule": "R11",
+        "severity": "MED",
+        "evidence": "duplicated block (>40 lines) also at src/lib/assessmentWizard.test.ts:117, src/lib/bearingCalc.test.ts:109, src/lib/goodCatches.test.ts:111, src/lib/importBatch.test.ts:91, src/lib/multiTenantIsolation.test.ts:95, src/lib/notifications.test.ts:118, src/lib/reportsRouteIsolation.test.ts:100, src/lib/roles.test.ts:110, src/lib/routeCheckout.test.ts:114",
+        "disposition": "KEEP-FIX-LATER"
+      },
+      {
+        "line": 336,
+        "rule": "R11",
+        "severity": "MED",
+        "evidence": "duplicated block (>40 lines) also at src/lib/notifications.test.ts:333",
+        "disposition": "KEEP-FIX-LATER"
+      }
+    ],
+    "src/lib/maintenance/prescriptiveDictionary.ts": [
+      {
+        "line": 265,
+        "rule": "R11",
+        "severity": "MED",
+        "evidence": "duplicated block (>40 lines) also at src/lib/maintenance/prescriptiveDictionary.ts:288, src/lib/maintenance/prescriptiveDictionary.ts:311",
+        "disposition": "KEEP-FIX-LATER"
+      },
+      {
+        "line": 288,
+        "rule": "R11",
+        "severity": "MED",
+        "evidence": "duplicated block (>40 lines) also at src/lib/maintenance/prescriptiveDictionary.ts:265, src/lib/maintenance/prescriptiveDictionary.ts:311",
+        "disposition": "KEEP-FIX-LATER"
+      },
+      {
+        "line": 311,
+        "rule": "R11",
+        "severity": "MED",
+        "evidence": "duplicated block (>40 lines) also at src/lib/maintenance/prescriptiveDictionary.ts:265, src/lib/maintenance/prescriptiveDictionary.ts:288",
+        "disposition": "KEEP-FIX-LATER"
+      }
+    ],
+    "server.ts": [
+      {
+        "line": 3142,
+        "rule": "R11",
+        "severity": "MED",
+        "evidence": "duplicated block (>40 lines) also at server.ts:3161",
+        "disposition": "KEEP-FIX-LATER"
+      },
+      {
+        "line": 3161,
+        "rule": "R11",
+        "severity": "MED",
+        "evidence": "duplicated block (>40 lines) also at server.ts:3142",
+        "disposition": "KEEP-FIX-LATER"
+      },
+      {
+        "line": 15517,
+        "rule": "R11",
+        "severity": "MED",
+        "evidence": "duplicated block (>40 lines) also at server.ts:15627",
+        "disposition": "KEEP-FIX-LATER"
+      },
+      {
+        "line": 15627,
+        "rule": "R11",
+        "severity": "MED",
+        "evidence": "duplicated block (>40 lines) also at server.ts:15517",
+        "disposition": "KEEP-FIX-LATER"
+      },
+      {
+        "line": 15550,
+        "rule": "R11",
+        "severity": "MED",
+        "evidence": "duplicated block (>40 lines) also at server.ts:15659",
+        "disposition": "KEEP-FIX-LATER"
+      },
+      {
+        "line": 15659,
+        "rule": "R11",
+        "severity": "MED",
+        "evidence": "duplicated block (>40 lines) also at server.ts:15550",
+        "disposition": "KEEP-FIX-LATER"
+      },
+      {
+        "line": 19793,
+        "rule": "R11",
+        "severity": "MED",
+        "evidence": "duplicated block (>40 lines) also at server.ts:19803",
+        "disposition": "KEEP-FIX-LATER"
+      },
+      {
+        "line": 19803,
+        "rule": "R11",
+        "severity": "MED",
+        "evidence": "duplicated block (>40 lines) also at server.ts:19793",
+        "disposition": "KEEP-FIX-LATER"
+      }
+    ]
+  }
+}

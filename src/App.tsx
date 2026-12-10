@@ -135,7 +135,7 @@ export default function App() {
   const [user, setUser] = useState<UserSession | null>(() => {
     const stored = localStorage.getItem("motormedic_user_session");
     if (stored) {
-      try { return JSON.parse(stored); } catch (e) { return null; }
+      try { return JSON.parse(stored); } catch (e) { console.error("[App] localStorage session parse failed:", e); return null; }
     }
     return null;
   });

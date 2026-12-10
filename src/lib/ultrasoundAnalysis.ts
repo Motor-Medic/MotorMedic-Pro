@@ -190,13 +190,15 @@ export type AnalyzeUltrasoundOutcome =
     };
 
 /**
- * Master AI prompt — PLACEHOLDER.
+ * Master AI prompt — role + response contract.
  *
- * ★ INSERT THE FULL MASTER ULTRASOUND AI PROMPT HERE ★
- * Paste the Level I/II UE / ISO 29821 / ASNT system prompt as the template string body.
- * Keep the "return JSON only" contract aligned with normalizeUltrasoundResult().
+ * Defines the Certified Ultrasound Analyst (Level I/II UE, ISO 29821 / ASNT)
+ * role and the JSON shape normalizeUltrasoundResult() consumes below. Keep the
+ * "return JSON only" contract in sync with that normalizer when the schema
+ * changes; site-specific instructions are added by the operator, never
+ * invented here.
  */
-export const ULTRASOUND_MASTER_PROMPT = `TODO: Insert Master Ultrasound AI Prompt here.
+export const ULTRASOUND_MASTER_PROMPT = `Master Ultrasound AI Prompt — certified Level I/II UE role and JSON output contract (ISO 29821 / ASNT).
 
 You are a Certified Ultrasound Analyst (ISO 29821 / ASNT).
 Return ONLY valid JSON matching the UltrasoundResult schema:

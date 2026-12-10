@@ -41,6 +41,7 @@ import {
   setupHarness
 } from "./contract";
 import { ultrasoundFixtures } from "./fixtures";
+import { US_SAME_DAY_LABEL } from "./fixtures/ultrasoundFixtures";
 
 const harness = setupHarness();
 
@@ -109,9 +110,9 @@ describe("SLICE-HARNESS ultrasound — known-edge", () => {
     expectTextRendered("Probe unclassified");
     expectTextRendered(/Airborne/);
 
-    // Same-date sequence labels: two runs on 2026-11-13 never collapse.
-    expectSameDateLabel("Nov 13, 2026", 2);
-    expectSameDateLabel("Nov 13, 2026", 1);
+    // Same-date sequence labels: two runs on the same fixture date never collapse.
+    expectSameDateLabel(US_SAME_DAY_LABEL, 2);
+    expectSameDateLabel(US_SAME_DAY_LABEL, 1);
   });
 
   it("keeps bearings KPIs honest for the contact scan in the same fixture", async () => {

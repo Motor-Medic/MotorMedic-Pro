@@ -13080,8 +13080,8 @@ app.post("/api/auth/terms-accepted", async (req, res) => {
   try {
     if (pool) {
       const updated = await pool.query(
-        "UPDATE users SET terms_accepted_at = NOW() WHERE id = $1 RETURNING terms_accepted_at",
-        [userId]
+        "UPDATE users SET terms_accepted_at = NOW() WHERE id = $1 AND company_id = $2 RETURNING terms_accepted_at",
+        [userId, req.auth.user.company_id]
       );
       return res.json(
         publicUserPayload({
@@ -13523,8 +13523,8 @@ app.put('/api/company/users/:userId/role', async (req, res) => {
     }
     if (pool) {
       const result = await pool.query(
-        "UPDATE users SET role = $1 WHERE id = $2 RETURNING id, username, email, role",
-        [role, userId]
+        "UPDATE users SET role = $1 WHERE id = $2 AND company_id = $3 RETURNING id, username, email, role",
+        [role, userId, req.auth.user.company_id]
       );
       if (result.rows.length === 0) {
         return res.status(404).json({ error: "User not found" });
@@ -13553,8 +13553,8 @@ app.delete('/api/company/users/:userId', async (req, res) => {
     }
     if (pool) {
       const result = await pool.query(
-        "DELETE FROM users WHERE id = $1 RETURNING id",
-        [userId]
+        "DELETE FROM users WHERE id = $1 AND company_id = $2 RETURNING id",
+        [userId, req.auth.user.company_id]
       );
       if (result.rows.length === 0) {
         return res.status(404).json({ error: "User not found" });
@@ -15137,31 +15137,31 @@ app.delete("/api/routes/:id", async (req, res) => {
         "DELETE FROM analysis_history WHERE measurement_point_id IN " +
         "(SELECT id FROM measurement_points WHERE collection_point_id IN " +
         "(SELECT id FROM collection_points WHERE component_id IN " +
-        "(SELECT id FROM components WHERE asset_id IN (SELECT id FROM assets WHERE route_id = $1))))",
-        [id]
+        "(SELECT id FROM components WHERE asset_id IN (SELECT id FROM assets WHERE route_id = $1 AND company_id = $2))))",
+        [id, tenantId]
       );
       // 2. Delete all measurement points under collection points of components of assets in this route.
       await pool.query(
         "DELETE FROM measurement_points WHERE collection_point_id IN " +
         "(SELECT id FROM collection_points WHERE component_id IN " +
-        "(SELECT id FROM components WHERE asset_id IN (SELECT id FROM assets WHERE route_id = $1)))",
-        [id]
+        "(SELECT id FROM components WHERE asset_id IN (SELECT id FROM assets WHERE route_id = $1 AND company_id = $2)))",
+        [id, tenantId]
       );
       // 3. Delete all collection points of components of assets in this route.
       await pool.query(
         "DELETE FROM collection_points WHERE component_id IN " +
-        "(SELECT id FROM components WHERE asset_id IN (SELECT id FROM assets WHERE route_id = $1))",
-        [id]
+        "(SELECT id FROM components WHERE asset_id IN (SELECT id FROM assets WHERE route_id = $1 AND company_id = $2))",
+        [id, tenantId]
       );
       // 4. Delete all components of assets in this route.
       await pool.query(
-        "DELETE FROM components WHERE asset_id IN (SELECT id FROM assets WHERE route_id = $1)",
-        [id]
+        "DELETE FROM components WHERE asset_id IN (SELECT id FROM assets WHERE route_id = $1 AND company_id = $2)",
+        [id, tenantId]
       );
       // 5. Delete all assets in this route.
       await pool.query(
-        "DELETE FROM assets WHERE route_id = $1",
-        [id]
+        "DELETE FROM assets WHERE route_id = $1 AND company_id = $2",
+        [id, tenantId]
       );
       // 6. Delete the route itself.
       const result = await pool.query("DELETE FROM routes WHERE id = $1 RETURNING *", [id]);
@@ -16767,7 +16767,7 @@ app.delete(["/api/assets/:id", "/api/equipment/:id", "/api/equipments/:id"], asy
       // 4. Delete all components where asset_id matches the asset id
       await pool.query("DELETE FROM components WHERE asset_id = $1", [id]);
       // 5. Delete the asset itself
-      const result = await pool.query("DELETE FROM assets WHERE id = $1 RETURNING *", [id]);
+      const result = await pool.query("DELETE FROM assets WHERE id = $1 AND company_id = $2 RETURNING *", [id, tenantId]);
       if (result.rows.length === 0) return res.status(404).json({ error: "Equipment not found" });
       return res.json({ message: "Equipment deleted successfully", deleted: result.rows[0] });
     } else {

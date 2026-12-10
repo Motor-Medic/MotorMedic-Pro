@@ -15,10 +15,32 @@ import type { TechFixtures } from "../contract";
 import { DB_POWER_MEAN_NOTE } from "../../../lib/ultrasound/logUnits";
 import { US_DDB_SOURCE } from "../../../lib/maintenance/prescriptiveDictionary";
 
-const TS_MONDAY = "2026-11-09T09:00:00.000Z";
-const TS_TUESDAY = "2026-11-10T09:00:00.000Z";
-const TS_SAME_DAY_EARLY = "2026-11-13T12:00:00.000Z";
-const TS_SAME_DAY_LATE = "2026-11-13T14:00:00.000Z";
+// Anchor fixture timestamps to local noon N days ago so the rolling 30D trend
+// window (TrendAnalyzer default `timeRange="30D"` at TrendAnalyzer.tsx:2730,
+// applied to ueLeakAnalyses via windowTrendByTimeRange at 5332) always
+// contains them and same-day rows never cross a calendar boundary. Fixed
+// absolute dates here were a date-rollover time bomb once the wall clock
+// advanced past the pinned month.
+const DAY_MS = 24 * 60 * 60 * 1000;
+const localNoonAnchorMs = (() => {
+  const d = new Date();
+  d.setHours(12, 0, 0, 0);
+  return d.getTime();
+})();
+const fixtureDate = (daysAgo: number, hoursAfterNoon = 0): Date =>
+  new Date(localNoonAnchorMs - daysAgo * DAY_MS + hoursAfterNoon * 60 * 60 * 1000);
+
+const TS_MONDAY = fixtureDate(20).toISOString();
+const TS_TUESDAY = fixtureDate(19).toISOString();
+const TS_SAME_DAY_EARLY = fixtureDate(5, 0).toISOString();
+const TS_SAME_DAY_LATE = fixtureDate(5, 2).toISOString();
+
+/** Rendered same-date label (matches TrendAnalyzer en-US short+year label). */
+export const US_SAME_DAY_LABEL = fixtureDate(5).toLocaleDateString("en-US", {
+  month: "short",
+  day: "numeric",
+  year: "numeric"
+});
 
 type Row = Record<string, unknown>;
 
