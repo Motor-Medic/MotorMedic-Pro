@@ -654,16 +654,10 @@ export function plantHealthComposite(data: DashboardPayload | null): PlantHealth
       sum += Math.max(0, Math.min(100, 100 - v));
       count += 1;
     } else {
-      // Score-derived fallback: use the fleet zone distribution for this tech.
-      // Labeled default score; never presented as measured.
-      const zones = zoneDistributionByMeasured(data, tech, "All");
-      if (zones) {
-        // No measured reading → score-derived (default score).
-        count += 1;
-        // Contribute a neutral mid value derived from stored health zones when available.
-        const fleet = data?.fleetAggregates?.avgHealthIndex;
-        if (fleet != null) { sum += fleet; count += 1; }
-      }
+      // Score-derived fallback: use the fleet health index as the default-score
+      // contribution for this tech. Labeled default score; never presented as measured.
+      const fleet = data?.fleetAggregates?.avgHealthIndex;
+      if (fleet != null) { sum += fleet; count += 1; }
     }
   }
   const measured = measuredTechCount > 0;

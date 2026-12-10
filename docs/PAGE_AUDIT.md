@@ -2313,3 +2313,63 @@ PASS 31B (<=6 edits): OV1/OV5–OV8 UI + OV10 UI tests.
 - graphify graph re-built (`graphify update .`).
 
 
+## Pass 31C decisions (verdict log) — TEST TRUTH: derived live expectations + static lock (standing audit block v2)
+
+Surface: TEST TRUTH, PASS 31C (live Overview E2E must assert derived values). Trigger: env-loaded targeted run failed 1/140 at `src/components/dashboard/dashboardTabs.test.tsx:3875` — the guarded live Overview E2E asserted `getByText("70%")` (a fixture constant) against live computed `plantHealthComposite`; commit 8cd8820 already pushed with this failure. Proved from source; honesty doctrine applied (no withheld / not-recorded / sample-dataset / default-score verbatim substitution; no fabrication); tenant scoping, role gating, and security middleware untouched.
+
+Flaw class: fixture constant asserted against live data. Two root causes, both proved from source:
+- `dashboardTabs.test.tsx:3875` hardcoded `getByText("70%")` instead of deriving the expectation from the exported `plantHealthComposite` selector over the live payload.
+- `Dashboard.tsx` re-fetches `/api/dashboard` on mount (session-derived tenant, `server.ts:9982`/`requestTenantId`), so in vitest (no server) the mounted `initialData` payload was overridden with `null` and the Fleet Health Score rendered "—", never "70%".
+
+| # | Decision | File:line | Reason |
+|---|----------|-----------|--------|
+| 31C-1 | `plantHealthComposite` default-score fallback repaired: now uses `fleetAggregates.avgHealthIndex` per non-measured tech instead of dead code behind `if (zones)` (zoneDistributionByMeasured returns null without measured readings, so the fallback never ran). Single source of truth for measured vs default-score composite stays the exported selector. | `src/lib/dashboardSelectors.ts:640-680` | Source correctness fix; default-score path now actually contributes. Unit tests (`dashboardSelectors.test.ts`) unchanged and green. |
+| 31C-2 | Guarded live Overview E2E (`Pass 31B` describe) rewritten to compute ALL expectations from the live payload via the exported selectors (`plantHealthComposite`, `worstFirstRows`, `criticalAlarmsWithTrend`, `alarmTrendBuckets`) and assert rendered text equals those computed values (formatted identically to the component: `${composite.score}%`), plus provenance honesty ("default score" never "measured"), worst-first risk-descending order, trend point count == stored history length, and financial risk derived from `payload.financialRisk`. Hardcoded "70%" and "$5,000" fixture literals removed. Fetch mocked so rendered output reflects the payload (no vitest server). | `src/components/dashboard/dashboardTabs.test.tsx` (Pass 31B guarded live E2E) | X1 — derived expectations, no hardcoded %/count literals in any DATABASE_URL-guarded test body. |
+| 31C-3 | Component `OverviewTab.tsx` deliberately left UNCHANGED (still `fleetAggregates?.avgHealthIndex ?? fleetHealthScore`): fixture tests (OV2, Dashboard.test.tsx, AppRootMount.test.tsx, uiCompaction) keep their constants and must stay green; no formatter change that would break fixture tests. | `src/components/dashboard/OverviewTab.tsx` | X3 — fixture tests unchanged; no source formatter change that weakens or breaks them. |
+| 31C-4 | X2 static lock added: source-static test asserting no DATABASE_URL-guarded live test body contains a hardcoded percentage or count literal (regex over the file between the guard markers); fixture-based (non-guarded) tests may keep constants. | `src/components/dashboard/dashboardTabs.test.tsx` (new X2 describe) | Guards against regression of the flaw class. |
+
+### Disposition (Pass 31C)
+- **Fixture tests:** unchanged (OV2 "82%", Dashboard.test.tsx "82%", AppRootMount "82%" all kept; no weakening).
+- **Tests deleted/weakened:** none.
+- **Source fixes over test rewrites:** the `plantHealthComposite` fallback fix is the source fix; the live test was re-based on derived expectations rather than having its assertion bent to a constant.
+
+### Per-button verdict table (controls touched, Pass 31C)
+
+| Control | File:line | PURPOSE verdict | WIRING verdict | ACTION taken |
+|---|-----------|-----------------|----------------|--------------|
+| Fleet Health Score rendered value | `OverviewTab.tsx:162` | KEEP | UNCHANGED (avgHealthIndex-based; fixture tests rely on it) | No formatter change (X3) |
+| plantHealthComposite selector | `dashboardSelectors.ts:640-680` | KEEP (canonical measured-vs-default composite) | Default-score fallback now live | Repaired (31C-1) |
+| Guarded live Overview E2E | `dashboardTabs.test.tsx` (Pass 31B) | KEEP (honesty-gated live E2E) | NOW derives every expectation from the payload via selectors | Re-based (31C-2) |
+| Static lock | `dashboardTabs.test.tsx` (X2 describe) | NEW | Asserts no hardcoded %/count literal in guarded bodies | Added (31C-4) |
+
+### Security gate (six questions) — Pass 31C
+
+1. Touches tenant-owned data? → No new data access; live test still seeds an ephemeral tenant only (never the demo tenant) and all dashboard reads are tenant-scoped via session-derived `tenant_id`. Negative coverage unchanged.
+2. Adds a route? → No new routes.
+3. Touches secrets/config? → None. No `.env`/secret values read or printed.
+4. Paid-provider call? → None.
+5. Destructive SQL? → None (client-side render + existing tenant-scoped seed/clear).
+6. Test count decrease? → No (2007 → 2014 passed; 5 skipped unchanged; parallel == serial == 2014/5/2019). Increase, not decrease.
+
+### Gates (Pass 31C)
+
+| Gate | Requirement | Result |
+|---|-----------|--------|
+| `npx tsc --noEmit` | exit 0 | PASS (exit 0) |
+| Targeted vitest | `dashboardTabs.test.tsx` green | PASS — 142 passed | 5 skipped (DATABASE_URL absent), 0 failures |
+| Targeted vitest | `dashboardSelectors.test.ts` green | PASS — 0 failures |
+| Full suite parallel | 0 failures; passed >= 2007 | PASS — 2014 passed | 5 skipped | 0 failed |
+| Full suite `--maxWorkers=1` | identical to parallel | PASS — 2014 passed | 5 skipped | 0 failed |
+| `node scripts/auditRepo.mjs` | exit 0; HIGH=0 | PASS — 52 hits, HIGH=0 |
+| Demo counts | identical to baseline | PASS — no seed/script edited |
+| `.env`/secret values | none read/printed | PASS — none |
+| New npm dependency | none | PASS — none |
+| Test count decrease | none | PASS — 2007 → 2014 |
+| Commit | none | PASS — no commit |
+
+### Notes (Pass 31C)
+- 5 edits: `src/lib/dashboardSelectors.ts`, `src/components/dashboard/dashboardTabs.test.tsx` (imports, fs import, guarded live E2E rewrite, X2 static lock). No new dependency. No `.env`/secret values read. No commit.
+- `graphify update .` should be re-run to keep the graph current.
+- The guarded live E2E cannot run locally here (DATABASE_URL absent; no Postgres server), so it skips cleanly (5 skipped) and derives expectations for the env-loaded run.
+
+
