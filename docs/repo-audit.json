@@ -1,6 +1,6 @@
 {
-  "generatedAt": "2026-12-10T22:15:49.128Z",
-  "totalHits": 52,
+  "generatedAt": "2026-12-11T13:32:10.004Z",
+  "totalHits": 55,
   "highCount": 0,
   "rules": [
     {
@@ -12,7 +12,7 @@
     {
       "rule": "R08",
       "HIGH": 0,
-      "MED": 17,
+      "MED": 20,
       "LOW": 0
     }
   ],
@@ -45,6 +45,33 @@
       }
     ],
     "src/components/AnalysisReport.tsx": [
+      {
+        "line": 1,
+        "rule": "R08",
+        "severity": "MED",
+        "evidence": "file exports but is never imported anywhere",
+        "disposition": "KEEP-FIX-LATER"
+      }
+    ],
+    "src/components/dashboard/VibrationFilterBar.tsx": [
+      {
+        "line": 1,
+        "rule": "R08",
+        "severity": "MED",
+        "evidence": "file exports but is never imported anywhere",
+        "disposition": "KEEP-FIX-LATER"
+      }
+    ],
+    "src/components/dashboard/VibrationKpiCards.tsx": [
+      {
+        "line": 1,
+        "rule": "R08",
+        "severity": "MED",
+        "evidence": "file exports but is never imported anywhere",
+        "disposition": "KEEP-FIX-LATER"
+      }
+    ],
+    "src/components/dashboard/VibrationTriageTable.tsx": [
       {
         "line": 1,
         "rule": "R08",
@@ -397,45 +424,45 @@
         "disposition": "KEEP-FIX-LATER"
       },
       {
-        "line": 15773,
+        "line": 15783,
         "rule": "R11",
         "severity": "MED",
-        "evidence": "duplicated block (>40 lines) also at server.ts:15883",
+        "evidence": "duplicated block (>40 lines) also at server.ts:15893",
         "disposition": "KEEP-FIX-LATER"
       },
       {
-        "line": 15883,
+        "line": 15893,
         "rule": "R11",
         "severity": "MED",
-        "evidence": "duplicated block (>40 lines) also at server.ts:15773",
+        "evidence": "duplicated block (>40 lines) also at server.ts:15783",
         "disposition": "KEEP-FIX-LATER"
       },
       {
-        "line": 15806,
+        "line": 15816,
         "rule": "R11",
         "severity": "MED",
-        "evidence": "duplicated block (>40 lines) also at server.ts:15915",
+        "evidence": "duplicated block (>40 lines) also at server.ts:15925",
         "disposition": "KEEP-FIX-LATER"
       },
       {
-        "line": 15915,
+        "line": 15925,
         "rule": "R11",
         "severity": "MED",
-        "evidence": "duplicated block (>40 lines) also at server.ts:15806",
-        "disposition": "KEEP-FIX-LATER"
-      },
-      {
-        "line": 20049,
-        "rule": "R11",
-        "severity": "MED",
-        "evidence": "duplicated block (>40 lines) also at server.ts:20059",
+        "evidence": "duplicated block (>40 lines) also at server.ts:15816",
         "disposition": "KEEP-FIX-LATER"
       },
       {
         "line": 20059,
         "rule": "R11",
         "severity": "MED",
-        "evidence": "duplicated block (>40 lines) also at server.ts:20049",
+        "evidence": "duplicated block (>40 lines) also at server.ts:20069",
+        "disposition": "KEEP-FIX-LATER"
+      },
+      {
+        "line": 20069,
+        "rule": "R11",
+        "severity": "MED",
+        "evidence": "duplicated block (>40 lines) also at server.ts:20059",
         "disposition": "KEEP-FIX-LATER"
       }
     ]

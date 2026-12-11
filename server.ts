@@ -10942,7 +10942,8 @@ app.get("/api/dashboard", async (req, res) => {
                         ? new Date(p.sensor.lastReadingAt).toISOString()
                         : null,
                     acknowledged:
-                      typeof p.sensor.acknowledged === "boolean" ? p.sensor.acknowledged : null
+                      typeof p.sensor.acknowledged === "boolean" ? p.sensor.acknowledged : null,
+                    sampleRateHz: num(p.sensor.sampleRateHz)
                   }
                 : null,
             runs,
@@ -10969,6 +10970,15 @@ app.get("/api/dashboard", async (req, res) => {
                         ftf: num(p.kinematics.orders.ftf)
                       }
                     : null
+                }
+              : null,
+            maintenance: p.maintenance && typeof p.maintenance === "object"
+              ? {
+                  lastInspection:
+                    p.maintenance.lastInspection != null
+                      ? new Date(p.maintenance.lastInspection).toISOString()
+                      : null,
+                  openWorkOrders: num(p.maintenance.openWorkOrders)
                 }
               : null
           });

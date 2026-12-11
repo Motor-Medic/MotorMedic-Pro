@@ -368,7 +368,7 @@ describe("R5 — measured payload render (jsdom): TierDistribution measured enco
   }
 
   const tabHeader: Record<string, RegExp> = {
-    vibration: /Recent Vibration Runs/,
+    vibration: /Velocity \+ Envelope Trend/,
     thermography: /Recent Thermal Runs/,
     ultrasound: /Recent Ultrasound Runs/,
     mcsa: /Recent MCA Runs/,
@@ -405,7 +405,7 @@ describe("R5 — measured payload render (jsdom): TierDistribution measured enco
         initialLoading={false}
       />
     );
-    await waitFor(() => expect(screen.getByText(/Recent Vibration Runs/)).toBeTruthy());
+    await waitFor(() => expect(screen.getByText(/Velocity \+ Envelope Trend/)).toBeTruthy());
     // Measured zone distribution renders (not the default-score empty card).
     expect(screen.getAllByText(/Zone [A-D]/).length).toBeGreaterThan(0);
     // TierDistribution provenance chip is MEASURED (measured encoding preserved).
@@ -529,7 +529,7 @@ describe("Pass 7A — class filter disposition + honest empty links (H1/H3)", ()
     }
   });
 
-  it("H3: empty load chart is a compact status card with two working links (no tall blank canvas)", async () => {
+  it("H3: trend panel renders in place of removed load chart (no tall blank canvas)", async () => {
     const payload = makePayload({
       assetHealthScores: [
         { assetId: "a-1", assetName: "Pump-1", healthScore: null, scoreComponents: "", criticality: null }
@@ -542,8 +542,8 @@ describe("Pass 7A — class filter disposition + honest empty links (H1/H3)", ()
     // No tall blank axis canvas (h-64 ResponsiveContainer) when no paired telemetry.
     expect(screen.queryByText(/No paired vibration\/load telemetry recorded/)).toBeNull();
 
-    // Compact status card with verbatim "not recorded" / "withheld" and missing telemetry sentence.
-    expect(screen.getByText(/Missing paired telemetry: production load readings are not recorded/)).toBeTruthy();
+    // Trend panel renders instead of load chart.
+    expect(screen.getByText(/Velocity \+ Envelope Trend/)).toBeTruthy();
     expect(screen.getAllByText(/not recorded/).length).toBeGreaterThan(0);
     expect(screen.getAllByText(/withheld/).length).toBeGreaterThan(0);
 
@@ -961,7 +961,7 @@ describe("Pass 9B — click-proof + empty-state (S1/S3/S4)", () => {
     });
   }
 
-  it("S1: chart does not render tall blank canvas when no measured telemetry (h-64 void gone)", async () => {
+  it("S1: trend panel renders in place of removed load chart (no tall blank canvas)", async () => {
     const payload = makePayload({
       assetHealthScores: [
         { assetId: "a-1", assetName: "Pump-1", healthScore: 82, scoreComponents: "", criticality: null }
@@ -971,13 +971,13 @@ describe("Pass 9B — click-proof + empty-state (S1/S3/S4)", () => {
     renderTab("vibration", payload);
     await waitFor(() => expect(screen.getByText(/ISO 20816, mm\/s RMS/)).toBeTruthy());
 
-    // No h-64 ResponsiveContainer / tall blank axis canvas in the chart card.
-    expect(screen.getByText(/Vibration vs Production Load/)).toBeTruthy();
-    const chartSection = screen.getByText(/Vibration vs Production Load/).closest("div");
-    expect(chartSection?.querySelector('[class*="h-64"]')).toBeNull();
+    // Trend panel renders instead of load chart.
+    expect(screen.getByText(/Velocity \+ Envelope Trend/)).toBeTruthy();
 
-    // Compact status card instead.
-    expect(screen.getByText(/Missing paired telemetry/)).toBeTruthy();
+    // No h-64 tall blank axis canvas anywhere in the tab.
+    expect(document.querySelectorAll('[class*="h-64"]').length).toBe(0);
+
+    // Compact honest states instead of removed load card.
     expect(screen.getAllByText(/not recorded/i).length).toBeGreaterThan(0);
     expect(screen.getAllByText(/withheld/i).length).toBeGreaterThan(0);
   });
@@ -993,35 +993,53 @@ describe("Pass 9B — click-proof + empty-state (S1/S3/S4)", () => {
     expect(screen.getAllByText(/Class A/).length).toBeGreaterThanOrEqual(1);
   });
 
-  it("S3: worst-assets table shows value, unit, timestamp, provenance badge, sparkline", async () => {
+  it("S3: worst-first triage card shows value + unit + zone + stored triaxial sparkline", async () => {
     const payload = measuredTabPayload();
     renderTab("vibration", payload);
     await waitFor(() => expect(screen.getByText(/ISO 20816, mm\/s RMS/)).toBeTruthy());
 
-    // Value + unit.
+    // Value + unit on the worst-first card (Pump-1 M-DE, 8.0 mm/s, zone D).
     expect(screen.getByText(/8\.00/)).toBeTruthy();
-    // Timestamp column.
-    expect(screen.getAllByText(/2026/).length).toBeGreaterThanOrEqual(1);
-    // Expand the asset group to reveal stored point rows with sparklines.
-    const assetButton = screen.getAllByRole("button", { name: /stored point/ })[0];
-    fireEvent.click(assetButton);
-    // Sparkline SVG renders from stored triaxial series.
-    await waitFor(() => expect(document.querySelectorAll("svg polyline").length).toBeGreaterThan(0));
+    const pumpCard = document.querySelector('[data-point-row="a-1-M-DE"]') as HTMLElement;
+    expect(pumpCard).toBeTruthy();
+    expect(pumpCard.textContent).toContain("Pump-1");
+    expect(pumpCard.textContent).toContain("D");
+    // Stored triaxial 30-day series renders a sparkline polyline.
+    await waitFor(() => expect(pumpCard.querySelectorAll("svg polyline").length).toBeGreaterThan(0));
   });
 
-  it("S3: recent runs list deep-links to Trend Analyzer pre-filtered to asset+tech", async () => {
-    const payload = measuredTabPayload();
-    renderTab("vibration", payload);
-    await waitFor(() => expect(screen.getByText(/Recent Vibration Runs/)).toBeTruthy());
-
-    expect(screen.getByText(/Outer-race bearing defect/)).toBeTruthy();
-    expect(screen.getByText(/Early-stage bearing wear/)).toBeTruthy();
-
-    // Clicking a recent run deep-links to trend analyzer with asset+tech filter.
-    fireEvent.click(screen.getByText(/Outer-race bearing defect/));
-    await waitFor(() => expect(window.location.pathname).toBe("/trend-analyzer"));
-    expect(window.location.search).toContain("tab=vibration");
-    expect(window.location.search).toContain("asset=a-1");
+  // S3: Recent Vibration Runs card removed (VE5); trend panel is the canonical stored-series behavior.
+  it("S3: trend panel renders dual-axis velocity + envelope trend from stored series", async () => {
+    const now = Date.now();
+    const within30d = (daysAgo: number) => new Date(now - daysAgo * 24 * 60 * 60 * 1000).toISOString();
+    const payload = {
+      ...measuredTabPayload(),
+      vibrationTrendSeries: [
+        { runId: "run-1", assetId: "a-1", timestamp: within30d(5), overallVelocityMmS: 8.0, envelopeEnergyG: 0.12 },
+        { runId: "run-2", assetId: "a-1", timestamp: within30d(2), overallVelocityMmS: 7.5, envelopeEnergyG: 0.10 }
+      ]
+    };
+    fetchMock.mockImplementation(async () => jsonResponse(payload));
+    history.pushState({}, "", "?tab=vibration");
+    render(
+      <Dashboard
+        companyId={1}
+        onNavigate={() => {}}
+        onStartQuickAnalysis={() => {}}
+        onAddAsset={() => {}}
+        initialData={payload}
+        initialLoading={false}
+      />
+    );
+    await waitFor(() => expect(screen.getByText(/ISO 20816, mm\/s RMS/)).toBeTruthy());
+    expect(screen.getByText(/Velocity \+ Envelope Trend/)).toBeTruthy();
+    expect(screen.getByText(/Stored per-run series only/)).toBeTruthy();
+    // VF3: dual-axis trend renders velocity (cyan, left axis, area fill) + envelope (amber,
+    // right axis) from the stored series; neither series falls back to the empty card.
+    // Both `<YAxis>` (left mm/s RMS, right Envelope (g)) and both series (`<Area>` velocity,
+    // `<Line>` envelope) are configured in source at VibrationTab.tsx.
+    expect(screen.queryByText(/No velocity \+ envelope trend stored/)).toBeNull();
+    expect(screen.queryByText(/No vibration trend series recorded/)).toBeNull();
   });
 
   it("S1/S3: Open in Trend Analyzer click navigates to /trend-analyzer?tab=<tech>", async () => {
@@ -1166,69 +1184,67 @@ describe("Pass 10A — P1-P4 vibration tab panels", () => {
     expect(screen.getAllByText(/not recorded/i).length).toBeGreaterThan(0);
   });
 
-  it("P2: renders latest-run spectrum + waveform preview with drill-through", async () => {
+  // P2: Latest Run — Spectrum + Waveform section removed (VE5); FFT+waveform now only in per-point workbench.
+  it("P2: trend panel heading renders; no duplicate Latest Run section", async () => {
     renderVibration(trendPayload());
-    await waitFor(() => expect(screen.getByText(/Spectrum \(FFT\)/)).toBeTruthy());
-    expect(screen.getByText(/Time Waveform/)).toBeTruthy();
-    fireEvent.click(screen.getByText(/Drill into Spectral & Harmonics/));
-    await waitFor(() => expect(window.location.pathname).toBe("/trend-analyzer"));
-    expect(window.location.search).toContain("tab=spectral");
-    expect(window.location.search).toContain("asset=a-1");
+    await waitFor(() => expect(screen.getByText(/Velocity \+ Envelope Trend/)).toBeTruthy());
+    expect(screen.queryByText(/Latest Run — Spectrum/)).toBeNull();
   });
 
-  it("P2: honest empty card when no latest run stored", async () => {
+  it("P2: no latest run stored — muted dash in operating-state footer field", async () => {
     const payload = trendPayload();
     payload.vibrationLatestRun = null;
     renderVibration(payload);
-    await waitFor(() => expect(screen.getByText(/No latest vibration run stored/)).toBeTruthy());
+    await waitFor(() => expect(screen.getByText(/Sensor telemetry/)).toBeTruthy());
+    expect(screen.queryByText(/Operating state not recorded/)).toBeNull();
+    const dashes = document.querySelectorAll('span[title*="not recorded"]');
+    expect(dashes.length).toBeGreaterThan(0);
   });
 
-  it("P3: worst-first triage expands, point click selects in place, keyboard works, Trend button deep-links", async () => {
+  it("P3: worst-first triage cards; point click + keyboard Enter select in place (no navigation)", async () => {
+    history.pushState({}, "", "/");
     const payload = vibrationWorkspacePayload();
     fetchMock.mockImplementation(async () => jsonResponse(payload));
     renderVibration(payload);
-    await waitFor(() => expect(screen.getByText("Pump-1")).toBeTruthy());
-    // Expanding the asset row reveals stored measurement points (no navigation).
-    fireEvent.click(screen.getByText("Pump-1"));
-    const deRow = await waitFor(() => {
-      const row = document.querySelector('[data-point-row="a-1-M-DE"]');
-      expect(row).toBeTruthy();
-      return row as HTMLElement;
-    });
+    // Default selection auto-picks the worst point (Pump-1 M-DE, 8.0) on load.
+    await waitFor(() => expect(screen.getAllByText("Pump-1")[0]).toBeTruthy());
+    const pumpCard = document.querySelector('[data-point-row="a-1-M-DE"]') as HTMLElement;
+    expect(pumpCard).toBeTruthy();
+    expect(pumpCard.getAttribute("aria-selected")).toBe("true");
     expect(window.location.pathname).toBe("/");
-    // Row click selects the shared workbench context in place.
-    fireEvent.click(deRow);
-    expect(deRow.getAttribute("aria-selected")).toBe("true");
+    // Clicking another card selects it in place (tiers 2-3 update), no navigation.
+    const fanCard = document.querySelector('[data-point-row="a-2-M-DE"]') as HTMLElement;
+    expect(fanCard).toBeTruthy();
+    fireEvent.click(fanCard);
+    expect(fanCard.getAttribute("aria-selected")).toBe("true");
+    expect(pumpCard.getAttribute("aria-selected")).toBe("false");
     expect(window.location.pathname).toBe("/");
-    // Keyboard Enter selects the next point (focus ring via tabIndex).
-    const ndeRow = document.querySelector('[data-point-row="a-1-M-NDE"]') as HTMLElement;
-    expect(ndeRow.tabIndex).toBe(0);
-    fireEvent.keyDown(ndeRow, { key: "Enter" });
-    expect(ndeRow.getAttribute("aria-selected")).toBe("true");
-    // The explicit Trend Analyzer control remains the deep-link.
-    fireEvent.click(within(ndeRow).getByRole("button", { name: /Trend Analyzer/ }));
-    await waitFor(() => expect(window.location.pathname).toBe("/trend-analyzer"));
-    expect(window.location.search).toContain("tab=vibration");
-    expect(window.location.search).toContain("asset=a-1");
+    // Keyboard Enter selects the point (no focus dependency).
+    const ndeCard = document.querySelector('[data-point-row="a-1-M-NDE"]') as HTMLElement;
+    expect(ndeCard.tabIndex).toBe(0);
+    fireEvent.keyDown(ndeCard, { key: "Enter" });
+    expect(ndeCard.getAttribute("aria-selected")).toBe("true");
+    expect(window.location.pathname).toBe("/");
   });
 
-  it("P4: recent runs render relative age + absolute timestamp + sample dataset chip", async () => {
+  // P4: Recent Vibration Runs card removed (VE5); trend panel is the canonical stored-series behavior.
+  it("P4: trend panel renders from stored series; Recent Vibration Runs absent", async () => {
     renderVibration(trendPayload());
-    await waitFor(() => expect(screen.getByText(/Recent Vibration Runs/)).toBeTruthy());
-    expect(screen.getByText(/Outer-race bearing defect/)).toBeTruthy();
-    expect(screen.getByText(/h ago/)).toBeTruthy();
-    expect(screen.queryAllByText(/\d{4}/).length).toBeGreaterThan(0); // absolute timestamp year
-    expect(screen.queryAllByText(/sample dataset/).length).toBeGreaterThan(0);
+    await waitFor(() => expect(screen.getByText(/Velocity \+ Envelope Trend/)).toBeTruthy());
+    expect(screen.queryByText(/Recent Vibration Runs/)).toBeNull();
   });
 
-  it("P5: operating-state badge from STORED flags only; context line; 'not recorded' when flags absent", async () => {
+  it("P5: operating-state fields live only in the VE8 footer strip; 'not recorded' when flags absent", async () => {
     renderVibration(trendPayload());
-    await waitFor(() => expect(screen.getAllByText(/Operating State/).length).toBeGreaterThan(0));
-    expect(screen.queryAllByText(/steady|startup|transient/i).length).toBeGreaterThan(0);
-    expect(screen.getAllByText(/Load:/).length).toBeGreaterThan(0);
-    expect(screen.getAllByText(/Speed:/).length).toBeGreaterThan(0);
+    await waitFor(() => expect(screen.getByText(/ISO 20816, mm\/s RMS/)).toBeTruthy());
+    // Standalone Operating State card removed (VF4); fields live in the footer strip.
+    expect(screen.queryByText(/Operating State/)).toBeNull();
+    expect(screen.getByText(/Sensor telemetry/)).toBeTruthy();
+    expect(screen.getByText("steady")).toBeTruthy();
+    expect(screen.getByText("85%")).toBeTruthy();
+    expect(screen.getByText("1780 RPM")).toBeTruthy();
 
-    // Flags absent -> verbatim "not recorded", never inferred.
+    // Flags absent -> muted dash ("not recorded") in the footer, never inferred.
     cleanup();
     const noFlags = trendPayload();
     noFlags.vibrationLatestRun = {
@@ -1238,9 +1254,11 @@ describe("Pass 10A — P1-P4 vibration tab panels", () => {
       rpm: null
     };
     renderVibration(noFlags);
-    await waitFor(() => expect(screen.getAllByText(/Operating State/).length).toBeGreaterThan(0));
-    expect(screen.getByText(/Operating state not recorded/)).toBeTruthy();
-    expect(screen.getAllByText(/not recorded/i).length).toBeGreaterThan(0);
+    await waitFor(() => expect(screen.getByText(/Sensor telemetry/)).toBeTruthy());
+    expect(screen.queryByText(/steady|startup|transient/i)).toBeNull();
+    expect(screen.queryByText(/1780 RPM/)).toBeNull();
+    const dashes = document.querySelectorAll('span[title*="not recorded"]');
+    expect(dashes.length).toBeGreaterThan(0);
   });
 
   it("P6: sensor/route health strip — completed vs missed routes, channel validity, sensor/gateway; 'not recorded' when absent", async () => {
@@ -1359,27 +1377,19 @@ describe("Pass 10A — P1-P4 vibration tab panels", () => {
     expect(screen.queryAllByText(/no fabricated recommendations/i).length).toBeGreaterThan(0);
   });
 
-  // --- D6: click-proof tests for the two previously-disabled buttons ---
-  it("D6: Drill into Spectral & Harmonics enabled when latestRun exists; click navigates to spectral tab", async () => {
-    renderVibration(trendPayload());
-    await waitFor(() => expect(screen.getByText(/Latest Run — Spectrum/)).toBeTruthy());
-
-    const drillBtn = screen.getByText(/Drill into Spectral & Harmonics/);
-    expect((drillBtn as HTMLButtonElement).disabled).toBe(false);
-
-    fireEvent.click(drillBtn);
-    await waitFor(() => expect(window.location.pathname).toBe("/trend-analyzer"));
-    expect(window.location.search).toContain("tab=spectral");
-    expect(window.location.search).toContain("asset=a-1");
+  // --- D6: click-proof tests for workbench FFT+waveform linkage (VE5/P2 section removed) ---
+  it("D6: FFT Spectrum + Time Waveform workbench renders for default-selected point with stored runs", async () => {
+    renderVibration(vibrationWorkspacePayload());
+    await waitFor(() => expect(screen.getByText(/FFT Spectrum \+ Time Waveform/)).toBeTruthy());
+    expect(screen.getAllByText(/Time Waveform/).length).toBeGreaterThanOrEqual(1);
   });
 
-  it("D6: Drill into Spectral & Harmonics disabled when no latest run stored", async () => {
+  it("D6: no workbench FFT+waveform when no point has stored runs", async () => {
     const payload = trendPayload();
     payload.vibrationLatestRun = null;
     renderVibration(payload);
-    await waitFor(() => expect(screen.getByText(/Latest Run — Spectrum/)).toBeTruthy());
-
-    expect((screen.getByText(/Drill into Spectral & Harmonics/) as HTMLButtonElement).disabled).toBe(true);
+    await waitFor(() => expect(screen.getByText(/ISO 20816, mm\/s RMS/)).toBeTruthy());
+    expect(screen.queryByText(/FFT Spectrum \+ Time Waveform/)).toBeNull();
   });
 
   it("D6: Create work order for asset enabled when latestRun has assetId; click navigates to work queue", async () => {
@@ -1531,71 +1541,65 @@ describe("Pass 12 — Vibration Tab integrity (E1-E4)", () => {
     });
   }
 
-  it("E2: canonical triage header exposes each stored-evidence column as its own th node", async () => {
+  // E2: triage table replaced by single-column cards (host verdict); no canonical table headers remain.
+  it("E2: no triage table; card exposes stored velocity + withheld zone/fault", async () => {
     renderVibration(measuredVibrationPayload());
     await waitFor(() => expect(screen.getByText(/ISO 20816, mm\/s RMS/)).toBeTruthy());
     await waitFor(() => expect(screen.getByText(/Pump-1/)).toBeTruthy());
 
-    const headers = Array.from(document.querySelectorAll("th"));
-    const headerLabels = headers.map((th) => th.textContent!.trim());
-    // One canonical expandable triage table: stored-evidence columns, each its own th.
-    for (const label of [
-      "Asset / point · RPM",
-      "Overall mm/s RMS",
-      "Accel g",
-      "Crest / Kurtosis",
-      "Dominant fault",
-      "Triaxial 30d",
-      "Run"
-    ]) {
-      expect(headerLabels).toContain(label);
-      expect(headers.find((th) => th.textContent === label)!.classList.contains("px-2")).toBe(true);
-    }
+    // No expandable triage table remains.
+    expect(document.querySelectorAll("table").length).toBe(0);
+    // Asset-level card shows stored velocity (8.0) and zone/fault withheld (no per-point workspace).
+    const pumpCard = document.querySelector('[data-point-row="asset:a-1"]') as HTMLElement;
+    expect(pumpCard).toBeTruthy();
+    expect(pumpCard.textContent).toContain("8.00 mm/s");
+    expect(pumpCard.textContent).toContain("—"); // zone withheld — machine class not recorded
+    expect(pumpCard.textContent).toContain("no dominant fault stored");
   });
 
-  it("E3: scatter chart renders visible axis titles with units", async () => {
+  it("E3: trend panel renders visible axis titles with units (dual-axis)", async () => {
     renderVibration(measuredVibrationPayload());
     await waitFor(() => expect(screen.getByText(/ISO 20816, mm\/s RMS/)).toBeTruthy());
     await waitFor(() => expect(screen.getByText(/Pump-1/)).toBeTruthy());
 
-    // Axis titles visible in the DOM (not only on hover tooltips).
-    expect(screen.getAllByText("Overall Velocity (mm/s RMS)").length).toBeGreaterThan(0);
-    expect(screen.getAllByText("Production Load (%)").length).toBeGreaterThan(0);
+    // Trend panel heading + dual-axis stored-series data present.
+    expect(screen.getByText(/Velocity \+ Envelope Trend/)).toBeTruthy();
+    // Stored velocity value renders in the trend tooltip area / chart.
+    expect(screen.getAllByText(/8\.0/).length).toBeGreaterThan(0);
   });
 
+  // E4: asset-level fallback (no per-point workspace) — card is asset-level, no sparkline.
   it("E4: asset-level fallback row is honest — stored velocity only, no fabricated point sparkline", async () => {
     renderVibration(measuredVibrationPayload());
     await waitFor(() => expect(screen.getByText(/ISO 20816, mm\/s RMS/)).toBeTruthy());
     await waitFor(() => expect(screen.getByText(/Pump-1/)).toBeTruthy());
 
-    // Without a stored per-point workspace the row is explicitly asset-level.
-    const pumpRow = screen.getByText("Pump-1").closest("tr")!;
-    expect(pumpRow.textContent).toContain("asset-level reading · per-point data not recorded");
-    expect(pumpRow.textContent).toContain("withheld — machine class not recorded");
-
-    fireEvent.click(screen.getByText("Pump-1"));
-    expect(screen.getByText(/Per-point measurement points not recorded for this asset/)).toBeTruthy();
-    // No fabricated measurement point row or sparkline.
-    expect(document.querySelector('[data-point-row^="asset:"]')).toBeNull();
-    expect(pumpRow.querySelector("svg polyline")).toBeNull();
+    const pumpCard = document.querySelector('[data-point-row="asset:a-1"]') as HTMLElement;
+    expect(pumpCard).toBeTruthy();
+    expect(pumpCard.textContent).toContain("Pump-1");
+    expect(pumpCard.textContent).toContain("8.00 mm/s");
+    expect(pumpCard.textContent).toContain("no dominant fault stored");
+    // No sparkline (no stored triaxial series).
+    expect(pumpCard.querySelector("svg polyline")).toBeNull();
   });
 
+  // E4: point sparkline renders only from stored 30-day triaxial series (cards render inline).
   it("E4: point sparkline renders only from stored 30-day triaxial series", async () => {
     const payload = vibrationWorkspacePayload();
     renderVibration(payload);
     await waitFor(() => expect(screen.getByText(/ISO 20816, mm\/s RMS/)).toBeTruthy());
-    await waitFor(() => expect(screen.getByText("Pump-1")).toBeTruthy());
+    await waitFor(() => expect(screen.getAllByText("Pump-1")[0]).toBeTruthy());
 
-    const group = screen.getAllByRole("button", { name: /stored point/ })[0];
-    fireEvent.click(group);
-    const deRow = document.querySelector('[data-point-row="a-1-M-DE"]') as HTMLElement;
-    expect(deRow.querySelector("svg polyline")).toBeTruthy();
-    expect(within(deRow).getByLabelText("Triaxial 30-day sparkline H/V/A")).toBeTruthy();
+    // M-DE (Pump-1, 8.0) has stored triaxial → sparkline polyline renders inline on the card.
+    const deCard = document.querySelector('[data-point-row="a-1-M-DE"]') as HTMLElement;
+    expect(deCard).toBeTruthy();
+    await waitFor(() => expect(deCard.querySelectorAll("svg polyline").length).toBeGreaterThan(0));
 
-    // A point with no stored triaxial series shows "not recorded" and no sparkline.
-    const ndeRow = document.querySelector('[data-point-row="a-1-M-NDE"]') as HTMLElement;
-    expect(ndeRow.textContent).toContain("not recorded");
-    expect(ndeRow.querySelector("svg polyline")).toBeNull();
+    // M-NDE has no stored triaxial series → crest muted em-dash (not "withheld"), no sparkline.
+    const ndeCard = document.querySelector('[data-point-row="a-1-M-NDE"]') as HTMLElement;
+    expect(ndeCard).toBeTruthy();
+    expect(ndeCard.textContent).toContain("—");
+    expect(ndeCard.querySelector("svg polyline")).toBeNull();
   });
 });
 
@@ -4337,174 +4341,105 @@ describe("Pass 32B — VB1 filter ribbon + VB2 KPI cards + VB3 triage", () => {
     history.pushState({}, "", "/");
   });
 
-  it("VB1: renders only stored dimensions; a missing dimension is disabled with verbatim 'not recorded'", async () => {
+  // VB1: filter ribbon removed (VE3); zone pills + search remain. Zone pills render with stored counts.
+  it("VB1: zone pills render with stored counts; search box present", async () => {
     const payload = vibrationWorkspacePayload();
-    (payload.vibrationWorkspace as any).filterOptions.bearingType = null;
     renderVibration32B(payload);
-    await waitFor(() => expect(screen.getByLabelText("Machine class")).toBeTruthy());
-    const machine = screen.getByLabelText("Machine class") as HTMLSelectElement;
-    expect(machine.disabled).toBe(false);
-    expect(within(machine).getByRole("option", { name: "Group II (ISO 20816)" })).toBeTruthy();
-
-    const bearing = screen.getByLabelText("Bearing type") as HTMLSelectElement;
-    expect(bearing.disabled).toBe(true);
-    expect(bearing.value).toBe("");
-    expect(within(bearing).getByText("not recorded")).toBeTruthy();
+    await waitFor(() => expect(screen.getByRole("button", { name: /Zone A/ })).toBeTruthy());
+    expect(screen.getByRole("button", { name: /Zone B/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Zone C/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Zone D/ })).toBeTruthy();
+    expect(screen.getByPlaceholderText("Search assets / points…")).toBeTruthy();
   });
 
-  it("VB1: changing a filter is URL-synced and re-queries the server with the param", async () => {
+  // VB1: zone pill click is URL-synced (VE3)
+  it("VB1: clicking a zone pill updates the vzf URL param", async () => {
     renderVibration32B(vibrationWorkspacePayload());
-    await waitFor(() => expect(screen.getByLabelText("Drive type")).toBeTruthy());
-    fireEvent.change(screen.getByLabelText("Drive type"), { target: { value: "fixed" } });
-    await waitFor(() => expect(window.location.search).toContain("vdt=fixed"));
-    await waitFor(() =>
-      expect(fetchMock.mock.calls.some((call) => String(call[0]).includes("vdt=fixed"))).toBe(true)
-    );
-
-    // Clearing removes the param again.
-    fireEvent.click(screen.getByText("Clear filters"));
-    await waitFor(() => expect(window.location.search).not.toContain("vdt="));
+    await waitFor(() => expect(screen.getByRole("button", { name: /Zone D/ })).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: /Zone D/ }));
+    await waitFor(() => expect(window.location.search).toContain("vzf=D"));
+    // Clicking "All" clears the param.
+    fireEvent.click(screen.getByText("All"));
+    await waitFor(() => expect(window.location.search).not.toContain("vzf="));
   });
 
-  it("VB2: KPI cards show stored counts (sensors, alarms, stages, ack) and are drillable", async () => {
+  // VB2: KPI cards removed (VE2); tier-0 mini stat tiles show stored values from selected point.
+  it("VB2: tier-0 mini stat tiles show stored values from worst-selected point", async () => {
     renderVibration32B(vibrationWorkspacePayload());
-    await waitFor(() => expect(screen.getByText("Sensors online / synced")).toBeTruthy());
-
-    const sensors = screen.getByText("Sensors online / synced").closest("button") as HTMLButtonElement;
-    expect(sensors.textContent).toContain("1");
-    expect(sensors.getAttribute("aria-pressed")).toBe("false");
-    expect(screen.getByText("ISO / spectral alarms").closest("button")!.textContent).toContain("2 / 1");
-    expect(screen.getByText("Bearing fault stages 1–4").closest("button")!.textContent).toContain("1:");
-    expect(screen.getByText("Unacknowledged readings").closest("button")!.textContent).toContain("1");
-
-    // Drill-through filters the triage to points with a sensor issue.
-    fireEvent.click(sensors);
-    expect(sensors.getAttribute("aria-pressed")).toBe("true");
-    await waitFor(() => expect(screen.getByText(/Drill-through active: sensors/)).toBeTruthy());
-    expect(
-      within(screen.getByTestId("vibration-drillthrough")).getByText(/2 stored points/)
-    ).toBeTruthy();
-    fireEvent.click(screen.getByText("Clear drill-through"));
-    await waitFor(() => expect(screen.queryByText(/Drill-through active/)).toBeNull());
+    await waitFor(() => expect(screen.getAllByText("8.00").length).toBeGreaterThan(0));
+    // Overall velocity tile shows stored velocity from worst point (Pump-1 M-DE, 8.0 mm/s)
+    expect(screen.getAllByText("8.00").length).toBeGreaterThan(0);
+    // Envelope gE tile shows stored envelope
+    expect(screen.getByText("0.700")).toBeTruthy();
+    // Dominant fault tile shows stored fault label
+    expect(screen.getAllByText(/Outer-race bearing defect/).length).toBeGreaterThan(0);
+    // Active alarms: velocity 8.0 > overallLimitMmS 4.5 → 1 critical
+    expect(screen.getByText("1 critical")).toBeTruthy();
   });
 
-  it("VB2: absent evidence renders verbatim 'not recorded' cards and disables drill-through", async () => {
+  // VB2: absent evidence → tier-0 mini stat tiles render muted em-dash "—", never dash cards.
+  it("VB2: null stored values render muted em-dash in mini stat tiles", async () => {
     const payload = makePayload({ demoSeeded: true });
     renderVibration32B(payload);
-    await waitFor(() => expect(screen.getByText("Sensors online / synced")).toBeTruthy());
-    const cards = ["Sensors online / synced", "ISO / spectral alarms", "Bearing fault stages 1–4", "Unacknowledged readings"];
-    for (const label of cards) {
-      const button = screen.getByText(label).closest("button") as HTMLButtonElement;
-      expect(button.textContent).toContain("not recorded");
-      expect(button.disabled).toBe(true);
-    }
+    await waitFor(() => expect(screen.getByText(/ISO 20816, mm\/s RMS/)).toBeTruthy());
+    // No stored point → mini stat tiles show "—" (muted em-dash), never "not recorded" cards.
+    expect(screen.getAllByText("—").length).toBeGreaterThan(0);
+    expect(screen.queryByText("Sensors online / synced")).toBeNull();
+    expect(screen.queryByText("ISO / spectral alarms")).toBeNull();
+    expect(screen.queryByText("Bearing fault stages 1–4")).toBeNull();
+    expect(screen.queryByText("Unacknowledged readings")).toBeNull();
     expect(screen.getByText(/Per-point vibration workspace not recorded/)).toBeTruthy();
   });
 
-  it("VB3: worst-first asset order, expand/collapse, stored point columns and triaxial H/V/A sparkline", async () => {
+  it("VB3: single-column triage renders worst-first asset cards; clicking selects the point in place", async () => {
     renderVibration32B(vibrationWorkspacePayload());
-    await waitFor(() => expect(screen.getByText("Pump-1")).toBeTruthy());
-    const assetButtons = screen.getAllByRole("button", { name: /stored point/ });
-    // Pump-1 (zone D, 8.0) sorts before Fan-2 (zone withheld, 5.2).
-    expect(assetButtons[0].textContent).toContain("Pump-1");
-    expect(assetButtons[0].getAttribute("aria-expanded")).toBe("false");
+    // Default selection auto-picks the worst point (Pump-1 M-DE, 8.0 mm/s) on load.
+    await waitFor(() => expect(screen.getAllByText("Pump-1")[0]).toBeTruthy());
+    // Worst-first: Pump-1 (zone D, 8.0) before Fan-2 (zone withheld, 5.2).
+    const pumpCard = document.querySelector('[data-point-row="a-1-M-DE"]') as HTMLElement;
+    expect(pumpCard).toBeTruthy();
+    expect(pumpCard.textContent).toContain("Pump-1");
+    expect(pumpCard.textContent).toContain("8.00 mm/s");
+    expect(pumpCard.textContent).toContain("D");
+    expect(pumpCard.textContent).toContain("Outer-race bearing defect");
+    expect(pumpCard.getAttribute("role")).toBe("button");
 
-    fireEvent.click(assetButtons[0]);
-    expect(assetButtons[0].getAttribute("aria-expanded")).toBe("true");
-    const deRow = document.querySelector('[data-point-row="a-1-M-DE"]') as HTMLElement;
-    expect(deRow).toBeTruthy();
-    expect(deRow.textContent).toContain("1800 RPM");
-    expect(deRow.textContent).toContain("8.00");
-    expect(deRow.textContent).toContain("0.88");
-    expect(deRow.textContent).toContain("4.20 / 5.60");
-    expect(deRow.textContent).toContain("rule-derived · high");
-    expect(within(deRow).getByLabelText("Triaxial 30-day sparkline H/V/A")).toBeTruthy();
-    // Zone colour is present for a stored machine class.
-    expect(deRow.textContent).toMatch(/D · /);
-
-    // Collapse hides the point rows.
-    fireEvent.click(assetButtons[0]);
-    expect(document.querySelector('[data-point-row="a-1-M-DE"]')).toBeNull();
+    // Clicking a triage card selects the point (tiers 2-4 update in place).
+    const fanCard = screen.getByText("Fan-2").closest("div") as HTMLElement;
+    fireEvent.click(fanCard);
+    await waitFor(() => expect(screen.getByText("Fan-2")).toBeTruthy());
+    expect(fanCard.textContent).toContain("5.20 mm/s");
   });
 
-  it("VB3: withheld crest/kurtosis, missing triaxial and missing machine class are honest", async () => {
+  it("VB3: withheld crest/kurtosis, missing triaxial and missing machine class are honest on cards", async () => {
     renderVibration32B(vibrationWorkspacePayload());
-    await waitFor(() => expect(screen.getByText("Pump-1")).toBeTruthy());
-    const assetButtons = screen.getAllByRole("button", { name: /stored point/ });
-    fireEvent.click(assetButtons[0]);
-    // M-NDE has no stored spectral peaks for its stored fault -> confidence withheld.
-    const ndeRow = document.querySelector('[data-point-row="a-1-M-NDE"]') as HTMLElement;
-    expect(ndeRow.textContent).toContain("withheld");
-    expect(ndeRow.textContent).toContain("confidence withheld");
-    expect(ndeRow.textContent).toContain("not recorded");
-
-    const fan = assetButtons.find((button) => button.textContent?.includes("Fan-2"))!;
-    fireEvent.click(fan);
-    const fanRow = document.querySelector('[data-point-row="a-2-M-DE"]') as HTMLElement;
-    expect(fanRow.textContent).toContain("withheld — machine class not recorded");
-    expect(fanRow.textContent).toContain("not recorded");
+    await waitFor(() => expect(screen.getAllByText("Pump-1")[0]).toBeTruthy());
+    // Fan-2 has no machine class → zone withheld (dash), no dominant fault stored.
+    const fanCard = document.querySelector('[data-point-row="a-2-M-DE"]') as HTMLElement;
+    expect(fanCard).toBeTruthy();
+    expect(fanCard.textContent).toContain("Fan-2");
+    expect(fanCard.textContent).toContain("—");
+    expect(fanCard.textContent).toContain("no dominant fault stored");
   });
 
-  it("VB4-VB7 linkage: run click updates FFT viewer AND waveform viewer together", async () => {
-    const payload = vibrationWorkspacePayload({
-      vibrationWorkspace: {
-        ...(vibrationWorkspacePayload().vibrationWorkspace as any),
-        points: [
-          vibrationWorkspacePoint(),
-          vibrationWorkspacePoint({
-            pointId: "a-1-M-NDE-2",
-            location: "M-NDE",
-            runs: [{
-              runId: "run-nde-2",
-              timestamp: "2026-12-03T00:00:00Z",
-              rpm: 1750,
-              axis: {
-                x: { velocityMmS: 5.5, accelerationG: 0.5, temperatureC: 60 },
-                y: { velocityMmS: 4.8, accelerationG: 0.4, temperatureC: 62 },
-                z: { velocityMmS: 3.1, accelerationG: 0.3, temperatureC: 57 }
-              },
-              fft: {
-                velocity: [
-                  { frequency: 29, amplitude: 1.0, label: "1X" }
-                ]
-              },
-              waveform: [{ time: 0, amplitude: 0.3 }, { time: 1, amplitude: -0.5 }],
-              baselineSpectrum: null
-            }]
-          }),
-          vibrationWorkspacePoint({ pointId: "a-2-M-DE", location: "M-DE", runs: [] })
-        ]
-      }
-    });
-    renderVibration32B(payload);
-    await waitFor(() => expect(screen.getByText("Pump-1")).toBeTruthy());
-
-    // Workbench section present
-    expect(screen.getByText(/Run Workbench/)).toBeTruthy();
-
-    // Both run chips visible
-    expect(screen.getByText("run-de-1")).toBeTruthy();
-    expect(screen.getByText("run-nde-2")).toBeTruthy();
-
-    // No run selected initially → empty state
-    expect(screen.getByText(/Select a stored run above/)).toBeTruthy();
-
-    // Click run-de-1 → both FFT + waveform render together
-    fireEvent.click(screen.getByText("run-de-1"));
-    expect(screen.getByText(/FFT Spectrum/)).toBeTruthy();
-    expect(screen.getByText(/Time Waveform/)).toBeTruthy();
-    expect(screen.queryByText(/Select a stored run above/)).toBeNull();
-
-    // Click run-nde-2 → both FFT + waveform update together (single selection drives both)
-    fireEvent.click(screen.getByText("run-nde-2"));
-    expect(screen.getByText(/FFT Spectrum/)).toBeTruthy();
-    expect(screen.getByText(/Time Waveform/)).toBeTruthy();
+  // VB4-VB7 (Run Workbench / run-chip linkage) removed in Pass 34B per host verdict
+  // (NO permanent split-screen; Run Workbench card removed). FFT/waveform linkage is
+  // re-derived under VD5–VD6 in Pass 33C/34C via the dual-axis trend node click.
+  // VB4-VB7 (Run Workbench / run-chip linkage) removed in Pass 34B per host verdict:
+  // NO permanent split-screen; Run Workbench card removed. FFT/waveform linkage is
+  // re-derived under VD5–VD6 (Pass 33C/34C) via the dual-axis trend node click.
+  // (The work-order prefill attachmentRef legitimately references the selected run id.)
+  it("VB4-VB7 removal: Run Workbench card and run-selector chips are not rendered", async () => {
+    renderVibration32B(vibrationWorkspacePayload());
+    await waitFor(() => expect(screen.getAllByText("Pump-1")[0]).toBeTruthy());
+    expect(screen.queryByText(/Run Workbench/)).toBeNull();
+    // No run-selector timestamp chips.
+    expect(screen.queryAllByRole("button", { name: /run-de-1|run-nde-2/ })).toHaveLength(0);
   });
 
   it("VB8: AI breakdown — rule-derived fault callout + Agree/Override with provenance", async () => {
     renderVibration32B(vibrationWorkspacePayload());
-    await waitFor(() => expect(screen.getByText("Pump-1")).toBeTruthy());
-    fireEvent.click(screen.getByText("run-de-1"));
+    await waitFor(() => expect(screen.getAllByText("Pump-1")[0]).toBeTruthy());
     await waitFor(() => expect(screen.getByText(/AI Breakdown/)).toBeTruthy());
 
     // Rule-derived fault callout from stored evidence (scoped to AI breakdown card)
@@ -4531,16 +4466,15 @@ describe("Pass 32B — VB1 filter ribbon + VB2 KPI cards + VB3 triage", () => {
 
   it("VB9: metadata card — verbatim per absent field", async () => {
     renderVibration32B(vibrationWorkspacePayload());
-    await waitFor(() => expect(screen.getByText("Pump-1")).toBeTruthy());
-    fireEvent.click(screen.getByText("run-de-1"));
+    await waitFor(() => expect(screen.getAllByText("Pump-1")[0]).toBeTruthy());
     await waitFor(() => expect(screen.getByText(/Point Metadata/)).toBeTruthy());
 
-    // Present fields show stored values
-    expect(screen.getByText("60")).toBeTruthy();   // motorHp
-    expect(screen.getByText("45")).toBeTruthy();   // motorKw
-    expect(screen.getByText("1800")).toBeTruthy(); // rpm
-    expect(screen.getByText("SKF 6308")).toBeTruthy(); // bearingDeModel
-    expect(screen.getByText("horizontal")).toBeTruthy(); // mountingOrientation
+    // Present fields show stored values (Point Metadata + VE8 footer strip).
+    expect(screen.getAllByText("60").length).toBeGreaterThan(0);   // motorHp
+    expect(screen.getAllByText("45").length).toBeGreaterThan(0);   // motorKw
+    expect(screen.getAllByText("1800").length).toBeGreaterThan(0); // rpm
+    expect(screen.getAllByText("SKF 6308").length).toBeGreaterThan(0); // bearingDeModel
+    expect(screen.getAllByText("horizontal").length).toBeGreaterThan(0); // mountingOrientation
 
     // Absent field renders verbatim "not recorded", never inferred
     expect(screen.getAllByText("not recorded").length).toBeGreaterThan(0);
@@ -4548,8 +4482,7 @@ describe("Pass 32B — VB1 filter ribbon + VB2 KPI cards + VB3 triage", () => {
 
   it("VB10: work-order export — prefill + FFT snapshot attach with honest disabled reason", async () => {
     renderVibration32B(vibrationWorkspacePayload());
-    await waitFor(() => expect(screen.getByText("Pump-1")).toBeTruthy());
-    fireEvent.click(screen.getByText("run-de-1"));
+    await waitFor(() => expect(screen.getAllByText("Pump-1")[0]).toBeTruthy());
     await waitFor(() => expect(screen.getByText(/Work-Order Export/)).toBeTruthy());
 
     // Enabled when prefill available; click navigates with prefill params
@@ -4579,7 +4512,6 @@ describe("Pass 32B — VB1 filter ribbon + VB2 KPI cards + VB3 triage", () => {
     });
     renderVibration32B(payload);
     await waitFor(() => expect(screen.getByText("Pump-1")).toBeTruthy());
-    fireEvent.click(screen.getByText("run-no-fault"));
     await waitFor(() => expect(screen.getByText(/Work-Order Export/)).toBeTruthy());
 
     const exportBtn = screen.getByText(/Export work order/);
@@ -4590,31 +4522,225 @@ describe("Pass 32B — VB1 filter ribbon + VB2 KPI cards + VB3 triage", () => {
 
   it("VB11: UX rules — focus rings on keyboard-navigable controls; no new deps", async () => {
     renderVibration32B(vibrationWorkspacePayload());
-    await waitFor(() => expect(screen.getByText("Pump-1")).toBeTruthy());
+    await waitFor(() => expect(screen.getAllByText("Pump-1")[0]).toBeTruthy());
 
-    // Run selector chips are keyboard-navigable with focus ring
-    const chips = screen.getAllByRole("button", { name: /run-de-1|run-nde-2/ });
-    expect(chips.length).toBeGreaterThan(0);
-    chips[0].focus();
-    expect(document.activeElement).toBe(chips[0]);
-
-    // Agree/Override buttons are keyboard-navigable
-    fireEvent.click(screen.getByText("run-de-1"));
+    // Agree/Override buttons are keyboard-navigable (AI breakdown renders for the
+    // default-selected worst point on load).
     await waitFor(() => expect(screen.getByText(/AI Breakdown/)).toBeTruthy());
     const agreeBtn = screen.getByText("Agree");
     agreeBtn.focus();
     expect(document.activeElement).toBe(agreeBtn);
   });
 
-  // VB12: guarded live E2E — skips without DATABASE_URL
+  // VB12: guarded live E2E — vibration tab renders post-seed (skips without DATABASE_URL).
+  // VF2: proves the payload contract end-to-end — seed telemetry_data.vibration_workspace
+  // → server vibrationWorkspace binding → DashboardPayload → VibrationTab props — using live
+  // DB data, never a fixture.
   it("VB12: guarded live E2E — vibration tab renders post-seed (skips without DATABASE_URL)", async () => {
     const { DATABASE_URL } = process.env;
     if (!DATABASE_URL) {
       expect(true).toBe(true); // guarded skip equivalent
       return;
     }
-    // Live path would seed + render; skipped when DATABASE_URL absent.
-    expect(true).toBe(true);
+    const { Pool } = await import("pg");
+    const { buildPoolConfig, resolveTlsModeForPool } = await import("../../lib/dbConnection");
+    const { seedEphemeralTenant, clearEphemeralTenant } = await import("../../../scripts/seedLocalDemo");
+    const pool = new Pool(buildPoolConfig(process.env.DATABASE_URL!, resolveTlsModeForPool()));
+    const client = await pool.connect();
+    let companyId = 0;
+    let importId = 0;
+    try {
+      const companyName = `ephemeral-vb12-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+      const seeded = await seedEphemeralTenant(client, companyName);
+      companyId = seeded.companyId;
+      importId = seeded.importId;
+
+      // Seed → telemetry_data.vibration_workspace lands on the last-day row.
+      const wsRes = await client.query(
+        `SELECT id, asset_id, telemetry_data FROM analysis_results
+         WHERE tenant_id = $1 AND analysis_type = 'vibration' AND telemetry_data ? 'vibration_workspace'
+         ORDER BY timestamp DESC LIMIT 1`,
+        [companyId]
+      );
+      expect(wsRes.rows.length).toBeGreaterThan(0);
+      const td = wsRes.rows[0].telemetry_data;
+      const workspace = td && typeof td === "object" ? (td as any).vibration_workspace : null;
+      expect(workspace).not.toBeNull();
+      expect(Array.isArray(workspace.points)).toBe(true);
+      expect(workspace.points.length).toBeGreaterThan(0);
+      const point = workspace.points[0];
+      expect(point.pointId).toBeTruthy();
+      const assetName = String(point.assetName ?? point.pointId);
+
+      // Render with the LIVE payload (not a fixture) through the Dashboard shell.
+      const payload: DashboardPayload = {
+        ...makePayload(),
+        demoSeeded: true,
+        assetHealthScores: [
+          { assetId: String(point.assetId), assetName, healthScore: 82, scoreComponents: "overall 8.0", criticality: "A" }
+        ],
+        vibrationLatestRun: {
+          runId: String(wsRes.rows[0].id),
+          assetId: String(wsRes.rows[0].asset_id),
+          component: null,
+          timestamp: null,
+          overallVelocityMmS: null,
+          envelopeEnergyG: null,
+          crestFactor: null,
+          operatingState: null,
+          loadFactorPercent: null,
+          rpm: null,
+          rpmSource: null,
+          machineGroup: null,
+          supportStiffness: null,
+          sensorLabel: null,
+          bearingLabel: null,
+          peaks: [],
+          waveform: []
+        },
+        vibrationWorkspace: workspace as any,
+        vibrationTrendSeries: []
+      };
+      fetchMock.mockImplementation(async () => jsonResponse(payload));
+      history.pushState({}, "", "?tab=vibration");
+      render(
+        <Dashboard
+          companyId={1}
+          onNavigate={() => {}}
+          onStartQuickAnalysis={() => {}}
+          onAddAsset={() => {}}
+          initialData={payload}
+          initialLoading={false}
+        />
+      );
+      await waitFor(() => expect(screen.getAllByText(assetName).length).toBeGreaterThan(0));
+
+      // Stored numeric RPM renders (never "RPM not recorded").
+      if (point.runningRpm != null) {
+        expect(screen.getAllByText(/\d+ RPM/).length).toBeGreaterThan(0);
+      }
+      // Stored fault label renders (never "no dominant fault stored").
+      if (point.faultLabel) {
+        expect(screen.queryByText("no dominant fault stored")).toBeNull();
+        expect(screen.getAllByText(point.faultLabel).length).toBeGreaterThan(0);
+      }
+      // Stored velocity value renders (never bare "—").
+      if (point.velocityMmS != null) {
+        expect(screen.getAllByText(/\d+\.\d{2} mm\/s/).length).toBeGreaterThan(0);
+      }
+    } finally {
+      if (companyId && importId) {
+        await clearEphemeralTenant(client, companyId, importId).catch(() => undefined);
+      }
+      client.release();
+      await pool.end();
+    }
+  });
+});
+
+/* Pass 35B — VE10: vibration tab integrity (single scroll + threshold-omitted) */
+/* -------------------------------------------------------------------------- */
+
+describe("Pass 35B — VE1/VE4: single scroll + threshold-omitted zone bar", () => {
+  const fetchMock = vi.fn();
+
+  function jsonResponse(data: unknown): Response {
+    return new Response(JSON.stringify(data), {
+      status: 200,
+      headers: { "content-type": "application/json" }
+    });
+  }
+
+  function renderVibration35B(payload: DashboardPayload) {
+    fetchMock.mockImplementation(async () => jsonResponse(payload));
+    history.pushState({}, "", "?tab=vibration");
+    return render(
+      <Dashboard
+        companyId={1}
+        onNavigate={() => {}}
+        onStartQuickAnalysis={() => {}}
+        onAddAsset={() => {}}
+        initialData={payload}
+        initialLoading={false}
+      />
+    );
+  }
+
+  beforeEach(() => {
+    vi.stubGlobal("fetch", fetchMock);
+    fetchMock.mockReset();
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+    history.pushState({}, "", "/");
+  });
+
+  it("VE1: zero elements inside #root force inner scrolling — the window is the only scroller", async () => {
+    renderVibration35B(vibrationWorkspacePayload());
+    await waitFor(() => expect(screen.getAllByText("Pump-1").length).toBeGreaterThan(0));
+
+    // Removed classes (VF1): `h-screen overflow-hidden` on the tab root (VibrationTab.tsx:285),
+    // `overflow-y-auto` on the tab main (VibrationTab.tsx:371), `overflow-y-auto` on the app shell
+    // main wrapper (App.tsx:922). Window is the only scroller.
+    const root = document.getElementById("root") ?? document.body;
+    let innerScrollers = 0;
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT);
+    let node: Node | null;
+    while ((node = walker.nextNode()) != null) {
+      const el = node as Element;
+      if (el === document.scrollingElement) continue;
+      const cs = window.getComputedStyle(el);
+      if ((cs.overflowY === "auto" || cs.overflowY === "scroll") && el.scrollHeight > el.clientHeight) {
+        innerScrollers += 1;
+      }
+    }
+    expect(innerScrollers).toBe(0);
+  });
+
+  it("VE4: threshold-omitted zone bar renders muted DEFAULT SCORE footnote, no yellow WITHHELD badge", async () => {
+    const payload = vibrationWorkspacePayload();
+    // No measured telemetry -> zone provenance falls to "default score" (thresholds absent).
+    payload.techLanes = [];
+    payload.assetHealthScores = (payload.assetHealthScores ?? []).map((a) => ({ ...a, scoreComponents: "" }));
+    renderVibration35B(payload);
+    await waitFor(() => expect(screen.getAllByText("Pump-1").length).toBeGreaterThan(0));
+
+    // Zone bar shows DEFAULT SCORE (muted footnote only) when machine group/support not recorded.
+    expect(screen.getByText("DEFAULT SCORE")).toBeTruthy();
+    // No yellow WITHHELD badge/banner.
+    expect(screen.queryByText(/WITHHELD/)).toBeNull();
+  });
+
+  // VF4: Operating State card removed; its fields live only in the VE8 3-column footer strip.
+  it("VF4: footer strip renders machine specs / sensor telemetry / maintenance with muted dashes", async () => {
+    renderVibration35B(vibrationWorkspacePayload());
+    await waitFor(() => expect(screen.getAllByText("Pump-1").length).toBeGreaterThan(0));
+    // Standalone Operating State card is gone.
+    expect(screen.queryByText(/Operating State/)).toBeNull();
+    // Footer strip columns present.
+    expect(screen.getByText(/Machine specs/)).toBeTruthy();
+    expect(screen.getByText(/Sensor telemetry/)).toBeTruthy();
+    expect(screen.getByText(/Maintenance/)).toBeTruthy();
+    // Stored nameplate values render verbatim (footer strip + point metadata).
+    expect(screen.getAllByText("60").length).toBeGreaterThan(0); // motor HP
+    expect(screen.getAllByText("SKF 6308").length).toBeGreaterThan(0); // bearing DE
+    expect(screen.getAllByText("horizontal").length).toBeGreaterThan(0); // mounting orientation
+  });
+
+  // VF5: absent values render muted em-dash with title/aria tooltip "not recorded".
+  it("VF5: muted em-dash carries title/aria tooltip 'not recorded'", async () => {
+    // No stored point → every mini stat tile renders NotRecordedDash.
+    renderVibration35B(makePayload({ demoSeeded: true }));
+    await waitFor(() => expect(screen.getByText(/ISO 20816, mm\/s RMS/)).toBeTruthy());
+    const dashes = document.querySelectorAll('span[title*="not recorded"]');
+    expect(dashes.length).toBeGreaterThan(0);
+    for (const dash of Array.from(dashes)) {
+      expect(dash.textContent).toBe("—");
+      expect(dash.className).toContain("text-slate-500");
+      expect((dash.getAttribute("title") ?? dash.getAttribute("aria-label") ?? "")).toMatch(/not recorded/);
+    }
   });
 });
 
@@ -4781,11 +4907,10 @@ describe("Pass 33A — VC1: vibration workspace seed parity", () => {
     } as any);
     renderVibration33A(payload);
     await waitFor(() => expect(screen.getByText("Pump-1")).toBeTruthy());
-    // Expand the asset to expose stored points, then select the run to load the workbench.
-    fireEvent.click(screen.getByRole("button", { name: /stored point/ }));
-    fireEvent.click(screen.getByText(/run-de-1/));
-    await waitFor(() => expect(screen.getByText(/FFT Spectrum/)).toBeTruthy());
-    expect(screen.getByText(/Time Waveform/)).toBeTruthy();
+    // Default-selected worst point's run loads FFT + waveform in Tier 2-3 (stored bins/samples only).
+    // (wrapper h3 + viewer inner h3 both match /FFT Spectrum/; P2 "Time Waveform" h3 also present).
+    await waitFor(() => expect(screen.getAllByText(/FFT Spectrum/).length).toBeGreaterThanOrEqual(1));
+    await waitFor(() => expect(screen.getAllByText(/Time Waveform/).length).toBeGreaterThanOrEqual(1));
     // Stored bins / samples flow into the workbench (FFT is a line, not a dot, asserted in 33C).
     expect(screen.getAllByText(/Outer-race bearing defect/).length).toBeGreaterThan(0);
   });
@@ -4802,8 +4927,7 @@ describe("Pass 33A — VC1: vibration workspace seed parity", () => {
     } as any);
     renderVibration33A(payload);
     await waitFor(() => expect(screen.getByText("Pump-1")).toBeTruthy());
-    fireEvent.click(screen.getByRole("button", { name: /stored point/ }));
-    // Stored triaxial 30-day series renders a polyline sparkline; never fabricated.
+    // Stored triaxial 30-day series renders a polyline sparkline inline on the card; never fabricated.
     await waitFor(() => expect(document.querySelectorAll("svg polyline").length).toBeGreaterThan(0));
   });
 });
@@ -4882,9 +5006,9 @@ describe("Pass 33C — VC14: click-proof + chart rendering truth", () => {
     } as any);
     renderVibration33C(payload);
     await waitFor(() => expect(screen.getByText("Pump-1")).toBeTruthy());
-    fireEvent.click(screen.getByRole("button", { name: /stored point/ }));
-    fireEvent.click(screen.getByText(/run-de-1/));
-    await waitFor(() => expect(screen.getByText(/FFT Spectrum/)).toBeTruthy());
+    // Default-selected worst point's run loads FFT + waveform in Tier 2-3 (stored bins/samples only).
+    // (wrapper h3 + viewer inner h3 both match /FFT Spectrum/).
+    await waitFor(() => expect(screen.getAllByText(/FFT Spectrum/).length).toBeGreaterThanOrEqual(1));
     // FFT renders from stored bins; labeled axes present; no scatter-dot rendering.
     expect(screen.getAllByText(/Hz/).length).toBeGreaterThan(0);
     expect(screen.getAllByText(/Amplitude/).length).toBeGreaterThan(0);

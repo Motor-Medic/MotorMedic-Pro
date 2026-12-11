@@ -270,7 +270,8 @@ describe("seedLocalDemo multi-row INSERT integrity (F1 / F4)", () => {
   // --- VC1: vibration workspace seed parity (full FFT bins + waveform + triaxial) ---
   it("insertAnalysisResults: vibration workspace stores full FFT bin arrays (~400 bins: 1X/2X/3X + harmonics + noise floor)", () => {
     expect(SOURCE).toContain("function buildBins(");
-    expect(SOURCE).toContain("count = 400");
+    // VD1: 1600-bin FFT 0–1000 Hz (re-based from 400; assertion strength preserved).
+    expect(SOURCE).toContain("count = 1600");
     // Labeled shaft peaks.
     expect(SOURCE).toContain('name: "1X"');
     expect(SOURCE).toContain('name: "2X"');
@@ -451,5 +452,41 @@ describe("M1 ensureOilSamplesSchema idempotence (no live DB required)", () => {
     expect(joined).not.toMatch(/\bUPDATE\b/);
     expect(joined).not.toMatch(/\bDROP\b/);
     expect(joined).not.toMatch(/\bTRUNCATE\b/);
+  });
+});
+
+describe("Pass 34A — VD1 vibration seed arrays (sample dataset)", () => {
+  it("buildBins is a 1600-bin FFT over 0–1000 Hz (never zero-filled noise floor)", () => {
+    expect(SOURCE).toContain("count = 1600");
+    expect(SOURCE).toContain("maxFreq = 1000");
+    expect(SOURCE).toContain("noise floor (never zero, never fabricated above evidence)");
+    // Labeled shaft peaks.
+    expect(SOURCE).toContain('name: "1X"');
+    expect(SOURCE).toContain('name: "2X"');
+    expect(SOURCE).toContain('name: "3X"');
+    // Bearing-fault peaks on degrade assets.
+    expect(SOURCE).toContain('name: "BPFO"');
+    expect(SOURCE).toContain('name: "BPFI"');
+  });
+
+  it("buildWaveform is 1 second @ 512 Hz, zero-centered ±2.5 g with impacting spikes", () => {
+    expect(SOURCE).toContain("sampleRate = 512");
+    expect(SOURCE).toContain("sampleCount samples => 1 second of capture");
+    expect(SOURCE).toContain("2.5 * (0.6 * Math.sin(phase)");
+    expect(SOURCE).toContain("buildWaveform(runVelocity, 512, bearingFault)");
+    expect(SOURCE).toContain("amplitude += hit ? 2.5 * 0.9 : 0;");
+  });
+
+  it("per-point sensor telemetry carries sample rate; maintenance carries last inspection + open WOs", () => {
+    expect(SOURCE).toContain("sampleRateHz: 512");
+    expect(SOURCE).toContain("maintenance: {");
+    expect(SOURCE).toContain("lastInspection: timestampIso");
+    expect(SOURCE).toContain("openWorkOrders: index === 0 ? 2 : 0");
+  });
+
+  it("every seeded row keeps sample dataset provenance with typed casts and idempotent dev-only guard", () => {
+    expect(SOURCE).toContain("telemetry_provenance: \"sample dataset\"");
+    expect(SOURCE).toContain("seed_marker: SEED_MARKER");
+    expect(SOURCE).toContain("Refusing to seed: this script is DEV ONLY");
   });
 });

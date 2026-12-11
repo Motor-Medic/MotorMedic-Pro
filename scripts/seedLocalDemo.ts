@@ -382,10 +382,11 @@ function buildBins(
   spec: AssetSpec,
   velocity: number,
   t: number,
-  count = 400
+  count = 1600
 ): Array<{ frequency: number; amplitude: number; label: string | null }> {
   const h1 = spec.rpm / 60;
-  const maxFreq = Math.max(h1 * 12, 100);
+  // VD1: 1600-bin FFT, 0–1000 Hz, uniform bins (never zero-filled noise floor).
+  const maxFreq = 1000;
   const step = maxFreq / (count - 1);
   const bearingFault = spec.trend === "degrade";
   const bins: Array<{ frequency: number; amplitude: number; label: string | null }> = [];
@@ -419,15 +420,18 @@ function buildBins(
   return bins;
 }
 
-/** ~512 stored time-waveform samples, zero-centered oscillation. Bearing-fault
- *  assets (degrade) add impacting spikes. Nothing is synthesized at render. */
+/** ~512 stored time-waveform samples (1 second @ 512 Hz), zero-centered
+ *  ±2.5 g oscillation. Bearing-fault assets (degrade) add impacting spikes.
+ *  Nothing is synthesized at render; amplitude is in g. */
 function buildWaveform(velocity: number, sampleCount = 512, impacting = false): number[] {
+  const sampleRate = 512; // Hz; sampleCount samples => 1 second of capture
   return Array.from({ length: sampleCount }, (_, i) => {
-    const phase = (i / sampleCount) * 2 * Math.PI * 3;
-    let amplitude = velocity * (0.6 * Math.sin(phase) + 0.2 * Math.sin(2 * phase) + 0.05 * Math.sin(3 * phase));
+    const t = i / sampleRate;
+    const phase = 2 * Math.PI * 3 * t; // 3 Hz base vibration
+    let amplitude = 2.5 * (0.6 * Math.sin(phase) + 0.2 * Math.sin(2 * phase) + 0.05 * Math.sin(3 * phase));
     if (impacting) {
       const hit = Math.sin(i * 0.13) > 0.965;
-      amplitude += hit ? velocity * 0.9 : 0;
+      amplitude += hit ? 2.5 * 0.9 : 0;
     }
     return round(amplitude, 4);
   });
@@ -585,7 +589,12 @@ function buildVibrationWorkspace(
         batteryPercent: index === 1 ? 12 : 85,
         missedReading: index === 3,
         lastReadingAt: timestampIso,
-        acknowledged: index === 0 ? assetId % 4 !== 0 : null
+        acknowledged: index === 0 ? assetId % 4 !== 0 : null,
+        sampleRateHz: 512
+      },
+      maintenance: {
+        lastInspection: timestampIso,
+        openWorkOrders: index === 0 ? 2 : 0
       },
       runs,
       nameplate,

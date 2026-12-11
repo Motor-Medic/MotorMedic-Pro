@@ -139,6 +139,8 @@ export interface VibrationPoint {
   runs: VibrationPointRun[];
   nameplate: VibrationNameplate | null;
   kinematics: VibrationKinematics | null;
+  /** Stored maintenance context (last inspection, open work orders). */
+  maintenance?: { lastInspection: string | null; openWorkOrders: number | null } | null;
   /**
    * True only for the asset-level fallback row used when a tenant has no stored
    * per-point workspace. All point-level fields stay null for such a row.

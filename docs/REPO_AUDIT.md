@@ -1,12 +1,12 @@
 # Repo Audit — Pass 30A (auditRepo.mjs)
 
-Generated: 2026-12-10T22:15:49.136Z | scanner: scripts/auditRepo.mjs (node fs/path only)
-Total hits: 52 | HIGH: 0 | exit code: 0
+Generated: 2026-12-11T13:32:10.012Z | scanner: scripts/auditRepo.mjs (node fs/path only)
+Total hits: 55 | HIGH: 0 | exit code: 0
 
 ## Counts per rule
 | rule | HIGH | MED | LOW |
 |------|------|-----|-----|
-| R08 | 0 | 17 | 0 |
+| R08 | 0 | 20 | 0 |
 | R11 | 0 | 35 | 0 |
 
 ## HIGH findings
@@ -20,6 +20,9 @@ Total hits: 52 | HIGH: 0 | exit code: 0
 | src/app/api/analyze-ultrasound/route.ts:1 | R08 | MED | file exports but is never imported anywhere | KEEP-FIX-LATER |
 | src/app/api/analyze-vibration/route.ts:1 | R08 | MED | file exports but is never imported anywhere | KEEP-FIX-LATER |
 | src/components/AnalysisReport.tsx:1 | R08 | MED | file exports but is never imported anywhere | KEEP-FIX-LATER |
+| src/components/dashboard/VibrationFilterBar.tsx:1 | R08 | MED | file exports but is never imported anywhere | KEEP-FIX-LATER |
+| src/components/dashboard/VibrationKpiCards.tsx:1 | R08 | MED | file exports but is never imported anywhere | KEEP-FIX-LATER |
+| src/components/dashboard/VibrationTriageTable.tsx:1 | R08 | MED | file exports but is never imported anywhere | KEEP-FIX-LATER |
 | src/components/diagnostics/KinematicsSpecsSection.tsx:1 | R08 | MED | file exports but is never imported anywhere | KEEP-FIX-LATER |
 | src/components/diagnostics/MeasurementMetadataSection.tsx:1 | R08 | MED | file exports but is never imported anywhere | KEEP-FIX-LATER |
 | src/components/diagnostics/TelemetryContextSection.tsx:1 | R08 | MED | file exports but is never imported anywhere | KEEP-FIX-LATER |
@@ -62,12 +65,12 @@ Total hits: 52 | HIGH: 0 | exit code: 0
 | src/lib/tenantInvites.test.ts:336 | R11 | MED | duplicated block (>40 lines) also at src/lib/notifications.test.ts:333 | KEEP-FIX-LATER |
 | server.ts:3142 | R11 | MED | duplicated block (>40 lines) also at server.ts:3161 | KEEP-FIX-LATER |
 | server.ts:3161 | R11 | MED | duplicated block (>40 lines) also at server.ts:3142 | KEEP-FIX-LATER |
-| server.ts:15773 | R11 | MED | duplicated block (>40 lines) also at server.ts:15883 | KEEP-FIX-LATER |
-| server.ts:15883 | R11 | MED | duplicated block (>40 lines) also at server.ts:15773 | KEEP-FIX-LATER |
-| server.ts:15806 | R11 | MED | duplicated block (>40 lines) also at server.ts:15915 | KEEP-FIX-LATER |
-| server.ts:15915 | R11 | MED | duplicated block (>40 lines) also at server.ts:15806 | KEEP-FIX-LATER |
-| server.ts:20049 | R11 | MED | duplicated block (>40 lines) also at server.ts:20059 | KEEP-FIX-LATER |
-| server.ts:20059 | R11 | MED | duplicated block (>40 lines) also at server.ts:20049 | KEEP-FIX-LATER |
+| server.ts:15783 | R11 | MED | duplicated block (>40 lines) also at server.ts:15893 | KEEP-FIX-LATER |
+| server.ts:15893 | R11 | MED | duplicated block (>40 lines) also at server.ts:15783 | KEEP-FIX-LATER |
+| server.ts:15816 | R11 | MED | duplicated block (>40 lines) also at server.ts:15925 | KEEP-FIX-LATER |
+| server.ts:15925 | R11 | MED | duplicated block (>40 lines) also at server.ts:15816 | KEEP-FIX-LATER |
+| server.ts:20059 | R11 | MED | duplicated block (>40 lines) also at server.ts:20069 | KEEP-FIX-LATER |
+| server.ts:20069 | R11 | MED | duplicated block (>40 lines) also at server.ts:20059 | KEEP-FIX-LATER |
 
 ---
 *R08/R09/R10/R11 flagged only (MED). R01/R02/R03/R04/R05/R06/R07/R12 HIGH must be fixed in pass 30B..*

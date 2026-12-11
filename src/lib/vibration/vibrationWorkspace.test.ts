@@ -395,3 +395,36 @@ describe("32A seed parity (source lock)", () => {
     expect(seedSrc).toContain("day === DAYS - 1");
   });
 });
+
+describe("pointIsoZone / triaxialSparklinePaths edge cases (pure, no DOM)", () => {
+  it("pointIsoZone returns null when machine class is not recorded (no invented zone)", () => {
+    expect(pointIsoZone(point({ machineClass: null }))).toBeNull();
+    expect(pointIsoZone(point({ machineClass: "II", velocityMmS: null }))).toBeNull();
+  });
+
+  it("triaxialSparklinePaths returns null per axis when fewer than 2 stored samples", () => {
+    const p = point({
+      triaxial30d: [
+        { timestamp: "2026-12-01T00:00:00Z", h: 8.0, v: 6.0, a: 4.0 },
+        { timestamp: "2026-12-02T00:00:00Z", h: null, v: null, a: null }
+      ]
+    });
+    const paths = triaxialSparklinePaths(p);
+    expect(paths.h).toBeNull();
+    expect(paths.v).toBeNull();
+    expect(paths.a).toBeNull();
+  });
+
+  it("triaxialSparklinePaths renders a polyline when >= 2 stored samples exist per axis", () => {
+    const p = point({
+      triaxial30d: [
+        { timestamp: "2026-12-01T00:00:00Z", h: 8.0, v: 6.0, a: 4.0 },
+        { timestamp: "2026-12-02T00:00:00Z", h: 9.0, v: 7.0, a: 5.0 }
+      ]
+    });
+    const paths = triaxialSparklinePaths(p);
+    expect(paths.h).not.toBeNull();
+    expect(paths.v).not.toBeNull();
+    expect(paths.a).not.toBeNull();
+  });
+});
