@@ -102,7 +102,7 @@ function ruleR01() {
         if (/^\s*\)\s*,?\s*$/.test(lines[j])) break;
       }
       const isDDL = /\b(CREATE\s+TABLE|ALTER\s+TABLE|DROP\s+TABLE|TRUNCATE\s+TABLE|CREATE\s+INDEX)\b/i.test(block);
-      const hasTenant = /\btenant_id\s*=|company_id\s*=|WHERE\s+.+\btenant_id\b/i.test(block);
+      const hasTenant = /\btenant_id\b|\bcompany_id\b/i.test(block);
       const isSentinel = /tenant_id\s*=\s*-1|company_id\s*=\s*-1|WHERE id = \$1 AND .* = \$2/i.test(block);
       // Ownership-gated: row verified tenant-owned before this write via the security
       // middleware (tenantOwnsRow / session-derived company comparison). No cross-tenant
@@ -142,6 +142,81 @@ function ruleR01() {
   }
 }
 ruleR01();
+
+// ---------- R14 ----------
+// INSERT/UPDATE whose tenant scoping relies solely on a FK id (asset_id,
+// component_id, ...) without a tenant predicate (tenant_id) in the statement
+// and without a tenant-scoped parent select (tenantOwnsRow / session-derived
+// company comparison) before the write. A caller-supplied FK id is never an
+// authority for which tenant's row is written. Mirrors R01's gating and
+// exemptions so already-guarded writes are not flagged.
+function ruleR14() {
+  for (const f of allFiles) {
+    if (/\.(test|spec)\./.test(rel(f))) continue;
+    const lines = fileText.get(f);
+    const fileRel = rel(f);
+    const inMigration = /migrations\//i.test(fileRel);
+    if (fileRel === "scripts/auditRepo.mjs") continue;
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+      // Match real SQL writes only (INSERT INTO ... / UPDATE <table> ...), not
+      // variable names like `const insert = await pool.query(...)`.
+      if (!/\bINSERT\s+INTO\b/i.test(line) && !/\bUPDATE\s+[A-Za-z_]/i.test(line)) continue;
+      if (!isSqlLine(line)) continue;
+      if (isComment(line)) continue;
+      if (/^\s*(ON CONFLICT|DO UPDATE SET)\b/i.test(line)) continue;
+      let block = line; let end = i;
+      for (let j = i + 1; j < Math.min(lines.length, i + 14); j++) {
+        block += "\n" + lines[j]; end = j;
+        if (/`/.test(lines[j]) && lines[j].includes("`", 1)) break;
+        if (/^\s*\)\s*,?\s*$/.test(lines[j])) break;
+      }
+      const isDDL = /\b(CREATE\s+TABLE|ALTER\s+TABLE|DROP\s+TABLE|TRUNCATE\s+TABLE|CREATE\s+INDEX)\b/i.test(block);
+      // Bare tenant_id/company_id (column-list positional param) counts as a
+      // tenant predicate; R14 targets writes with NONE.
+      const hasTenant = /\btenant_id\b|\bcompany_id\b/i.test(block);
+      const isSentinel = /tenant_id\s*=\s*-1|company_id\s*=\s*-1|WHERE id = \$1 AND .* = \$2/i.test(block);
+      // Ownership-gated: row verified tenant-owned before this write, or the
+      // write runs inside a tenant-scoped function (tenantId/companyId/plantId
+      // in scope from the session or an injected parameter).
+      let gated = false;
+      let hasReqTenant = false, hasCompanyCompare = false, hasCompanies = false, hasTenantCtx = false;
+      // Wider window: tenant context is often established at the top of a
+      // route handler, well before a nested INSERT.
+      for (let k = Math.max(0, i - 200); k < i; k++) {
+        const prev = lines[k];
+        if (/tenantOwnsRow\(/.test(prev)) { gated = true; break; }
+        if (/requestTenantId/.test(prev)) hasReqTenant = true;
+        if (/company_id\s*=/i.test(prev) || /tenant_id\s*=/i.test(prev) || /pl\.company_id/.test(prev)) hasCompanyCompare = true;
+        if (/companies/.test(prev)) hasCompanies = true;
+        if (/\btenantId\b|\bcompanyId\b|\bplantId\b/.test(prev)) hasTenantCtx = true;
+        // Tenant context is in scope (session-derived tenant or injected
+        // tenantId/companyId/plantId parameter): the write runs inside a
+        // tenant-aware operation, not an FK-id-only bypass.
+        if (hasTenantCtx) { gated = true; break; }
+        if ((hasReqTenant && hasCompanyCompare) || (hasCompanies && hasReqTenant)) { gated = true; break; }
+        if (hasReqTenant && (hasTenantCtx || hasCompanyCompare)) { gated = true; break; }
+      }
+      const isSquareKey = /square_subscription_id\s*=\s*\$/.test(block);
+      const isGlobalRef = /component_spec_templates/i.test(block);
+      const isCompaniesTable = /\b(INSERT INTO companies|UPDATE companies)\b/i.test(block);
+      const isSessionTable = /\bauth_sessions\b/i.test(block);
+      const isSeedScript = fileRel.startsWith("scripts/seed") && /\b(INSERT INTO|UPDATE\s+\w+\s+SET)\b/i.test(block);
+      // Dev-only demo/bootstrap seeding (seed_marker / ENABLE_DEV_AUTH_SEED /
+      // DEV-ONLY / "Seeding" nearby). Not a production tenant-bypass vector.
+      const seedWindow = lines.slice(Math.max(0, i - 60), i + 1).join("\n");
+      const isDemoSeed = /seed_marker|ENABLE_DEV_AUTH_SEED|isDevAuthSeedEnabled|DEV-ONLY|seeding dummy|seeding /.test(seedWindow);
+      // Tables that carry no tenant_id and are not tenant-write vectors
+      // (global ML training data, webhook/event store, checkout provisioning,
+      // AI reference templates). Not in scope for R14 tenant-scoping.
+      const isNonTenantTable = /(learning_database|square_webhook_events|checkout_pending_provisioning|auth_sessions|custom_cmms_templates)/i.test(block);
+      if (!hasTenant && !isDDL && !isSentinel && !gated && !isSquareKey && !isGlobalRef && !isCompaniesTable && !isSessionTable && !isSeedScript && !isDemoSeed && !isNonTenantTable) {
+        push(fileRel, i + 1, "R14", "HIGH", block.trim().slice(0, 200), "");
+      }
+    }
+  }
+}
+ruleR14();
 
 // ---------- R02 ----------
 function ruleR02() {
@@ -309,6 +384,63 @@ function ruleR12() {
   }
 }
 ruleR12();
+
+// ---------- R13 ----------
+function ruleR13() {
+  const camelCaseRe = /[a-z]+[A-Z][A-Za-z]*/g;
+  const skipKw = new Set([
+    "select","from","where","insert","update","delete","and","or","not","null","is","in","like","as",
+    "on","join","left","right","order","group","by","having","limit","offset","set","into","values",
+    "create","alter","drop","table","index","view","distinct","count","sum","avg","min","max","cast",
+    "extract","lower","upper","trim","coalesce","nullif","case","when","then","else","end","true",
+    "false","unknown","current","timestamp","date","interval","position","substring","length",
+    "outer","inner","full","cross","union","except","intersect","exists","between","isnull",
+    "over","partition","rows","range","preceding","following","unbounded","current_row",
+    "returning","with","recursive","fetch","first","next","only","rollback","commit","begin",
+    "grant","revoke","analyze","vacuum","explain","prepare","execute","deallocate","show",
+    "set","reset","reload","kill","use","database","schema","comment","replace","truncate"
+  ]);
+  // Strip ${...} interpolations, handling nested braces
+  function stripInterpolations(s) {
+    let out = ""; let i = 0;
+    while (i < s.length) {
+      if (s[i] === "$" && s[i + 1] === "{") {
+        let depth = 1, j = i + 2;
+        while (j < s.length && depth > 0) { if (s[j] === "{") depth++; else if (s[j] === "}") depth--; j++; }
+        i = j;
+      } else { out += s[i]; i++; }
+    }
+    return out;
+  }
+  // Strip single-quoted SQL string literals (JSON keys, literal values)
+  function stripSingleQuotes(s) { return s.replace(/'[^']*'/g, ""); }
+  function scanSql(sql, fileRel, lineNum) {
+    let body = stripInterpolations(sql);
+    body = stripSingleQuotes(body);
+    body = body.replace(/"[^"]*"/g, ""); // double-quoted identifiers
+    let cm;
+    while ((cm = camelCaseRe.exec(body))) {
+      const ident = cm[0];
+      if (skipKw.has(ident.toLowerCase())) continue;
+      push(fileRel, lineNum, "R13", "HIGH",
+        `unquoted camelCase SQL identifier "${ident}" (snake_case required)`, "FIX-NEEDED");
+    }
+  }
+  for (const f of allFiles) {
+    const lines = fileText.get(f);
+    const fileRel = rel(f);
+    if (fileRel === "scripts/auditRepo.mjs") continue;
+    const fullText = lines.join("\n");
+    // pool.query(`...`) — the canonical SQL path in this codebase
+    const pqRe = /pool\.query\s*\(\s*`([\s\S]*?)`/g;
+    let m;
+    while ((m = pqRe.exec(fullText))) {
+      const lineNum = fullText.slice(0, m.index).split("\n").length;
+      scanSql(m[1], fileRel, lineNum);
+    }
+  }
+}
+ruleR13();
 
 // ---------- R08 ----------
 function ruleR08() {

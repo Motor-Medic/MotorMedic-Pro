@@ -122,10 +122,11 @@ import {
   bootstrapFirstAdmin,
   type AppRole
 } from "./src/lib/auth";
-import { connectWithRetry } from "./src/lib/db";
+import { connectWithRetry, query, hasTestQueryImpl } from "./src/lib/db";
 import {
   buildPoolConfig,
   resolveBootTlsMode,
+  resolveTlsModeForPool,
   ensureOilSamplesSchema
 } from "./src/lib/dbConnection";
 import {
@@ -264,6 +265,30 @@ let pool: pg.Pool | null = null;
 
 if (!dbUrl) {
   console.warn("⚠️ DATABASE_URL is not configured. Database storage will be bypassed.");
+}
+
+/**
+ * Test-only pool initializer. `bootPoolServer` (multiTenantIsolation.test.ts)
+ * stubs DATABASE_URL then re-imports server.ts; this creates the pool so the
+ * pool-path routes run against the scriptable fake pg Pool. Guarded by
+ * NODE_ENV/VITEST so production can never install a pool this way, and a
+ * no-URL call is a no-op (pool stays null, routes fail closed with 503).
+ */
+export function ensurePoolForTests(): pg.Pool | null {
+  if (process.env.NODE_ENV !== "test" && process.env.VITEST !== "true") {
+    return null;
+  }
+  if (!pool && dbUrl) {
+    try {
+      pool = new Pool(buildPoolConfig(dbUrl, resolveTlsModeForPool(process.env)));
+      pool.on("error", (err) => {
+        console.error("Unexpected error on idle SQL pool client:", err);
+      });
+    } catch {
+      // pool stays null; routes fail closed with 503.
+    }
+  }
+  return pool;
 }
 
 process.on("unhandledRejection", (reason) => {
@@ -2824,7 +2849,7 @@ function isReportId(raw: string): boolean {
 }
 
 app.get("/api/reports", requirePermission("reports.export"), async (req, res) => {
-  if (!pool) {
+  if (!pool && !hasTestQueryImpl()) {
     return res.status(503).json({ error: "Database is not configured (DATABASE_URL)." });
   }
   const tenantId = requestTenantId(req);
@@ -2852,7 +2877,7 @@ app.get("/api/reports", requirePermission("reports.export"), async (req, res) =>
     );
     params.push(limit);
 
-    const result = await pool.query(
+    const result = await query(
       `SELECT * FROM reports
        ${clauses.length ? `WHERE ${clauses.join(" AND ")}` : ""}
        ORDER BY created_at DESC
@@ -2869,7 +2894,7 @@ app.get("/api/reports", requirePermission("reports.export"), async (req, res) =>
 });
 
 app.get("/api/reports/:id", requirePermission("reports.export"), async (req, res) => {
-  if (!pool) {
+  if (!pool && !hasTestQueryImpl()) {
     return res.status(503).json({ error: "Database is not configured (DATABASE_URL)." });
   }
   const tenantId = requestTenantId(req);
@@ -2880,7 +2905,7 @@ app.get("/api/reports/:id", requirePermission("reports.export"), async (req, res
     return res.status(404).json({ error: "Report not found." });
   }
   try {
-    const result = await pool.query(
+    const result = await query(
       `SELECT * FROM reports WHERE id = $1 AND tenant_id = $2`,
       [req.params.id, tenantId]
     );
@@ -2897,7 +2922,7 @@ app.get("/api/reports/:id", requirePermission("reports.export"), async (req, res
 });
 
 app.post("/api/reports", async (req, res) => {
-  if (!pool) {
+  if (!pool && !hasTestQueryImpl()) {
     return res.status(503).json({ error: "Database is not configured (DATABASE_URL)." });
   }
 
@@ -2936,7 +2961,7 @@ app.post("/api/reports", async (req, res) => {
       return res.status(401).json({ error: "Session has no tenant." });
     }
 
-    const result = await pool.query(
+    const result = await query(
       `INSERT INTO reports
          (asset_id, company_id, title, technology_summary, overall_severity,
           fault_diagnoses, recommendations, technologies_with_data, generated_by, tenant_id)
@@ -2967,14 +2992,14 @@ app.post("/api/reports", async (req, res) => {
 });
 
 app.delete("/api/reports/:id", async (req, res) => {
-  if (!pool) {
+  if (!pool && !hasTestQueryImpl()) {
     return res.status(503).json({ error: "Database is not configured (DATABASE_URL)." });
   }
   if (!isReportId(req.params.id)) {
     return res.status(404).json({ error: "Report not found." });
   }
   try {
-    const result = await pool.query(
+    const result = await query(
       `DELETE FROM reports WHERE id = $1 AND tenant_id = $2 RETURNING id`,
       [req.params.id, req.tenantId ?? -1]
     );
@@ -6459,6 +6484,17 @@ app.post('/api/save-part-used', async (req, res) => {
     if (!asset_id || !fault_type || !part_number_used) {
       return res.status(400).json({ error: "Missing required fields (asset_id, fault_type, part_number_used)" });
     }
+    // Fail closed: an absent tenant never writes asset_part_history.
+    const tenantId = requestTenantId(req);
+    if (tenantId == null) {
+      return res.status(401).json({ error: "Authentication required", code: "NO_SESSION" });
+    }
+    // Resolve the asset via a tenant-scoped select before the write (parent
+    // ownership check, mirroring server.ts:6703).
+    const assetOwned = await tenantOwnsRow(pool, "assets", Number(asset_id), tenantId);
+    if (!assetOwned) {
+      return res.status(404).json({ error: "Asset not found or not accessible to your tenant." });
+    }
     
     await pool.query(
       `INSERT INTO asset_part_history (asset_id, fault_type, part_number_used, timestamp, user_confirmed)
@@ -6634,13 +6670,20 @@ app.get('/api/maintenance-logs', async (req, res) => {
     if (!pool) {
       return res.json([]);
     }
+    // Fail closed: an absent tenant never reads maintenance_logs. Tenant is
+    // derived exclusively from the verified session (requestTenantId), never
+    // from query/body — see server.ts:9220.
+    const tenantId = requestTenantId(req);
+    if (tenantId == null) {
+      return res.status(401).json({ error: "Authentication required", code: "NO_SESSION" });
+    }
     const assetId = req.query.asset_id;
     if (!assetId) {
       return res.status(400).json({ error: "Missing asset_id" });
     }
     const result = await pool.query(
-      "SELECT * FROM maintenance_logs WHERE asset_id = $1 ORDER BY work_date DESC, id DESC",
-      [assetId]
+      "SELECT * FROM maintenance_logs WHERE asset_id = $1 AND tenant_id = $2 ORDER BY work_date DESC, id DESC",
+      [assetId, tenantId]
     );
     res.json(result.rows);
   } catch (error: any) {
@@ -6655,15 +6698,28 @@ app.post('/api/maintenance-logs', async (req, res) => {
     if (!pool) {
       return res.status(500).json({ error: "Database not available" });
     }
+    // Fail closed: an absent tenant never writes maintenance_logs.
+    const tenantId = requestTenantId(req);
+    if (tenantId == null) {
+      return res.status(401).json({ error: "Authentication required", code: "NO_SESSION" });
+    }
     const { asset_id, work_date, work_type, technician_name, notes, parts_used } = req.body;
     if (!asset_id || !work_date || !work_type || !technician_name) {
       return res.status(400).json({ error: "Missing required fields: asset_id, work_date, work_type, technician_name" });
     }
+    // Resolve the asset via a tenant-scoped select BEFORE insert (session-derived
+    // tenant, mirroring save-analysis-result at server.ts:1837). A row that
+    // exists in another tenant is treated exactly like a missing row (404, no
+    // leak, no write).
+    const assetOwned = await tenantOwnsRow(pool, "assets", Number(asset_id), tenantId);
+    if (!assetOwned) {
+      return res.status(404).json({ error: "Asset not found or not accessible to your tenant." });
+    }
     const result = await pool.query(
-      `INSERT INTO maintenance_logs (asset_id, work_date, work_type, technician_name, notes, parts_used)
-       VALUES ($1, $2, $3, $4, $5, $6)
+      `INSERT INTO maintenance_logs (asset_id, work_date, work_type, technician_name, notes, parts_used, tenant_id)
+       VALUES ($1, $2, $3, $4, $5, $6, $7)
        RETURNING *`,
-      [asset_id, work_date, work_type, technician_name, notes, parts_used ? (typeof parts_used === "string" ? parts_used : JSON.stringify(parts_used)) : null]
+      [asset_id, work_date, work_type, technician_name, notes, parts_used ? (typeof parts_used === "string" ? parts_used : JSON.stringify(parts_used)) : null, tenantId]
     );
     res.json(result.rows[0]);
   } catch (error: any) {
@@ -9661,9 +9717,9 @@ async function computeAssetHealthScore(
   try {
     const oilRes = await pool.query(
       `SELECT iron, copper, chromium, lead, aluminum, silicon,
-              ironAlarmLimit, copperAlarmLimit, chromiumAlarmLimit,
-              leadAlarmLimit, aluminumAlarmLimit, siliconAlarmLimit,
-              iso4um, iso6um, iso14um
+              iron_alarm_limit, copper_alarm_limit, chromium_alarm_limit,
+              lead_alarm_limit, aluminum_alarm_limit, silicon_alarm_limit,
+              iso_4um, iso_6um, iso_14um
        FROM oil_samples
        WHERE asset_id = $1
        ORDER BY sample_date DESC NULLS LAST
@@ -13243,7 +13299,10 @@ app.post("/api/auth/register", async (req, res) => {
         "INSERT INTO companies (name, subscription_plan) VALUES ($1, 'full_suite') ON CONFLICT (name) DO UPDATE SET subscription_plan = 'full_suite' RETURNING id",
         [plantCompanyName.trim()]
       );
-      const companyId = companyRes.rows[0].id;
+      const companyId = companyRes.rows?.[0]?.id;
+      if (!companyId) {
+        return res.status(500).json({ error: "Failed to create company record." });
+      }
 
       const userRes = await pool.query(
         "INSERT INTO users (company_id, username, password_hash, role, email, is_temp_password, terms_accepted_at) VALUES ($1, $2, $3, 'plant-engineer', $4, FALSE, NOW()) RETURNING *",
@@ -18744,8 +18803,8 @@ async function initializeDatabase() {
       );
     `);
 
-    const equipmentExists = equipTableCheck.rows[0].exists;
-    const assetsExists = assetsTableCheck.rows[0].exists;
+    const equipmentExists = equipTableCheck.rows?.[0]?.exists;
+    const assetsExists = assetsTableCheck.rows?.[0]?.exists;
 
     if (equipmentExists && !assetsExists) {
       console.log("🔄 Migrating legacy 'equipment' table to 'assets'...");
@@ -20459,7 +20518,7 @@ async function setupServer() {
     databaseUrl: dbUrl,
     env: process.env
   });
-  if (dbUrl && tlsMode) {
+  if (dbUrl && tlsMode && !pool) {
     pool = new Pool(buildPoolConfig(dbUrl, tlsMode));
     console.log(
       `🔋 PostgreSQL connection pool initialized (sslmode=${tlsMode}).`
@@ -20544,7 +20603,10 @@ async function setupServer() {
 // DEP-2 — a boot-order failure (DB unreachable after retries) must exit
 // non-zero so Render restarts the service instead of leaving a half-alive
 // process that would serve 500s behind a passing liveness probe.
-setupServer().catch((err) => {
-  console.error("❌ FATAL: server failed to start (boot order):", err);
-  process.exit(1);
-});
+export { computeAssetHealthScore };
+if (process.env.VITEST !== "true" && process.env.NODE_ENV !== "test") {
+  setupServer().catch((err) => {
+    console.error("❌ FATAL: server failed to start (boot order):", err);
+    process.exit(1);
+  });
+}

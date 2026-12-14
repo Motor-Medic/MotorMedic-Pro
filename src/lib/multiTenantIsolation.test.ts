@@ -193,7 +193,8 @@ function countCallText(exact: string): number {
 // boot/init queries so poolCallLog reflects only the handler under test.
 async function bootPoolServer(): Promise<void> {
   vi.resetModules();
-  await import("../../server.ts");
+  const mod = await import("../../server.ts");
+  mod.ensurePoolForTests?.();
   await new Promise((resolve) => setTimeout(resolve, 0));
   poolCallLog.length = 0;
 }
@@ -333,7 +334,6 @@ let bCollectionPointId: number;
 let bMeasurementPointId: number;
 
 beforeAll(async () => {
-  delete process.env.DATABASE_URL;
   delete process.env.ENABLE_DEV_AUTH_SEED;
   process.env.NODE_ENV = "test";
 
@@ -1179,11 +1179,11 @@ describe("SLICE-SEC-6b - POOL path: batch upsert honors child-row ownership in S
   afterEach(() => {
     process.exit = realProcessExit;
     vi.resetModules();
-    delete process.env.DATABASE_URL;
+    vi.unstubAllEnvs();
   });
 
   it("POOL: child UPDATE carries BOTH id and component_id predicates (assert on SQL text + params)", async () => {
-    process.env.DATABASE_URL = "postgresql://localhost:5432/sec6b";
+    vi.stubEnv("DATABASE_URL", "postgresql://localhost:5432/sec6b");
 
     poolQueryImpl = async (text: string, params?: unknown[]) => {
       // Parent component ownership + all SELECT ownership checks -> owned.
@@ -1204,7 +1204,8 @@ describe("SLICE-SEC-6b - POOL path: batch upsert honors child-row ownership in S
     };
 
     vi.resetModules();
-    await import("../../server.ts");
+    const mod = await import("../../server.ts");
+    mod.ensurePoolForTests?.();
     // Let setupServer's async boot (pool = new Pool) complete before invoking.
     await new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -1231,7 +1232,7 @@ describe("SLICE-SEC-6b - POOL path: batch upsert honors child-row ownership in S
   });
 
   it("POOL: rowCount === 0 throws, issues ROLLBACK, and NO COMMIT occurs", async () => {
-    process.env.DATABASE_URL = "postgresql://localhost:5432/sec6b";
+    vi.stubEnv("DATABASE_URL", "postgresql://localhost:5432/sec6b");
 
     // Foreign child id: no row matches id + component_id -> rowCount 0 -> throw.
     poolQueryImpl = async (text: string) => {
@@ -1261,7 +1262,7 @@ describe("SLICE-SEC-6b - POOL path: batch upsert honors child-row ownership in S
   });
 
   it("POOL: mixed-ownership batch issues no successful COMMIT", async () => {
-    process.env.DATABASE_URL = "postgresql://localhost:5432/sec6b";
+    vi.stubEnv("DATABASE_URL", "postgresql://localhost:5432/sec6b");
 
     // Drive rowCount from the params actually sent: owned child -> rowCount 1,
     // foreign child -> rowCount 0 -> throw -> ROLLBACK, no COMMIT.
@@ -1301,7 +1302,7 @@ describe("SLICE-SEC-6b - POOL path: batch upsert honors child-row ownership in S
   });
 
   it("POOL: valid same-tenant batch commits", async () => {
-    process.env.DATABASE_URL = "postgresql://localhost:5432/sec6b";
+    vi.stubEnv("DATABASE_URL", "postgresql://localhost:5432/sec6b");
 
     poolQueryImpl = async (text: string, params?: unknown[]) => {
       if (/pl\.company_id = \$2/.test(text)) {
@@ -1396,11 +1397,11 @@ describe("SLICE-SEC-9 - analysis_results tenant isolation (pool path)", () => {
   afterEach(() => {
     process.exit = realProcessExit;
     vi.resetModules();
-    delete process.env.DATABASE_URL;
+    vi.unstubAllEnvs();
   });
 
   it("POOL: save-analysis-result INSERT carries session tenant_id; caller-supplied tenant_id ignored", async () => {
-    process.env.DATABASE_URL = "postgresql://localhost:5432/sec9";
+    vi.stubEnv("DATABASE_URL", "postgresql://localhost:5432/sec9");
 
     // Asset ownership check passes for tenant A's asset.
     poolQueryImpl = async (text: string, params?: unknown[]) => {
@@ -1444,7 +1445,7 @@ describe("SLICE-SEC-9 - analysis_results tenant isolation (pool path)", () => {
   });
 
   it("POOL: absent tenant returns 401 and issues no analysis_results write", async () => {
-    process.env.DATABASE_URL = "postgresql://localhost:5432/sec9";
+    vi.stubEnv("DATABASE_URL", "postgresql://localhost:5432/sec9");
 
     poolQueryImpl = async () => ({ rows: [], rowCount: 0, command: "SELECT", oid: 0, fields: [] });
 
@@ -1459,7 +1460,7 @@ describe("SLICE-SEC-9 - analysis_results tenant isolation (pool path)", () => {
   });
 
   it("POOL: unverified foreign asset id is rejected before writing analysis_results", async () => {
-    process.env.DATABASE_URL = "postgresql://localhost:5432/sec9";
+    vi.stubEnv("DATABASE_URL", "postgresql://localhost:5432/sec9");
 
     // Asset ownership check: tenant A does NOT own B's asset -> rowCount 0.
     poolQueryImpl = async (text: string, params?: unknown[]) => {
@@ -1484,7 +1485,7 @@ describe("SLICE-SEC-9 - analysis_results tenant isolation (pool path)", () => {
   });
 
   it("POOL: analysis-results list SELECT carries tenant_id and never another tenant's id", async () => {
-    process.env.DATABASE_URL = "postgresql://localhost:5432/sec9";
+    vi.stubEnv("DATABASE_URL", "postgresql://localhost:5432/sec9");
 
     poolQueryImpl = async (text: string, params?: unknown[]) => {
       if (String(text).startsWith("SELECT * FROM analysis_results")) {
@@ -1510,7 +1511,7 @@ describe("SLICE-SEC-9 - analysis_results tenant isolation (pool path)", () => {
   });
 
   it("POOL: analysis-results/:id SELECT carries the session tenant predicate", async () => {
-    process.env.DATABASE_URL = "postgresql://localhost:5432/sec9";
+    vi.stubEnv("DATABASE_URL", "postgresql://localhost:5432/sec9");
 
     poolQueryImpl = async (text: string, params?: unknown[]) => {
       if (String(text).startsWith("SELECT * FROM analysis_results WHERE id")) {
@@ -1535,7 +1536,7 @@ describe("SLICE-SEC-9 - analysis_results tenant isolation (pool path)", () => {
   });
 
   it("POOL: diagnosis-sign-off rejects foreign analysis_results id (tenant mismatch)", async () => {
-    process.env.DATABASE_URL = "postgresql://localhost:5432/sec9";
+    vi.stubEnv("DATABASE_URL", "postgresql://localhost:5432/sec9");
 
     poolQueryImpl = async (text: string, params?: unknown[]) => {
       const t = String(text);
@@ -1589,7 +1590,7 @@ describe("SLICE-SEC-9 - analysis_results tenant isolation (pool path)", () => {
   });
 
   it("POOL: baseline set carries session tenant on all analysis_results writes", async () => {
-    process.env.DATABASE_URL = "postgresql://localhost:5432/sec9";
+    vi.stubEnv("DATABASE_URL", "postgresql://localhost:5432/sec9");
 
     poolQueryImpl = async (text: string, params?: unknown[]) => {
       const t = String(text);
@@ -1626,7 +1627,7 @@ describe("SLICE-SEC-9 - analysis_results tenant isolation (pool path)", () => {
   });
 
   it("POOL: valid same-tenant save-analysis-result succeeds end to end", async () => {
-    process.env.DATABASE_URL = "postgresql://localhost:5432/sec9";
+    vi.stubEnv("DATABASE_URL", "postgresql://localhost:5432/sec9");
 
     poolQueryImpl = async (text: string, params?: unknown[]) => {
       const t = String(text);
@@ -1662,6 +1663,136 @@ describe("SLICE-SEC-9 - analysis_results tenant isolation (pool path)", () => {
     expect(insert).toBeDefined();
     const p = insert!.params as unknown[];
     expect(p[p.length - 1]).toBe(tenantA.companyId);
+  });
+
+  // ---- SLICE-SEC - maintenance_logs tenant isolation (pool path) ----
+  // POST /api/maintenance-logs must resolve the asset via a tenant-scoped
+  // select (session-derived tenant) BEFORE insert, store tenant_id on the
+  // row, return 404 for a cross-tenant asset with zero rows written, and the
+  // GET list must be filtered by the session tenant.
+  describe("SLICE-SEC - maintenance_logs tenant isolation (pool path)", () => {
+    it("POOL: POST resolves the asset via a tenant-scoped select before insert; tenant_id stored; caller-supplied tenant ignored", async () => {
+      vi.stubEnv("DATABASE_URL", "postgresql://localhost:5432/sec-ml");
+
+      poolQueryImpl = async (text: string, params?: unknown[]) => {
+        const t = String(text);
+        if (/FROM assets a/.test(t) && /pl\.company_id/.test(t)) {
+          // tenantOwnsRow(assets): WHERE a.id = $1 AND pl.company_id = $2
+          const owned = Number(params?.[0]) === aAssetId && Number(params?.[1]) === tenantA.companyId;
+          return {
+            rows: owned ? [{ 1: 1 }] : [],
+            rowCount: owned ? 1 : 0,
+            command: "SELECT",
+            oid: 0,
+            fields: []
+          };
+        }
+        if (String(t).startsWith("INSERT INTO maintenance_logs")) {
+          return { rows: [{ id: "ml-new" }], rowCount: 1, command: "INSERT", oid: 0, fields: [] };
+        }
+        return { rows: [], rowCount: 0, command: "SELECT", oid: 0, fields: [] };
+      };
+
+      await bootPoolServer();
+
+      const handler = findRouteHandler("POST", "/api/maintenance-logs");
+      // Body carries no tenant_id (tenant must come from the session only).
+      const res = await invokeHandler(
+        handler,
+        tenantA.companyId,
+        {
+          asset_id: String(aAssetId),
+          work_date: "2026-12-01",
+          work_type: "Inspection",
+          technician_name: "Vibration Workbench",
+          notes: "Bearing check OK"
+        },
+        {}
+      );
+      expect(res.statusCode).toBe(200);
+
+      const write = poolCallLog.find((c) => String(c.text).startsWith("INSERT INTO maintenance_logs"));
+      expect(write).toBeDefined();
+      const wp = write!.params as unknown[];
+      // Last param is tenant_id, bound to the session tenant (A).
+      expect(wp[wp.length - 1]).toBe(tenantA.companyId);
+      expect(wp).not.toContain(tenantB.companyId);
+      expect(String(write!.text)).toContain("tenant_id");
+    });
+
+    it("POOL: cross-tenant asset => 404 with zero maintenance_logs rows written", async () => {
+      vi.stubEnv("DATABASE_URL", "postgresql://localhost:5432/sec-ml");
+
+      poolQueryImpl = async (text: string, params?: unknown[]) => {
+        const t = String(text);
+        if (/FROM assets a/.test(t) && /pl\.company_id/.test(t)) {
+          // Tenant A does not own tenant B's asset.
+          return { rows: [], rowCount: 0, command: "SELECT", oid: 0, fields: [] };
+        }
+        return { rows: [], rowCount: 0, command: "SELECT", oid: 0, fields: [] };
+      };
+
+      await bootPoolServer();
+
+      const handler = findRouteHandler("POST", "/api/maintenance-logs");
+      const res = await invokeHandler(
+        handler,
+        tenantA.companyId,
+        {
+          asset_id: String(foreignAssetId),
+          work_date: "2026-12-01",
+          work_type: "Inspection",
+          technician_name: "Vibration Workbench",
+          notes: "must not write"
+        },
+        {}
+      );
+      expect(res.statusCode).toBe(404);
+      expect(poolMatches(/INSERT INTO maintenance_logs/)).toBe(false);
+    });
+
+    it("POOL: absent tenant => 401 and no maintenance_logs write", async () => {
+      vi.stubEnv("DATABASE_URL", "postgresql://localhost:5432/sec-ml");
+      poolQueryImpl = async () => ({ rows: [], rowCount: 0, command: "SELECT", oid: 0, fields: [] });
+      await bootPoolServer();
+      const handler = findRouteHandler("POST", "/api/maintenance-logs");
+      const res = await invokeHandler(
+        handler,
+        null,
+        { asset_id: String(aAssetId), work_date: "2026-12-01", work_type: "Inspection", technician_name: "x", notes: "x" },
+        {}
+      );
+      expect(res.statusCode).toBe(401);
+      expect(poolMatches(/INSERT INTO maintenance_logs/)).toBe(false);
+    });
+
+    it("POOL: GET list is filtered by session tenant (asset_id + tenant_id)", async () => {
+      vi.stubEnv("DATABASE_URL", "postgresql://localhost:5432/sec-ml");
+      poolQueryImpl = async (text: string, params?: unknown[]) => {
+        const t = String(text);
+        if (String(t).startsWith("SELECT * FROM maintenance_logs WHERE asset_id")) {
+          return {
+            rows: [{ id: "ml-1", asset_id: String(aAssetId), tenant_id: tenantA.companyId }],
+            rowCount: 1,
+            command: "SELECT",
+            oid: 0,
+            fields: []
+          };
+        }
+        return { rows: [], rowCount: 0, command: "SELECT", oid: 0, fields: [] };
+      };
+      await bootPoolServer();
+      const handler = findRouteHandler("GET", "/api/maintenance-logs");
+      const res = await invokeHandler(handler, tenantA.companyId, null, {}, { asset_id: String(aAssetId) });
+      expect(res.statusCode).toBe(200);
+      const select = poolCallLog.find((c) => String(c.text).startsWith("SELECT * FROM maintenance_logs WHERE asset_id"));
+      expect(select).toBeDefined();
+      const sql = String(select!.text);
+      const sp = select!.params as unknown[];
+      expect(sql).toContain("tenant_id");
+      expect(sp).toContain(tenantA.companyId);
+      expect(sp).not.toContain(tenantB.companyId);
+    });
   });
 });
 

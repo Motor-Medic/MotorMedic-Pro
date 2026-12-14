@@ -489,4 +489,24 @@ describe("Pass 34A — VD1 vibration seed arrays (sample dataset)", () => {
     expect(SOURCE).toContain("seed_marker: SEED_MARKER");
     expect(SOURCE).toContain("Refusing to seed: this script is DEV ONLY");
   });
+
+  // --- VX3: machineGroup + supportStiffness stored so the ISO 20816-3 bar renders ---
+  it("buildTelemetry stores machineGroup + supportStiffness in top-level telemetry_data.context (VX3)", () => {
+    const btIdx = SOURCE.indexOf("function buildTelemetry(");
+    const btBlock = SOURCE.slice(
+      btIdx,
+      SOURCE.indexOf("function insertMultiTechAnalysisResults", btIdx)
+    );
+    // Top-level context (server reads td.context?.machineGroup / supportStiffness at server.ts:10799-10800).
+    expect(btBlock).toContain("context: {");
+    expect(btBlock).toContain('machineGroup: "II"');
+    expect(btBlock).toContain('supportStiffness: "rigid"');
+    // Provenance + marker retained on the same stored row.
+    expect(btBlock).toContain("telemetry_provenance: \"sample dataset\"");
+    expect(btBlock).toContain("seed_marker: SEED_MARKER");
+    // The nested vibration_trend_record.context is not where the dashboard reads
+    // machine group / support stiffness from; they must be top-level too.
+    expect(SOURCE).toContain('machineGroup: "II"');
+    expect(SOURCE).toContain('supportStiffness: "rigid"');
+  });
 });

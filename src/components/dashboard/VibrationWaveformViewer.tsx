@@ -45,8 +45,21 @@ export default function VibrationWaveformViewer({ run, demo }: VibrationWaveform
         <ResponsiveContainer width="100%" height="100%">
           <LineChart data={waveform.map((p, i) => ({ ...p, i }))}>
             <CartesianGrid strokeDasharray="3 3" stroke="slate-700" />
-            <XAxis dataKey="time" type="number" name="Time (s)" tick={{ fontSize: 10, fill: "slate-500" }} />
-            <YAxis dataKey="amplitude" type="number" name="Amplitude" tick={{ fontSize: 10, fill: "slate-500" }} />
+            <XAxis
+              dataKey="time"
+              type="number"
+              name="Time (ms)"
+              tick={{ fontSize: 10, fill: "slate-500" }}
+              label={{ value: "ms", position: "insideBottomRight", fontSize: 9, fill: "slate-500" }}
+            />
+            <YAxis
+              dataKey="amplitude"
+              type="number"
+              name="Amplitude (g)"
+              domain={waveform.some((p) => Math.abs(p.amplitude) > 3) ? ["dataMin", "dataMax"] : [-3, 3]}
+              tick={{ fontSize: 10, fill: "slate-500" }}
+              label={{ value: "g", angle: -90, position: "insideLeft", fontSize: 9, fill: "slate-500" }}
+            />
             <Tooltip />
             <Line type="monotone" dataKey="amplitude" stroke="#22d3ee" strokeWidth="1.5" dot={false} />
           </LineChart>

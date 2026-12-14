@@ -16,7 +16,7 @@ interface ToastContextType {
   showToast: (message: string, type?: ToastType, duration?: number) => void;
 }
 
-const ToastContext = createContext<ToastContextType | undefined>(undefined);
+export const ToastContext = createContext<ToastContextType | undefined>(undefined);
 
 export function useToast() {
   const context = useContext(ToastContext);

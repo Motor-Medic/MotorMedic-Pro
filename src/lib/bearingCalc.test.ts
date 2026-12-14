@@ -266,7 +266,6 @@ const fixtureInputB = {
 };
 
 beforeAll(async () => {
-  delete process.env.DATABASE_URL;
   delete process.env.ENABLE_DEV_AUTH_SEED;
   process.env.NODE_ENV = "test";
 

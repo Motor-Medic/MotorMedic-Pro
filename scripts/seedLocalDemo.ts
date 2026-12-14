@@ -568,6 +568,10 @@ function buildVibrationWorkspace(
     });
     return {
       pointId: `${spec.tag}-${location}`,
+      // Stored asset label for the point. The dashboard binding joins assets.name
+      // at read time, but the stored workspace must carry it too so direct
+      // readers of telemetry_data (e.g. the guarded live E2E) render the asset.
+      assetName: spec.name,
       location,
       machineClass: "II",
       driveType: driveTypeFor(spec),
@@ -630,6 +634,18 @@ function buildTelemetry(
     // the same physical value now that velocity is canonical mm/s RMS.
     overall_acceleration: round(velocity * (2.8 / MM_PER_INCH)),
     load_percent: loadPercent,
+    // Top-level telemetry_data.context is what the dashboard payload reads for
+    // the ISO 20816-3 bar (server.ts:10799-10800: td.context?.machineGroup /
+    // td.context?.supportStiffness). Stored here so the demo tenant's latest
+    // run carries machine group + support stiffness and the zone bar renders
+    // with range labels + selected-velocity marker instead of "withheld".
+    context: {
+      motorSpeedRPM: spec.rpm,
+      loadFactorPercent: loadPercent,
+      analysisType: "vibration",
+      machineGroup: "II",
+      supportStiffness: "rigid"
+    },
     vibration_trend_record: {
       assetId: String(assetId),
       timestamp: timestampIso,

@@ -15,12 +15,14 @@
  *   GET /api/reports and GET /api/reports/:id — 401 when the session has no
  *   tenant; the existing tenant_id predicate now binds the session tenant.
  *
- * This file mounts the real Express handlers from server.ts through a fake
- * Express app with a scriptable fake pg Pool (DATABASE_URL set), so the
- * production SQL branch runs without a real database. Tenant ids are distinct
- * constants; no client-supplied id is ever trusted.
+ * Pass 37 (VH1–VH4): this file mounts the real Express handlers from server.ts
+ * through a fake Express app, but it no longer mutates process.env.DATABASE_URL
+ * at runtime. Instead it installs a test-only query impl on the db module
+ * (setTestQueryImpl), which bypasses the pg pool entirely. That removes the
+ * cross-worker env race that hung the suite. Tenant ids are distinct constants;
+ * no client-supplied id is ever trusted.
  */
-import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 type Handler = (req: any, res: any, next?: any) => unknown;
 
@@ -115,15 +117,20 @@ const harness = vi.hoisted(() => {
 
 const realProcessExit = process.exit;
 
-// Scriptable fake pg Pool.
+// Test-only query impl (set per test). The db module's override wrapper logs
+// every call here and bypasses the pg pool entirely.
 let poolQueryImpl: ((text: string, params?: unknown[]) => Promise<any>) | null = null;
 const poolCallLog: Array<{ text: string; params?: unknown[] }> = [];
 
+// pg stays mocked so server.ts's boot pool (when the environment already has
+// DATABASE_URL) can never open a real socket. We assert no connect is attempted.
+let pgConnectAttempts = 0;
+
 const fakePool: any = {
-  query: async (text: string, params?: unknown[]) => {
-    poolCallLog.push({ text, params });
-    if (poolQueryImpl) return poolQueryImpl(text, params);
-    return { rows: [], rowCount: 0, command: "SELECT", oid: 0, fields: [] };
+  query: async () => ({ rows: [], rowCount: 0, command: "SELECT", oid: 0, fields: [] }),
+  connect: async () => {
+    pgConnectAttempts += 1;
+    return fakePool;
   },
   on() {
     return fakePool;
@@ -176,10 +183,20 @@ function makeRes() {
   return res;
 }
 
-/** Re-imports server.ts with DATABASE_URL set and the fake pg Pool active. */
-async function bootPoolServer(): Promise<void> {
+/**
+ * Boots server.ts with the db query override installed. No process.env
+ * DATABASE_URL assignment/delete happens here (VH1); the override is the only
+ * query path and it never touches the pg pool (VH2).
+ */
+async function bootServer(): Promise<void> {
   vi.resetModules();
-  process.env.DATABASE_URL = "postgresql://localhost:5432/sec10";
+  harness.routes.length = 0;
+  const db = await import("./db");
+  db.setTestQueryImpl(async (text: string, params?: unknown[]) => {
+    poolCallLog.push({ text, params });
+    if (poolQueryImpl) return poolQueryImpl(text, params);
+    return { rows: [], rowCount: 0, command: "SELECT", oid: 0, fields: [] };
+  });
   await import("../../server.ts");
   await new Promise((resolve) => setTimeout(resolve, 0));
   poolCallLog.length = 0;
@@ -235,25 +252,25 @@ describe("SLICE-SEC-10 — reports tenant isolation (pool path)", () => {
   beforeEach(() => {
     poolCallLog.length = 0;
     poolQueryImpl = null;
+    pgConnectAttempts = 0;
   });
 
   afterEach(() => {
     process.exit = realProcessExit;
     vi.resetModules();
-    delete process.env.DATABASE_URL;
     poolQueryImpl = null;
     poolCallLog.length = 0;
+    pgConnectAttempts = 0;
   });
 
-  it("POST: tenant A's forged Tenant B companyId in the body is ignored; company_id is session tenant A", { timeout: 15000 }, async () => {
-    process.env.DATABASE_URL = "postgresql://localhost:5432/sec10";
+  it("POST: tenant A's forged Tenant B companyId in the body is ignored; company_id is session tenant A", async () => {
     poolQueryImpl = async (text: string) => {
       if (String(text).startsWith("INSERT INTO reports")) {
         return { rows: [{ id: "rep-new" }], rowCount: 1, command: "INSERT", oid: 0, fields: [] };
       }
       return { rows: [], rowCount: 0, command: "SELECT", oid: 0, fields: [] };
     };
-    await bootPoolServer();
+    await bootServer();
 
     const handler = findReportHandler("POST", "/api/reports");
     // Body carries forged companyId / company_id (tenant B) — must be ignored.
@@ -276,12 +293,13 @@ describe("SLICE-SEC-10 — reports tenant isolation (pool path)", () => {
     // Tenant B's forged id must never be bound to the query.
     expect(p).not.toContain(tenantB);
     expect(res.body.success).toBe(true);
+    // VH2 — the override bypassed the pool; no connect was attempted.
+    expect(pgConnectAttempts).toBe(0);
   });
 
   it("POST: absent tenant returns 401 and issues no reports write", async () => {
-    process.env.DATABASE_URL = "postgresql://localhost:5432/sec10";
     poolQueryImpl = async () => ({ rows: [], rowCount: 0, command: "SELECT", oid: 0, fields: [] });
-    await bootPoolServer();
+    await bootServer();
 
     const handler = findReportHandler("POST", "/api/reports");
     const res = await invokeHandler(handler, null, {
@@ -293,17 +311,17 @@ describe("SLICE-SEC-10 — reports tenant isolation (pool path)", () => {
 
     expect(res.statusCode).toBe(401);
     expect(poolMatches(/INSERT INTO reports/)).toBe(false);
+    expect(pgConnectAttempts).toBe(0);
   });
 
   it("POST: valid same-tenant request succeeds with company_id = session tenant", async () => {
-    process.env.DATABASE_URL = "postgresql://localhost:5432/sec10";
     poolQueryImpl = async (text: string) => {
       if (String(text).startsWith("INSERT INTO reports")) {
         return { rows: [{ id: "rep-ok" }], rowCount: 1, command: "INSERT", oid: 0, fields: [] };
       }
       return { rows: [], rowCount: 0, command: "SELECT", oid: 0, fields: [] };
     };
-    await bootPoolServer();
+    await bootServer();
 
     const handler = findReportHandler("POST", "/api/reports");
     const res = await invokeHandler(handler, tenantA, {
@@ -319,17 +337,17 @@ describe("SLICE-SEC-10 — reports tenant isolation (pool path)", () => {
     expect(p[1]).toBe(tenantA);
     expect(p[9]).toBe(tenantA);
     expect(res.body.success).toBe(true);
+    expect(pgConnectAttempts).toBe(0);
   });
 
   it("GET /api/reports: SELECT carries the session tenant_id and never another tenant's", async () => {
-    process.env.DATABASE_URL = "postgresql://localhost:5432/sec10";
     poolQueryImpl = async (text: string) => {
       if (String(text).startsWith("SELECT * FROM reports")) {
         return { rows: [], rowCount: 0, command: "SELECT", oid: 0, fields: [] };
       }
       return { rows: [], rowCount: 0, command: "SELECT", oid: 0, fields: [] };
     };
-    await bootPoolServer();
+    await bootServer();
 
     const handler = findReportHandler("GET", "/api/reports");
     const res = await invokeHandler(handler, tenantA, null, {}, { asset_id: "asset-a" });
@@ -342,29 +360,29 @@ describe("SLICE-SEC-10 — reports tenant isolation (pool path)", () => {
     expect(sql).toContain("tenant_id");
     expect(p).toContain(tenantA);
     expect(p).not.toContain(tenantB);
+    expect(pgConnectAttempts).toBe(0);
   });
 
   it("GET /api/reports: absent tenant returns 401 and issues no query", async () => {
-    process.env.DATABASE_URL = "postgresql://localhost:5432/sec10";
     poolQueryImpl = async () => ({ rows: [], rowCount: 0, command: "SELECT", oid: 0, fields: [] });
-    await bootPoolServer();
+    await bootServer();
 
     const handler = findReportHandler("GET", "/api/reports");
     const res = await invokeHandler(handler, null, null, {}, {});
 
     expect(res.statusCode).toBe(401);
     expect(poolMatches(/SELECT \* FROM reports/)).toBe(false);
+    expect(pgConnectAttempts).toBe(0);
   });
 
   it("GET /api/reports/:id: SELECT carries the session tenant predicate and never another tenant's", async () => {
-    process.env.DATABASE_URL = "postgresql://localhost:5432/sec10";
     poolQueryImpl = async (text: string) => {
       if (String(text).startsWith("SELECT * FROM reports WHERE id")) {
         return { rows: [{ id: "rep-1" }], rowCount: 1, command: "SELECT", oid: 0, fields: [] };
       }
       return { rows: [], rowCount: 0, command: "SELECT", oid: 0, fields: [] };
     };
-    await bootPoolServer();
+    await bootServer();
 
     const REPORT_ID = "00000000-0000-0000-0000-000000000001";
     const handler = findReportHandler("GET", "/api/reports/:id");
@@ -380,18 +398,19 @@ describe("SLICE-SEC-10 — reports tenant isolation (pool path)", () => {
     expect(sql).toContain("tenant_id");
     expect(p).toContain(tenantA);
     expect(p).not.toContain(tenantB);
+    expect(pgConnectAttempts).toBe(0);
   });
 
   it("GET /api/reports/:id: absent tenant returns 401 and issues no query", async () => {
-    process.env.DATABASE_URL = "postgresql://localhost:5432/sec10";
     const REPORT_ID = "00000000-0000-0000-0000-000000000001";
     poolQueryImpl = async () => ({ rows: [], rowCount: 0, command: "SELECT", oid: 0, fields: [] });
-    await bootPoolServer();
+    await bootServer();
 
     const handler = findReportHandler("GET", "/api/reports/:id");
     const res = await invokeHandler(handler, null, null, { id: REPORT_ID }, {});
 
     expect(res.statusCode).toBe(401);
     expect(poolMatches(/SELECT \* FROM reports WHERE id/)).toBe(false);
+    expect(pgConnectAttempts).toBe(0);
   });
 });

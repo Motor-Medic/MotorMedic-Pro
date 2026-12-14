@@ -331,7 +331,6 @@ let storeTenant: Tenant;
 let storeWorker: { id: number; username: string; cookie: string };
 
 beforeAll(async () => {
-  delete process.env.DATABASE_URL;
   delete process.env.ENABLE_DEV_AUTH_SEED;
   delete process.env.OPENAI_API_KEY;
   delete process.env.RESEND_API_KEY;

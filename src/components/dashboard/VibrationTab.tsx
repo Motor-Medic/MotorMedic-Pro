@@ -1,5 +1,5 @@
-import React, { useEffect, useMemo, useState } from "react";
-import { LineChart, Line, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from "recharts";
+import React, { useContext, useEffect, useMemo, useState } from "react";
+import { LineChart, Line, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, ReferenceLine } from "recharts";
 import { navigateApp } from "../../navigation";
 import { filterTrendByTimeRange, type TrendTimeRange } from "../../lib/vibration/trendSeries";
 import {
@@ -20,12 +20,9 @@ import { type DashboardPayload } from "../Dashboard";
 import VibrationFftViewer from "./VibrationFftViewer";
 import VibrationWaveformViewer from "./VibrationWaveformViewer";
 import {
-  availableMarkers,
-  buildWorkOrderPrefill,
   computeVibrationKpis,
   faultCallout,
   ISO_ZONE_COLOR,
-  nameplateFields,
   pointIsoZone,
   vibrationTriageRows,
   triaxialSparklinePaths,
@@ -35,6 +32,7 @@ import {
   type VibrationWorkspace
 } from "../../lib/vibration/vibrationWorkspace";
 import { useQueryParam } from "../../lib/useQueryParam";
+import { ToastContext } from "../Toast";
 
 const CARD = "bg-slate-900/50 border border-white/10 rounded-xl p-6";
 const TIME_RANGES: TrendTimeRange[] = ["7D", "30D", "90D", "1Y"];
@@ -305,14 +303,175 @@ export default function VibrationTab({
     );
   }
 
+  const [assetSearch, setAssetSearch] = useState("");
+  // Toast is provided by the app shell (main.tsx wraps in ToastProvider). In
+  // tests that render the tab without a provider, degrade to a no-op instead
+  // of throwing so the tab stays renderable in isolation.
+  const toastCtx = useContext(ToastContext);
+  const toast = (message: string, type: "success" | "error" | "info" | "warning" = "info") =>
+    toastCtx?.toast(message, type);
+
+  // Optimistic maintenance-log ledger for the selected asset. Entries are
+  // added immediately (optimistic update), confirmed by the scoped POST, and
+  // revertible via Undo. Disabled entirely when no asset is selected.
+  const [maintenanceLogs, setMaintenanceLogs] = useState<Array<{
+    work_type: string;
+    technician_name: string;
+    notes: string;
+    work_date: string;
+  }>>([]);
+  const canMaintenance = selectedRunCtx?.point?.assetId != null;
+
+  async function logMaintenance(workType: string, note: string) {
+    const assetId = selectedRunCtx?.point?.assetId;
+    if (!assetId) return;
+    const entry = {
+      work_type: workType,
+      technician_name: "Vibration Workbench",
+      notes: note,
+      work_date: new Date().toISOString().slice(0, 10)
+    };
+    // Optimistic update: show the entry before the server confirms.
+    setMaintenanceLogs((prev) => [entry, ...prev]);
+    toast(`Logged ${workType.toLowerCase()}`, "success");
+    try {
+      const res = await fetch("/api/maintenance-logs", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          asset_id: assetId,
+          work_date: entry.work_date,
+          work_type: workType,
+          technician_name: entry.technician_name,
+          notes: entry.notes,
+          parts_used: null
+        })
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    } catch (err) {
+      // Revert the optimistic entry on failure.
+      setMaintenanceLogs((prev) => prev.slice(1));
+      toast(`Failed to log ${workType.toLowerCase()}`, "error");
+    }
+  }
+
+  const seriesAvg30d = useMemo(() => {
+    const rows = filterTrendByTimeRange(data?.vibrationTrendSeries ?? [], "30D");
+    const values = rows
+      .map((row) => row.overallVelocityMmS)
+      .filter((value): value is number => value != null && Number.isFinite(value));
+    if (values.length === 0) return null;
+    return values.reduce((sum, value) => sum + value, 0) / values.length;
+  }, [data?.vibrationTrendSeries]);
+
+  const crestFactor = selectedPointRunCtx?.point.crestFactor ?? null;
+  const impactLabel =
+    crestFactor == null
+      ? null
+      : crestFactor >= 4
+        ? "impacting"
+        : crestFactor >= 3
+          ? "moderate"
+          : "smooth";
+
+  const activeAlarms = useMemo(() => {
+    let critical = 0;
+    let warning = 0;
+    for (const point of classScopedPoints) {
+      if (point.velocityMmS == null) continue;
+      const limit = point.overallLimitMmS;
+      if (limit == null || limit <= 0) continue;
+      if (point.velocityMmS > limit) critical += 1;
+      else if (point.velocityMmS > limit * 0.7) warning += 1;
+    }
+    return { critical, warning };
+  }, [classScopedPoints]);
+
   return (
-    <div className="flex flex-col min-h-screen bg-slate-950 text-slate-100">
-      <header className="sticky top-0 z-20 border-b border-white/10 bg-slate-950/90 backdrop-blur px-4 py-2 flex items-center justify-between gap-3 text-xs">
-        <div className="flex items-center gap-3 text-slate-400">
-          <span className="font-bold text-slate-100">Vibration</span>
-          <span className="text-[9px] font-medium">{demo ? "sample dataset — demo seed" : "live tenant"}</span>
-        </div>
+    <div className="min-h-screen bg-slate-950 text-slate-100">
+      {/* VG1: breadcrumb header — Plant > Area > Asset from stored fields only. */}
+      <header className="sticky top-0 z-20 border-b border-white/10 bg-slate-950/90 backdrop-blur px-4 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+        <nav
+          aria-label="Vibration breadcrumb"
+          className="flex min-w-0 items-center gap-1.5 text-[11px]"
+        >
+          <span className="uppercase tracking-wider text-[10px] text-slate-500">Plant</span>
+          <span className="truncate font-semibold text-slate-200">
+            {data?.plantName ?? <NotRecordedDash title="plant not recorded" />}
+          </span>
+          <span className="text-slate-600">/</span>
+          <span className="uppercase tracking-wider text-[10px] text-slate-500">Area</span>
+          <span className="truncate font-semibold text-slate-200">
+            {data?.area ?? <NotRecordedDash title="area not recorded" />}
+          </span>
+          <span className="text-slate-600">/</span>
+          <span className="uppercase tracking-wider text-[10px] text-slate-500">Asset</span>
+          <span className="truncate font-semibold text-cyan-300">
+            {selectedPointRunCtx?.point.assetName ?? <NotRecordedDash title="asset not recorded" />}
+          </span>
+          <span className="ml-1 text-[9px] font-medium text-slate-500">
+            {demo ? "sample dataset — demo seed" : "live tenant"}
+          </span>
+        </nav>
         <div className="flex items-center gap-2">
+          {/* VG1: live telemetry chip only when sensor status is stored, else muted dash. */}
+          {(() => {
+            const sensorStatus =
+              data?.vibrationRouteHealth?.sensorStatus ??
+              selectedPointRunCtx?.point.sensor?.status ??
+              null;
+            return sensorStatus != null ? (
+              <span
+                data-testid="vibration-live-chip"
+                className="inline-flex items-center gap-1 rounded border border-emerald-500/40 bg-emerald-500/10 px-2 py-0.5 text-[9px] font-bold uppercase text-emerald-400"
+                title={`Sensor status: ${sensorStatus}`}
+              >
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" aria-hidden="true" />
+                Live telemetry · {sensorStatus}
+              </span>
+            ) : (
+              <span
+                data-testid="vibration-live-chip"
+                className="inline-flex items-center gap-1 rounded border border-white/10 bg-slate-950 px-2 py-0.5 text-[9px] font-bold uppercase text-slate-500"
+              >
+                <span className="h-1.5 w-1.5 rounded-full bg-slate-600" aria-hidden="true" />
+                Live telemetry <NotRecordedDash title="sensor status not recorded" />
+              </span>
+            );
+          })()}
+          <label
+            htmlFor="vibration-timeframe"
+            className="text-[10px] uppercase tracking-wider text-slate-500"
+          >
+            Window
+          </label>
+          <select
+            id="vibration-timeframe"
+            aria-label="Trend time window"
+            value={trendRange}
+            onChange={(event) => setTrendRange(event.target.value as TrendTimeRange)}
+            className="rounded border border-white/10 bg-slate-950 px-1.5 py-0.5 text-[10px] font-bold text-slate-200 outline-none focus-visible:ring-2 focus-visible:ring-cyan-400"
+          >
+            {(["7D", "30D", "90D"] as TrendTimeRange[]).map((range) => (
+              <option key={range} value={range}>
+                {range}
+              </option>
+            ))}
+          </select>
+          {/* VG1: ops status chip derived from stored ISO zone counts (rule-labeled). */}
+          <span
+            data-testid="vibration-ops-chip"
+            className="rounded border border-white/10 bg-slate-950 px-2 py-0.5 text-[9px] font-bold uppercase tracking-wider text-slate-300"
+            title="Rule-derived from stored ISO 20816 zone counts"
+          >
+            {zoneCountsTotal === 0
+              ? "Not scored"
+              : zoneCounts.D > 0
+                ? `Critical · ${zoneCounts.D}`
+                : zoneCounts.C > 0
+                  ? `Watch · ${zoneCounts.C}`
+                  : "Normal"}
+          </span>
           <button
             type="button"
             onClick={() => navigateApp(`/trend-analyzer?tab=vibration`)}
@@ -324,48 +483,136 @@ export default function VibrationTab({
         </div>
       </header>
 
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-2 px-4 py-2 text-[10px]">
+      {/* VG2: KPI band — four tiles, stored-only values, dense type scale. */}
+      <div className="grid grid-cols-2 gap-2 px-4 py-2 text-[10px] md:grid-cols-4">
         <MiniStat
           title="Overall velocity"
           value={
-            selectedPointRunCtx?.point.velocityMmS != null
-              ? selectedPointRunCtx.point.velocityMmS.toFixed(2)
-              : <NotRecordedDash title="overall velocity not recorded" />
+            selectedPointRunCtx?.point.velocityMmS != null ? (
+              <span className="flex items-baseline gap-1.5">
+                <span className="font-mono text-[20px] leading-none text-white">
+                  {selectedPointRunCtx.point.velocityMmS.toFixed(2)}
+                </span>
+                {seriesAvg30d != null && seriesAvg30d > 0 && (
+                  <span
+                    className={`font-mono text-[10px] ${
+                      selectedPointRunCtx.point.velocityMmS >= seriesAvg30d ? "text-amber-400" : "text-emerald-400"
+                    }`}
+                    title={`Δ vs stored 30-day mean ${seriesAvg30d.toFixed(2)} mm/s RMS`}
+                  >
+                    {selectedPointRunCtx.point.velocityMmS >= seriesAvg30d ? "▲" : "▼"}{" "}
+                    {Math.abs(
+                      ((selectedPointRunCtx.point.velocityMmS - seriesAvg30d) / seriesAvg30d) * 100
+                    ).toFixed(1)}
+                    %
+                  </span>
+                )}
+              </span>
+            ) : (
+              <NotRecordedDash title="overall velocity not recorded" />
+            )
           }
           unit="mm/s RMS"
-          sub={selectedPointRunCtx?.point.velocityMmS != null ? "vs 30-day average · stored only" : "not recorded"}
+          sub={selectedPointRunCtx?.point.velocityMmS != null ? "vs stored 30-day mean" : "not recorded"}
         />
         <MiniStat
           title="Envelope gE / Crest CF"
           value={
-            selectedPointRunCtx?.point.envelopeG != null
-              ? selectedPointRunCtx.point.envelopeG.toFixed(3)
-              : <NotRecordedDash title="envelope energy not recorded" />
+            selectedPointRunCtx?.point.envelopeG != null ? (
+              <span className="flex items-baseline gap-1.5">
+                <span className="font-mono text-[20px] leading-none text-white">
+                  {selectedPointRunCtx.point.envelopeG.toFixed(3)}
+                </span>
+                {crestFactor != null && (
+                  <span
+                    className="font-mono text-[10px] text-slate-300"
+                    title="Crest factor rule: ≥4 impacting, ≥3 moderate, else smooth"
+                  >
+                    CF {crestFactor.toFixed(2)}
+                  </span>
+                )}
+              </span>
+            ) : (
+              <NotRecordedDash title="envelope energy not recorded" />
+            )
           }
           unit="g · CF"
-          sub="stored only"
+          sub={impactLabel != null ? `impact rule · ${impactLabel}` : "crest factor not recorded"}
         />
         <MiniStat
           title="Dominant fault"
-          value={selectedPointRunCtx?.point.faultLabel ?? <NotRecordedDash title="dominant fault not recorded" />}
-          sub={selectedPointCtxConfidence != null ? `rule-derived · ${selectedPointCtxConfidence}` : "not recorded"}
+          value={
+            <span className="text-[14px] font-semibold leading-tight text-white">
+              {selectedPointRunCtx?.point.faultLabel ?? (
+                <NotRecordedDash title="dominant fault not recorded" />
+              )}
+            </span>
+          }
+          sub={
+            selectedPointCtxConfidence != null
+              ? `rule-derived · ${selectedPointCtxConfidence}`
+              : "confidence not recorded"
+          }
         />
         <MiniStat
           title="Active alarms"
           value={
-            selectedPointRunCtx?.point.overallLimitMmS != null &&
-            selectedPointRunCtx.point.velocityMmS != null &&
-            selectedPointRunCtx.point.velocityMmS > selectedPointRunCtx.point.overallLimitMmS
-              ? "1 critical"
-              : "0"
+            <span className="flex items-baseline gap-1.5 leading-none">
+              <span
+                className={`font-mono text-[15px] ${
+                  selectedPointRunCtx?.point.velocityMmS != null &&
+                  selectedPointRunCtx.point.overallLimitMmS != null &&
+                  selectedPointRunCtx.point.overallLimitMmS > 0 &&
+                  selectedPointRunCtx.point.velocityMmS > selectedPointRunCtx.point.overallLimitMmS
+                    ? "text-red-400"
+                    : "text-white"
+                }`}
+              >
+                {selectedPointRunCtx?.point.velocityMmS != null &&
+                selectedPointRunCtx.point.overallLimitMmS != null &&
+                selectedPointRunCtx.point.overallLimitMmS > 0 &&
+                selectedPointRunCtx.point.velocityMmS > selectedPointRunCtx.point.overallLimitMmS
+                  ? 1
+                  : 0}{" "}
+                critical
+              </span>
+              <span
+                className={`font-mono text-[15px] ${
+                  selectedPointRunCtx?.point.velocityMmS != null &&
+                  selectedPointRunCtx.point.overallLimitMmS != null &&
+                  selectedPointRunCtx.point.overallLimitMmS > 0 &&
+                  selectedPointRunCtx.point.velocityMmS <= selectedPointRunCtx.point.overallLimitMmS &&
+                  selectedPointRunCtx.point.velocityMmS > selectedPointRunCtx.point.overallLimitMmS * 0.7
+                    ? "text-amber-400"
+                    : "text-white"
+                }`}
+              >
+                {selectedPointRunCtx?.point.velocityMmS != null &&
+                selectedPointRunCtx.point.overallLimitMmS != null &&
+                selectedPointRunCtx.point.overallLimitMmS > 0 &&
+                selectedPointRunCtx.point.velocityMmS <= selectedPointRunCtx.point.overallLimitMmS &&
+                selectedPointRunCtx.point.velocityMmS > selectedPointRunCtx.point.overallLimitMmS * 0.7
+                  ? 1
+                  : 0}{" "}
+                warning
+              </span>
+            </span>
           }
-          sub="severity color on exceedance"
+          sub={
+            zoneCountsTotal === 0
+              ? "no scored points stored"
+              : `selected point · fleet ${activeAlarms.critical} crit / ${activeAlarms.warning} warn`
+          }
         />
       </div>
 
-      <div className="px-4 py-2 border-b border-white/10 bg-slate-950/60">
-        <div className="flex flex-wrap items-center gap-3 mb-2">
-          <div className="flex items-center gap-1 text-[9px]">
+      <div className="grid grid-cols-1 items-start gap-3 px-4 pb-4 lg:grid-cols-[320px_minmax(0,1fr)]">
+        {/* VG3: left Worst Assets column — the window is the only scrollbar (no inner scroll containers). */}
+        <aside
+          className="min-w-0 rounded-xl border border-white/10 bg-slate-900/40 p-2"
+          aria-label="Worst assets"
+        >
+          <div className="mb-2 flex flex-wrap items-center gap-1 text-[9px]">
             {ZONE_IDS.map((zone) => {
               const active = zoneFilter === zone;
               const count = zoneCounts[zone];
@@ -404,31 +651,44 @@ export default function VibrationTab({
                 params.delete("vzf");
                 navigateApp(`?${params.toString()}`);
               }}
+              aria-pressed={zoneFilter == null}
               className="ml-1 flex h-6 items-center justify-center rounded border border-white/10 px-1.5 text-[9px] font-bold text-slate-400 hover:border-white/30 hover:text-white focus-visible:ring-2 focus-visible:ring-white"
             >
               All
             </button>
           </div>
-          <div className="relative flex-1 min-w-0">
+          <div className="relative mb-2">
             <input
-              type="text"
+              type="search"
+              value={assetSearch}
+              onChange={(event) => setAssetSearch(event.target.value)}
               placeholder="Search assets / points…"
+              aria-label="Search assets or points"
               className="w-full rounded border border-white/10 bg-slate-950 px-2 py-1 text-[10px] text-slate-100 focus:border-cyan-400 focus-visible:ring-2 focus-visible:ring-cyan-400 outline-none"
             />
           </div>
-          <p className="text-[8px] text-slate-500">{triageRows.length} rows · click a point to open tiers 2–4 in place</p>
-        </div>
+          <p className="mb-1.5 text-[9px] text-slate-500">
+            {triageRows.filter((row) => {
+              const haystack = `${row.point.assetName ?? ""} ${row.point.location ?? ""} ${row.point.pointId}`.toLowerCase();
+              return assetSearch.trim() === "" || haystack.includes(assetSearch.trim().toLowerCase());
+            }).length}{" "}
+            of {triageRows.length} stored points · click a card to load the right pane
+          </p>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
-          {triageRows.length === 0 ? (
-            <div className="col-span-3 rounded-lg border border-white/10 bg-slate-950/40 px-3 py-2 text-[10px] text-slate-400">
-              {zoneCountsTotal === 0
-                ? "No vibration measurement points stored for this tenant — triage not recorded, never inferred."
-                : `No stored measurement point matches the Zone ${zoneFilter} filter.`}
-            </div>
-          ) : (
-            triageRows.map((row) => {
-              const p = row.point;
+          <div className="space-y-1.5">
+            {triageRows.length === 0 ? (
+              <div className="rounded-lg border border-white/10 bg-slate-950/40 px-3 py-2 text-[10px] text-slate-400">
+                {zoneCountsTotal === 0
+                  ? "No vibration measurement points stored for this tenant — triage not recorded, never inferred."
+                  : `No stored measurement point matches Zone ${zoneFilter ?? "filters"} — widen the search or zone filter.`}
+              </div>
+            ) : (
+              triageRows.map((row) => {
+                const p = row.point;
+                const haystack = `${p.assetName ?? ""} ${p.location ?? ""} ${p.pointId}`.toLowerCase();
+                if (assetSearch.trim() !== "" && !haystack.includes(assetSearch.trim().toLowerCase())) {
+                  return null;
+                }
               const selected = p.pointId === selectedPointId;
               const crest: string | React.ReactNode =
                 p.crestFactor == null && p.kurtosis == null
@@ -500,9 +760,9 @@ export default function VibrationTab({
             })
           )}
         </div>
-      </div>
+        </aside>
 
-      <main className="flex-1 p-4 space-y-3 min-w-0">
+        <main className="min-w-0 space-y-3">
         {selectedPointRunCtx ? (
           <div className={`${CARD} mb-6`}>
             <div className="flex items-center justify-between mb-3">
@@ -577,12 +837,50 @@ export default function VibrationTab({
               <p className="text-[9px] text-slate-400 leading-snug font-mono mb-2">
                 {scoredComponents} scored = {zoneCountsTotal} tiered + {Math.max(0, scoredComponents - totalZone)} withheld{zoneProv === "measured" ? " · machine group/support stiffness from stored run" : " · machine group/support stiffness not recorded — ISO 20816 boundaries withheld"}.
               </p>
+              {/* VG2: ISO 20816-3 severity bar — full-width segmented bar with zone range labels
+               *  when machine group + support stiffness are stored; marker at selected velocity.
+               *  When not stored: bar renders without ranges + muted footnote (never invented bands). */}
+              {latestRun != null && latestRun.machineGroup != null && latestRun.supportStiffness != null ? (
+                <div className="mb-2" data-testid="vibration-iso-bar">
+                  <div className="mb-1 flex items-center justify-between text-[9px] uppercase tracking-wider text-slate-400">
+                    <span>ISO 20816-3 · {latestRun.machineGroup}</span>
+                    <span>mm/s RMS</span>
+                  </div>
+                  <div className="relative flex h-2 w-full overflow-hidden rounded-full">
+                    <div className="h-full bg-emerald-500/70" style={{ width: `${(2.3 / 9) * 100}%` }} title="Zone A: 0.0–2.3 Good" />
+                    <div className="h-full bg-amber-400/70" style={{ width: `${((4.5 - 2.3) / 9) * 100}%` }} title="Zone B: 2.3–4.5 Watch" />
+                    <div className="h-full bg-orange-500/70" style={{ width: `${((7.1 - 4.5) / 9) * 100}%` }} title="Zone C: 4.5–7.1 Alert" />
+                    <div className="h-full flex-1 bg-red-600/70" title="Zone D: ≥7.1 Unacceptable" />
+                    {selectedPointRunCtx?.point.velocityMmS != null && (
+                      <span
+                        data-testid="vibration-iso-marker"
+                        className="absolute -top-1 h-4 w-0.5 bg-white shadow"
+                        style={{ left: `${Math.min(98, Math.max(0, (selectedPointRunCtx.point.velocityMmS / 9) * 100))}%` }}
+                        title={`Selected point ${selectedPointRunCtx.point.velocityMmS.toFixed(2)} mm/s RMS`}
+                      />
+                    )}
+                  </div>
+                  <div className="mt-1 flex justify-between text-[9px] font-mono text-slate-500">
+                    <span>A 0.0–2.3</span>
+                    <span>B 2.3–4.5</span>
+                    <span>C 4.5–7.1</span>
+                    <span>D ≥7.1</span>
+                  </div>
+                </div>
+              ) : (
+                <div className="mb-2" data-testid="vibration-iso-bar">
+                  <div className="h-2 w-full overflow-hidden rounded-full border border-white/10 bg-slate-900/50" />
+                  <p className="mt-1 text-[9px] text-slate-500">
+                    ISO 20816-3 zone ranges withheld — machine group / support stiffness not recorded for the selected run.
+                  </p>
+                </div>
+              )}
             </>
           ) : (
             <EmptyStatusCard
               title="No vibration distribution yet"
               message="Run a vibration diagnostic to score assets into ISO 20816 health zones."
-              links={[<MigrationLink />, <TrendAnalyzerLink />]}
+              links={[<MigrationLink />]}
             />
           )}
         </div>
@@ -599,8 +897,33 @@ export default function VibrationTab({
                 )}
               </div>
               <p className="text-[10px] text-slate-400 mb-1">
-                Stored per-run series only. {demo ? "Sample dataset — demo seed, not live plant telemetry." : "No series synthesized when nothing is stored."}
+                {selectedPointRunCtx?.point.location ?? "point not recorded"} · Daily Readings ·{" "}
+                {selectedPointRunCtx?.point.runningRpm ?? latestRun?.rpm ?? null}
+                {selectedPointRunCtx?.point.runningRpm != null || latestRun?.rpm != null
+                  ? " RPM"
+                  : "RPM not recorded"}
               </p>
+              <p className="mb-1 text-[9px] text-slate-500">
+                {demo
+                  ? "Stored per-run series only. Sample dataset — demo seed, not live plant telemetry."
+                  : "Stored per-run series only; no series synthesized when nothing is stored."}
+              </p>
+              <div className="flex flex-wrap items-center gap-2 text-[9px] text-slate-400">
+                <span className="inline-flex items-center gap-1">
+                  <span className="h-1.5 w-1.5 rounded-full bg-cyan-400" aria-hidden="true" />
+                  Velocity mm/s RMS
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <span className="h-1.5 w-1.5 rounded-full bg-amber-400" aria-hidden="true" />
+                  Envelope gE
+                </span>
+                {latestRun?.machineGroup != null && latestRun.supportStiffness != null && (
+                  <span className="inline-flex items-center gap-1">
+                    <span className="h-px w-4 border-t border-dashed border-orange-400" aria-hidden="true" />
+                    ISO C/D thresholds
+                  </span>
+                )}
+              </div>
             </div>
             <TimeRangeControl value={trendRange} onChange={setTrendRange} />
           </div>
@@ -612,7 +935,7 @@ export default function VibrationTab({
                   ? "Trend series is withheld — not recorded for this tenant."
                   : "No vibration trend series recorded for this window. Run a vibration diagnostic to build the series."
               }
-              links={[<MigrationLink />, <TrendAnalyzerLink />]}
+              links={[<MigrationLink />]}
             />
           ) : (
             <div className="h-64 w-full">
@@ -624,9 +947,31 @@ export default function VibrationTab({
                   }))}
                 >
                   <CartesianGrid strokeDasharray="3 3" stroke="slate-700" vertical={false} />
+                  {/* VG4: dashed ISO 20816 boundaries from stored machine group + support stiffness only. */}
+                  {latestRun?.machineGroup != null && latestRun.supportStiffness != null && (
+                    <>
+                      <ReferenceLine
+                        y={4.5}
+                        yAxisId={0}
+                        stroke="#fb923c"
+                        strokeDasharray="4 4"
+                        strokeOpacity={0.7}
+                        label={{ value: "C 4.5", position: "insideTopRight", fontSize: 9, fill: "#fdba74" }}
+                      />
+                      <ReferenceLine
+                        y={7.1}
+                        yAxisId={0}
+                        stroke="#ef4444"
+                        strokeDasharray="4 4"
+                        strokeOpacity={0.7}
+                        label={{ value: "D 7.1", position: "insideTopRight", fontSize: 9, fill: "#fca5a5" }}
+                      />
+                    </>
+                  )}
                   <XAxis dataKey="date" type="category" tick={{ fontSize: 10, fill: "slate-500" }} />
                   <YAxis
                     dataKey="overallVelocityMmS"
+                    yAxisId={0}
                     type="number"
                     domain={["dataMin", "dataMax"]}
                     tick={{ fontSize: 10, fill: "slate-500" }}
@@ -635,6 +980,7 @@ export default function VibrationTab({
                   />
                   <YAxis
                     orientation="right"
+                    yAxisId={1}
                     dataKey="envelopeEnergyG"
                     type="number"
                     domain={["dataMin", "dataMax"]}
@@ -697,145 +1043,62 @@ export default function VibrationTab({
 
         <div className={`${CARD} mb-6`}>
           <div className="flex items-center justify-between mb-3">
-            <h3 className="text-lg font-bold text-white">Sensor / Route Health</h3>
-          </div>
-          {data?.vibrationRouteHealth == null ? (
-            <EmptyStatusCard
-              title="Route health not recorded"
-              message="Completed vs missed route counts, measurement-point validity, and sensor/gateway status are not stored for this tenant."
-              links={[<TrendAnalyzerLink />]}
-            />
-          ) : (
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-[11px]">
-              <div className="rounded-lg border border-white/10 bg-slate-950/40 p-3">
-                <p className="text-2xl font-bold font-mono text-cyan-400">
-                  {data.vibrationRouteHealth.completedRoutes != null ? data.vibrationRouteHealth.completedRoutes : "—"}
-                </p>
-                <p className="text-[9px] font-bold uppercase tracking-wider text-slate-500">Completed routes</p>
-              </div>
-              <div className="rounded-lg border border-white/10 bg-slate-950/40 p-3">
-                <p className="text-2xl font-bold font-mono text-amber-400">
-                  {data.vibrationRouteHealth.missedRoutes != null ? data.vibrationRouteHealth.missedRoutes : "—"}
-                </p>
-                <p className="text-[9px] font-bold uppercase tracking-wider text-slate-500">Missed routes</p>
-              </div>
-              <div className="rounded-lg border border-white/10 bg-slate-950/40 p-3">
-                <p className="text-[9px] font-bold text-slate-300 truncate">
-                  {data.vibrationRouteHealth.measurementPointValidity ?? "not recorded"}
-                </p>
-                <p className="text-[9px] font-bold uppercase tracking-wider text-slate-500">Channel validity</p>
-              </div>
-              <div className="rounded-lg border border-white/10 bg-slate-950/40 p-3">
-                <p className="text-[9px] font-bold text-slate-300 truncate">
-                  {`${data.vibrationRouteHealth.sensorStatus ?? "not recorded"} · ${data.vibrationRouteHealth.gatewayStatus ?? "not recorded"}`}
-                </p>
-                <p className="text-[9px] font-bold uppercase tracking-wider text-slate-500">Sensor / gateway</p>
-              </div>
-            </div>
-          )}
-        </div>
-
-        <div className={`${CARD} mb-6`}>
-          <div className="flex items-center justify-between mb-3">
-            <h3 className="text-lg font-bold text-white">Linked Work Orders</h3>
-            <button
-              type="button"
-              disabled={latestRun == null || latestRun.assetId == null}
-              onClick={() =>
-                latestRun?.assetId != null
-                  ? navigateApp(`/work-queue?tab=open&asset=${latestRun.assetId}&prefillAsset=${latestRun.assetId}`)
-                  : undefined
-              }
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-bold transition-colors cursor-pointer focus-visible:ring-2 focus-visible:ring-white ${
-                latestRun?.assetId != null ? "border-cyan-400/40 text-cyan-300 hover:bg-cyan-400/10" : "border-slate-600/40 text-slate-500"
-              }`}
-            >
-              Create work order for asset
-            </button>
-          </div>
-          {latestRun == null || latestRun.assetId == null ? (
-            <EmptyStatusCard
-              title="No asset context"
-              message="A latest vibration run with an asset is required to link work orders and pre-fill creation."
-              links={[<TrendAnalyzerLink />]}
-            />
-          ) : (
-            <div>
-              {(() => {
-                const assetWorkOrders = (data?.vibrationWorkOrders ?? []).filter(
-                  (wo) => wo.assetId === latestRun!.assetId
-                );
-                if (assetWorkOrders.length === 0) {
-                  return (
-                    <EmptyStatusCard
-                      title="No linked work orders"
-                      message={
-                        data?.vibrationWorkOrders == null
-                          ? "Work orders not stored for this tenant — no fabricated recommendations."
-                          : `No open/recommended work orders for asset ${latestRun.assetId}.`
-                      }
-                      links={[<TrendAnalyzerLink />]}
-                    />
-                  );
-                }
-                return (
-                  <table className="w-full text-left text-[11px]">
-                    <thead>
-                      <tr className="border-b border-white/10">
-                        <th className="pb-2 text-slate-400 font-semibold">Work Order</th>
-                        <th className="pb-2 text-slate-400 font-semibold">Status</th>
-                        <th className="pb-2 text-slate-400 font-semibold text-right">Due Date</th>
-                        <th className="pb-2 text-slate-400 font-semibold text-center">Recommended</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {assetWorkOrders.map((wo) => (
-                        <tr
-                          key={wo.workOrderId}
-                          className="border-b border-white/10 focus-visible:ring-2 focus-visible:ring-white outline-none"
-                          tabIndex={0}
-                          onClick={() =>
-                            latestRun?.assetId != null
-                              ? navigateApp(`/trend-analyzer?tab=vibration&asset=${latestRun.assetId}`)
-                              : undefined
-                          }
-                          onKeyDown={(e) => {
-                            if (e.key === "Enter" || e.key === " ") {
-                              e.preventDefault();
-                              latestRun?.assetId != null &&
-                                navigateApp(`/trend-analyzer?tab=vibration&asset=${latestRun.assetId}`);
-                            }
-                          }}
-                        >
-                          <td className="py-2 text-slate-300">{wo.workOrderId}</td>
-                          <td className="py-2 text-slate-400">{wo.status}</td>
-                          <td className="py-2 text-right text-slate-400 font-mono text-[10px]">
-                            {wo.dueDate != null ? new Date(wo.dueDate).toLocaleDateString() : "not recorded"}
-                          </td>
-                          <td className="py-2 text-center">
-                            <span className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[9px] font-bold ${
-                              wo.recommended ? "bg-amber-500/10 border-amber-500/40 text-amber-400" : "bg-slate-700/15 border-slate-600 text-slate-500"
-                            }`}>
-                              {wo.recommended ? "recommended" : "—"}
-                            </span>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                );
-              })()}
-            </div>
-          )}
-        </div>
-
-        <div className={`${CARD} mb-6`}>
-          <div className="flex items-center justify-between mb-3">
             <h3 className="text-lg font-bold text-white">AI Breakdown — Stored Evidence</h3>
-            <p className="text-[9px] text-slate-400">
-              Rule-derived dominant-fault callout from stored spectral peaks + envelope. No ML probability.
-              {selectedRunCtx == null ? " No run selected." : ""}
-            </p>
+            <div className="flex items-center gap-2">
+              <p className="text-[9px] text-slate-400">
+                Rule-derived dominant-fault callout from stored spectral peaks + envelope. No ML probability.
+                {selectedRunCtx == null ? " No run selected." : ""}
+              </p>
+              {/* VG7: client-side report export (JSON blob, no new dependency). */}
+              <button
+                type="button"
+                data-testid="vibration-export-report"
+                disabled={selectedRunCtx == null}
+                onClick={() => {
+                  if (selectedRunCtx == null) return;
+                  const point = selectedRunCtx.point;
+                  const run = selectedRunCtx.run;
+                  const callout = faultCallout(point);
+                  const report = {
+                    generatedAt: new Date().toISOString(),
+                    asset: point.assetName ?? null,
+                    pointId: point.pointId,
+                    location: point.location ?? null,
+                    runId: run.runId,
+                    timestamp: run.timestamp ?? null,
+                    zone: pointIsoZone(point),
+                    velocityMmS: point.velocityMmS ?? null,
+                    envelopeG: point.envelopeG ?? null,
+                    crestFactor: point.crestFactor ?? null,
+                    fault: callout.fault,
+                    confidence: callout.confidence,
+                    basis: callout.basis,
+                    demo
+                  };
+                  const blob = new Blob([JSON.stringify(report, null, 2)], {
+                    type: "application/json"
+                  });
+                  const url = URL.createObjectURL(blob);
+                  const link = document.createElement("a");
+                  link.href = url;
+                  link.download = `vibration-${point.pointId}-${run.runId}.json`;
+                  link.click();
+                  URL.revokeObjectURL(url);
+                }}
+                className={`shrink-0 rounded border px-2 py-0.5 text-[9px] font-bold transition-colors ${
+                  selectedRunCtx == null
+                    ? "cursor-not-allowed border-white/10 bg-slate-950 text-slate-500"
+                    : "cursor-pointer border-white/20 text-slate-200 hover:border-white/30 hover:bg-white/5 focus-visible:ring-2 focus-visible:ring-white"
+                }`}
+                title={
+                  selectedRunCtx == null
+                    ? "Select a stored run to export a report"
+                    : "Download the stored evidence report as JSON"
+                }
+              >
+                Export Report
+              </button>
+            </div>
           </div>
           {selectedRunCtx == null ? (
             <div className="rounded-lg border border-white/10 bg-slate-950/40 px-3 py-2 text-[10px] text-slate-400">
@@ -911,117 +1174,6 @@ export default function VibrationTab({
                           ? `Analyst agreed with rule-derived callout: "${callout.fault}". Basis: ${callout.basis}`
                           : `Analyst overrode callout. Override: "${overrideNote ?? ""}". Original rule-derived: "${callout.fault}" — ${callout.basis}`}
                       </p>
-                    </div>
-                  )}
-                </div>
-              );
-            })()
-          )}
-        </div>
-
-        <div className={`${CARD} mb-6`}>
-          <div className="flex items-center justify-between mb-3">
-            <h3 className="text-lg font-bold text-white">Point Metadata</h3>
-            <p className="text-[9px] text-slate-400">
-              Nameplate fields rendered verbatim; null = "not recorded", never inferred.
-              {selectedRunCtx == null ? " No run selected." : ""}
-            </p>
-          </div>
-          {selectedRunCtx == null ? (
-            <div className="rounded-lg border border-white/10 bg-slate-950/40 px-3 py-2 text-[10px] text-slate-400">
-              Select a stored run to load point metadata.
-            </div>
-          ) : (
-            (() => {
-              const fields = nameplateFields(selectedRunCtx.point);
-              return [
-                { label: "Motor HP", value: fields.motorHp },
-                { label: "Motor kW", value: fields.motorKw },
-                { label: "RPM", value: fields.rpm },
-                { label: "Bearing DE Model", value: fields.bearingDeModel },
-                { label: "Bearing NDE Model", value: fields.bearingNdeModel },
-                { label: "Mounting Orientation", value: fields.mountingOrientation }
-              ].map(({ label, value }) => (
-                <div key={label} className="rounded-lg border border-white/10 bg-slate-950/40 p-3">
-                  <p className="text-[9px] font-bold uppercase tracking-wider text-slate-400 mb-1">
-                    {label}
-                  </p>
-                  <p className="text-sm font-mono text-slate-100">
-                    {value != null ? String(value) : "not recorded"}
-                  </p>
-                </div>
-              ));
-            })()
-          )}
-        </div>
-
-        <div className={`${CARD} mb-6`}>
-          <div className="flex items-center justify-between mb-3">
-            <h3 className="text-lg font-bold text-white">Work-Order Export</h3>
-            <p className="text-[9px] text-slate-400">
-              Pre-fills fault + corrective action from stored evidence; attaches annotated FFT snapshot.
-              {selectedRunCtx == null ? " No run selected." : ""}
-            </p>
-          </div>
-          {selectedRunCtx == null ? (
-            <div className="rounded-lg border border-white/10 bg-slate-950/40 px-3 py-2 text-[10px] text-slate-400">
-              Select a stored run to enable work-order export.
-            </div>
-          ) : (
-            (() => {
-              const markers = availableMarkers(selectedRunCtx.point, selectedRunCtx.run).markers;
-              const prefill = buildWorkOrderPrefill({
-                point: selectedRunCtx.point,
-                run: selectedRunCtx.run,
-                axis: "x",
-                unit: "velocity",
-                markers,
-                demo
-              });
-              const disabled = prefill == null;
-              const disabledReason = disabled
-                ? selectedRunCtx.run == null
-                  ? "No stored run for this point."
-                  : "No stored fault or corrective-action mapping — work-order prefill withheld."
-                : null;
-              return (
-                <div className="space-y-3">
-                  <button
-                    type="button"
-                    disabled={disabled}
-                    onClick={() => {
-                      if (prefill != null) {
-                        navigateApp(
-                          `/work-queue?tab=open&asset=${prefill.assetId}&prefillAsset=${prefill.assetId}&workOrderFault=${encodeURIComponent(prefill.fault)}&workOrderAction=${encodeURIComponent(prefill.action)}&attachmentRef=${prefill.attachmentRef}`
-                        );
-                      }
-                    }}
-                    className={`px-3 py-1.5 rounded border text-[9px] font-bold transition-colors ${
-                      disabled
-                        ? "border-white/10 bg-slate-950 text-slate-400 cursor-not-allowed"
-                        : "border-cyan-400/40 text-cyan-300 bg-cyan-400/10 hover:bg-cyan-400/10 cursor-pointer"
-                    }`}
-                    title={disabledReason ?? "Create pre-filled work order with FFT snapshot attachment"}
-                  >
-                    {disabled ? "Export work order" : "Export work order + attach FFT snapshot"}
-                  </button>
-                  {disabled && (
-                    <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3">
-                      <p className="text-[9px] font-bold uppercase tracking-wider text-amber-400 mb-1">
-                        Disabled — honest reason
-                      </p>
-                      <p className="text-[9px] text-slate-400">{disabledReason}</p>
-                    </div>
-                  )}
-                  {!disabled && prefill != null && (
-                    <div className="rounded-lg border border-white/10 bg-slate-950/40 p-3">
-                      <p className="text-[9px] font-bold uppercase tracking-wider text-slate-400 mb-1">
-                        Prefill summary
-                      </p>
-                      <p className="text-[9px] text-slate-300 font-mono mb-1">Asset: {prefill.assetId}</p>
-                      <p className="text-[9px] text-slate-300 font-mono mb-1">Fault: {prefill.fault}</p>
-                      <p className="text-[9px] text-slate-300 font-mono mb-1">Action: {prefill.action}</p>
-                      <p className="text-[9px] text-slate-300 font-mono">Attachment: {prefill.attachmentRef}</p>
                     </div>
                   )}
                 </div>
@@ -1146,6 +1298,60 @@ export default function VibrationTab({
                       : <NotRecordedDash title="open work orders not recorded" />}
                   </span>
                 </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-400">Log inspection / note</span>
+                  <div className="flex gap-1">
+                    <button
+                      type="button"
+                      disabled={!canMaintenance}
+                      onClick={() =>
+                        logMaintenance(
+                          "Inspection",
+                          "Logged vibration inspection from the workbench."
+                        )
+                      }
+                      className="px-2 py-1 text-[9px] border border-white/10 rounded disabled:opacity-50 disabled:cursor-not-allowed hover:bg-white/10"
+                    >
+                      Log Inspection
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!canMaintenance}
+                      onClick={() =>
+                        logMaintenance("Note", "Workbench note recorded for the selected asset.")
+                      }
+                      className="px-2 py-1 text-[9px] border border-white/10 rounded disabled:opacity-50 disabled:cursor-not-allowed hover:bg-white/10"
+                    >
+                      Create Note
+                    </button>
+                  </div>
+                </div>
+                {maintenanceLogs.length > 0 && (
+                  <div className="mt-3 space-y-1">
+                    <p className="text-slate-500 font-bold uppercase tracking-wider mb-1 text-[9px]">
+                      Logged this session
+                    </p>
+                    {maintenanceLogs.map((entry, i) => (
+                      <div key={i} className="flex items-center gap-1 text-[9px] text-slate-300">
+                        <span className="font-mono">{entry.work_type}</span>
+                        <span className="text-slate-500">·</span>
+                        <span>{entry.notes}</span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setMaintenanceLogs((prev) =>
+                              prev.filter((_, k) => k !== i)
+                            );
+                            toast("Log undone", "info");
+                          }}
+                          className="underline underline-offset-2 hover:text-white cursor-pointer"
+                        >
+                          Undo
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             </div>
           </div>
@@ -1153,7 +1359,8 @@ export default function VibrationTab({
             Provenance: values from the latest stored vibration run and nameplate; absent fields are muted, never inferred.
           </p>
         </footer>
-      </main>
+        </main>
+      </div>
     </div>
   );
 }

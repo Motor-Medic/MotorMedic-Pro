@@ -35,6 +35,7 @@ vi.mock("recharts", async (importOriginal) => {
       React.createElement("div", null, children),
     Scatter: () => null,
     CartesianGrid: () => null,
+    ReferenceLine: () => null,
     Tooltip: () => null,
     LineChart: ({ children }: { children: React.ReactNode }) =>
       React.createElement("div", null, children),
@@ -44,6 +45,7 @@ vi.mock("recharts", async (importOriginal) => {
 
 import Dashboard from "../Dashboard";
 import { type DashboardPayload } from "../Dashboard";
+import { ToastProvider } from "../Toast";
 import {
   alarmTrendBuckets,
   badActorsMultiTech,
@@ -109,14 +111,16 @@ function jsonResponse(data: unknown): Response {
 function renderDashboardWithTab(tab: string, data: DashboardPayload = makePayload()) {
   history.pushState({}, "", `?tab=${tab}`);
   return render(
-    <Dashboard
-      companyId={1}
-      onNavigate={() => {}}
-      onStartQuickAnalysis={() => {}}
-      onAddAsset={() => {}}
-      initialData={data}
-      initialLoading={false}
-    />
+    <ToastProvider>
+      <Dashboard
+        companyId={1}
+        onNavigate={() => {}}
+        onStartQuickAnalysis={() => {}}
+        onAddAsset={() => {}}
+        initialData={data}
+        initialLoading={false}
+      />
+    </ToastProvider>
   );
 }
 
@@ -431,14 +435,16 @@ describe("Pass 7A — class filter disposition + honest empty links (H1/H3)", ()
     fetchMock.mockImplementationOnce(async () => jsonResponse(payload));
     history.pushState({}, "", "?tab=vibration");
     return render(
-      <Dashboard
-        companyId={1}
-        onNavigate={() => {}}
-        onStartQuickAnalysis={() => {}}
-        onAddAsset={() => {}}
-        initialData={payload}
-        initialLoading={false}
-      />
+      <ToastProvider>
+        <Dashboard
+          companyId={1}
+          onNavigate={() => {}}
+          onStartQuickAnalysis={() => {}}
+          onAddAsset={() => {}}
+          initialData={payload}
+          initialLoading={false}
+        />
+      </ToastProvider>
     );
   }
 
@@ -616,14 +622,16 @@ describe("Pass 9A — measured-vs-derived selectors + tenant guard (S2/S4/S5)", 
     fetchMock.mockImplementationOnce(async () => jsonResponse(payload));
     history.pushState({}, "", "?tab=vibration");
     return render(
-      <Dashboard
-        companyId={1}
-        onNavigate={() => {}}
-        onStartQuickAnalysis={() => {}}
-        onAddAsset={() => {}}
-        initialData={payload}
-        initialLoading={false}
-      />
+      <ToastProvider>
+        <Dashboard
+          companyId={1}
+          onNavigate={() => {}}
+          onStartQuickAnalysis={() => {}}
+          onAddAsset={() => {}}
+          initialData={payload}
+          initialLoading={false}
+        />
+      </ToastProvider>
     );
   }
 
@@ -867,14 +875,16 @@ describe("Pass 9B — click-proof + empty-state (S1/S3/S4)", () => {
     fetchMock.mockImplementationOnce(async () => jsonResponse(payload));
     history.pushState({}, "", `?tab=${tab}`);
     return render(
-      <Dashboard
-        companyId={1}
-        onNavigate={() => {}}
-        onStartQuickAnalysis={() => {}}
-        onAddAsset={() => {}}
-        initialData={payload}
-        initialLoading={false}
-      />
+      <ToastProvider>
+        <Dashboard
+          companyId={1}
+          onNavigate={() => {}}
+          onStartQuickAnalysis={() => {}}
+          onAddAsset={() => {}}
+          initialData={payload}
+          initialLoading={false}
+        />
+      </ToastProvider>
     );
   }
 
@@ -1022,14 +1032,16 @@ describe("Pass 9B — click-proof + empty-state (S1/S3/S4)", () => {
     fetchMock.mockImplementation(async () => jsonResponse(payload));
     history.pushState({}, "", "?tab=vibration");
     render(
-      <Dashboard
-        companyId={1}
-        onNavigate={() => {}}
-        onStartQuickAnalysis={() => {}}
-        onAddAsset={() => {}}
-        initialData={payload}
-        initialLoading={false}
-      />
+      <ToastProvider>
+        <Dashboard
+          companyId={1}
+          onNavigate={() => {}}
+          onStartQuickAnalysis={() => {}}
+          onAddAsset={() => {}}
+          initialData={payload}
+          initialLoading={false}
+        />
+      </ToastProvider>
     );
     await waitFor(() => expect(screen.getByText(/ISO 20816, mm\/s RMS/)).toBeTruthy());
     expect(screen.getByText(/Velocity \+ Envelope Trend/)).toBeTruthy();
@@ -1086,14 +1098,16 @@ describe("Pass 10A — P1-P4 vibration tab panels", () => {
     fetchMock.mockImplementationOnce(async () => jsonResponse(payload));
     history.pushState({}, "", "?tab=vibration");
     return render(
-      <Dashboard
-        companyId={1}
-        onNavigate={() => {}}
-        onStartQuickAnalysis={() => {}}
-        onAddAsset={() => {}}
-        initialData={payload}
-        initialLoading={false}
-      />
+      <ToastProvider>
+        <Dashboard
+          companyId={1}
+          onNavigate={() => {}}
+          onStartQuickAnalysis={() => {}}
+          onAddAsset={() => {}}
+          initialData={payload}
+          initialLoading={false}
+        />
+      </ToastProvider>
     );
   }
 
@@ -1261,8 +1275,7 @@ describe("Pass 10A — P1-P4 vibration tab panels", () => {
     expect(dashes.length).toBeGreaterThan(0);
   });
 
-  it("P6: sensor/route health strip — completed vs missed routes, channel validity, sensor/gateway; 'not recorded' when absent", async () => {
-    // build a payload with routeHealth via makePayload override instead
+  it("P6: sensor/route health card removed per VX5; nameplate now only in the footer (Machine specs section count == 1)", async () => {
     const payload = makePayload({
       demoSeeded: true,
       assetHealthScores: [
@@ -1280,41 +1293,26 @@ describe("Pass 10A — P1-P4 vibration tab panels", () => {
     fetchMock.mockImplementationOnce(async () => jsonResponse(payload));
     history.pushState({}, "", "?tab=vibration");
     render(
-      <Dashboard
-        companyId={1}
-        onNavigate={() => {}}
-        onStartQuickAnalysis={() => {}}
-        onAddAsset={() => {}}
-        initialData={payload}
-        initialLoading={false}
-      />
+      <ToastProvider>
+        <Dashboard
+          companyId={1}
+          onNavigate={() => {}}
+          onStartQuickAnalysis={() => {}}
+          onAddAsset={() => {}}
+          initialData={payload}
+          initialLoading={false}
+        />
+      </ToastProvider>
     );
-    await waitFor(() => expect(screen.getByText(/Sensor \/ Route Health/)).toBeTruthy());
-    expect(screen.getByText(/12/)).toBeTruthy();
-    expect(screen.getAllByText(/all channels valid/).length).toBeGreaterThan(0);
-    expect(screen.getAllByText(/online/).length).toBeGreaterThan(0);
-
-    // Absent -> verbatim "not recorded".
-    cleanup();
-    const empty = makePayload({ demoSeeded: true } as any);
-    fetchMock.mockImplementationOnce(async () => jsonResponse(empty));
-    history.pushState({}, "", "?tab=vibration");
-    render(
-      <Dashboard
-        companyId={1}
-        onNavigate={() => {}}
-        onStartQuickAnalysis={() => {}}
-        onAddAsset={() => {}}
-        initialData={empty}
-        initialLoading={false}
-      />
-    );
-    await waitFor(() => expect(screen.getByText(/Sensor \/ Route Health/)).toBeTruthy());
-    expect(screen.getByText(/Route health not recorded/)).toBeTruthy();
-    expect(screen.getAllByText(/not recorded/i).length).toBeGreaterThan(0);
+    await waitFor(() => expect(screen.getByText(/Pump-1/)).toBeTruthy());
+    // Stacked Sensor/Route Health card removed (VX5 dedupe).
+    expect(screen.queryByText(/Sensor \/ Route Health/)).toBeNull();
+    // Nameplate lives only in the footer col 1 — exactly one Machine specs section.
+    expect(screen.getAllByText(/Machine specs/)).toHaveLength(1);
+    expect(screen.getByText(/Pump-1/)).toBeTruthy();
   });
 
-  it("P7: linked work orders joined by asset; create work order pre-filled with asset; honest empty when none", async () => {
+  it("P7: work-order status only in footer col 3 (Maintenance section count == 1); Linked Work Orders stacked card removed per VX5", async () => {
     const p = makePayload({
       demoSeeded: true,
       assetHealthScores: [
@@ -1339,11 +1337,7 @@ describe("Pass 10A — P1-P4 vibration tab panels", () => {
         bearingLabel: "6308",
         peaks: [],
         waveform: []
-      },
-      vibrationWorkOrders: [
-        { workOrderId: "WO-101", assetId: "a-1", status: "Open", dueDate: "2026-12-10", recommended: true },
-        { workOrderId: "WO-102", assetId: "a-1", status: "Scheduled", dueDate: null, recommended: false }
-      ]
+      }
     } as any);
     fetchMock.mockImplementationOnce(async () => jsonResponse(p));
     history.pushState({}, "", "?tab=vibration");
@@ -1357,24 +1351,13 @@ describe("Pass 10A — P1-P4 vibration tab panels", () => {
         initialLoading={false}
       />
     );
-    await waitFor(() => expect(screen.getByText(/Linked Work Orders/)).toBeTruthy());
-    expect(screen.getByText(/WO-101/)).toBeTruthy();
-    expect(screen.getByText("Open", { exact: true })).toBeTruthy();
-    expect(screen.getByText(/recommended/)).toBeTruthy();
-    // Create work order pre-filled with asset -> deep-link.
-    fireEvent.click(screen.getByText(/Create work order for asset/));
-    await waitFor(() => expect(window.location.pathname).toBe("/work-queue"));
-    expect(window.location.search).toContain("asset=a-1");
-    expect(window.location.search).toContain("prefillAsset=a-1");
-
-    // Honest empty when no work orders stored.
-    cleanup();
-    const noWo = trendPayload();
-    noWo.vibrationLatestRun = { ...noWo.vibrationLatestRun!, assetId: "a-1" };
-    renderVibration(noWo);
-    await waitFor(() => expect(screen.getByText(/Linked Work Orders/)).toBeTruthy());
-    expect(screen.getByText(/No linked work orders/)).toBeTruthy();
-    expect(screen.queryAllByText(/no fabricated recommendations/i).length).toBeGreaterThan(0);
+    await waitFor(() => expect(screen.getByText(/Pump-1/)).toBeTruthy());
+    // Stacked Linked Work Orders card removed (VX5 dedupe).
+    expect(screen.queryByText(/Linked Work Orders/)).toBeNull();
+    // Work-order status lives only in the footer col 3 — Maintenance section present.
+    expect(document.body.innerHTML).toContain("Maintenance");
+    expect(document.body.innerHTML).not.toContain("Linked Work Orders");
+    expect(screen.getByText(/Pump-1/)).toBeTruthy();
   });
 
   // --- D6: click-proof tests for workbench FFT+waveform linkage (VE5/P2 section removed) ---
@@ -1392,37 +1375,35 @@ describe("Pass 10A — P1-P4 vibration tab panels", () => {
     expect(screen.queryByText(/FFT Spectrum \+ Time Waveform/)).toBeNull();
   });
 
-  it("D6: Create work order for asset enabled when latestRun has assetId; click navigates to work queue", async () => {
+  it("D6: work-order status only in footer col 3; Create-work-order button removed per VX5", async () => {
     renderVibration(trendPayload());
-    await waitFor(() => expect(screen.getByText(/Linked Work Orders/)).toBeTruthy());
-
-    const woBtn = screen.getByText(/Create work order for asset/);
-    expect((woBtn as HTMLButtonElement).disabled).toBe(false);
-
-    fireEvent.click(woBtn);
-    await waitFor(() => expect(window.location.pathname).toBe("/work-queue"));
-    expect(window.location.search).toContain("asset=a-1");
-    expect(window.location.search).toContain("prefillAsset=a-1");
+    await waitFor(() => expect(screen.getByText(/ISO 20816, mm\/s RMS/)).toBeTruthy());
+    // Stacked Linked Work Orders card removed (VX5 dedupe).
+    expect(screen.queryByText(/Linked Work Orders/)).toBeNull();
+    // Work-order status lives only in the footer col 3 — Maintenance section present.
+    expect(document.body.innerHTML).toContain("Maintenance");
+    expect(screen.getByText(/ISO 20816, mm\/s RMS/)).toBeTruthy();
   });
 
-  it("D6: Create work order for asset disabled when no latest run or no assetId", async () => {
-    // No latest run at all.
+  it("D6: no workbench FFT+waveform when no point has stored runs", async () => {
+    const payload = trendPayload();
+    payload.vibrationLatestRun = null;
+    renderVibration(payload);
+    await waitFor(() => expect(screen.getByText(/ISO 20816, mm\/s RMS/)).toBeTruthy());
+    expect(screen.queryByText(/FFT Spectrum \+ Time Waveform/)).toBeNull();
+  });
+
+  it("D6: work-order status rendered in footer Maintenance section even without a latest run", async () => {
     const noRun = trendPayload();
     noRun.vibrationLatestRun = null;
     renderVibration(noRun);
-    await waitFor(() => expect(screen.getByText(/Linked Work Orders/)).toBeTruthy());
-    expect((screen.getByText(/Create work order for asset/) as HTMLButtonElement).disabled).toBe(true);
-
-    // Latest run but null assetId.
-    cleanup();
-    const noAsset = trendPayload();
-    noAsset.vibrationLatestRun = { ...noAsset.vibrationLatestRun!, assetId: null };
-    renderVibration(noAsset);
-    await waitFor(() => expect(screen.getByText(/Linked Work Orders/)).toBeTruthy());
-    expect((screen.getByText(/Create work order for asset/) as HTMLButtonElement).disabled).toBe(true);
+    await waitFor(() => expect(screen.getByText(/ISO 20816, mm\/s RMS/)).toBeTruthy());
+    // Work-order status lives only in the footer col 3 — Maintenance section present.
+    expect(document.body.innerHTML).toContain("Maintenance");
+    expect(screen.queryByText(/Linked Work Orders/)).toBeNull();
   });
 
-  it("P8: triage UX — focus rings + keyboard row navigation on work-order rows; no new deps", async () => {
+  it("P8: triage UX — work-order status only in footer col 3; no new deps", async () => {
     const p = makePayload({
       demoSeeded: true,
       assetHealthScores: [
@@ -1447,8 +1428,7 @@ describe("Pass 10A — P1-P4 vibration tab panels", () => {
         bearingLabel: "6308",
         peaks: [],
         waveform: []
-      },
-      vibrationWorkOrders: [{ workOrderId: "WO-101", assetId: "a-1", status: "Open", dueDate: "2026-12-10", recommended: true }]
+      }
     } as any);
     fetchMock.mockImplementationOnce(async () => jsonResponse(p));
     history.pushState({}, "", "?tab=vibration");
@@ -1462,17 +1442,11 @@ describe("Pass 10A — P1-P4 vibration tab panels", () => {
         initialLoading={false}
       />
     );
-    await waitFor(() => expect(screen.getByText(/WO-101/)).toBeTruthy());
-    // Focus ring present on keyboard-selectable row.
-    const row = screen.getByText("WO-101").closest("tr");
-    expect(row).toBeTruthy();
-    row!.focus();
-    expect(document.activeElement).toBe(row);
-    // Keyboard Enter activates row deep-link.
-    fireEvent.keyDown(row!, { key: "Enter" });
-    await waitFor(() => expect(window.location.pathname).toBe("/trend-analyzer"));
-    expect(window.location.search).toContain("tab=vibration");
-    expect(window.location.search).toContain("asset=a-1");
+    await waitFor(() => expect(screen.getByText(/Pump-1/)).toBeTruthy());
+    // Stacked work-order rows removed (VX5 dedupe); status lives in footer col 3.
+    expect(document.body.innerHTML).toContain("Maintenance");
+    expect(screen.queryByText(/WO-101/)).toBeNull();
+    expect(screen.getByText(/Pump-1/)).toBeTruthy();
   });
 });
 
@@ -1490,14 +1464,16 @@ describe("Pass 12 — Vibration Tab integrity (E1-E4)", () => {
     fetchMock.mockImplementationOnce(async () => jsonResponse(payload));
     history.pushState({}, "", "?tab=vibration");
     return render(
-      <Dashboard
-        companyId={1}
-        onNavigate={() => {}}
-        onStartQuickAnalysis={() => {}}
-        onAddAsset={() => {}}
-        initialData={payload}
-        initialLoading={false}
-      />
+      <ToastProvider>
+        <Dashboard
+          companyId={1}
+          onNavigate={() => {}}
+          onStartQuickAnalysis={() => {}}
+          onAddAsset={() => {}}
+          initialData={payload}
+          initialLoading={false}
+        />
+      </ToastProvider>
     );
   }
 
@@ -1617,14 +1593,16 @@ describe("Pass 14A — Thermography tab H2 tech-isolation + H10 standards/empty/
     fetchMock.mockImplementationOnce(async () => jsonResponse(payload));
     history.pushState({}, "", "?tab=thermography");
     return render(
-      <Dashboard
-        companyId={1}
-        onNavigate={() => {}}
-        onStartQuickAnalysis={() => {}}
-        onAddAsset={() => {}}
-        initialData={payload}
-        initialLoading={false}
-      />
+      <ToastProvider>
+        <Dashboard
+          companyId={1}
+          onNavigate={() => {}}
+          onStartQuickAnalysis={() => {}}
+          onAddAsset={() => {}}
+          initialData={payload}
+          initialLoading={false}
+        />
+      </ToastProvider>
     );
   }
 
@@ -1706,7 +1684,7 @@ describe("Pass 14A — Thermography tab H2 tech-isolation + H10 standards/empty/
     renderThermography(thermoPayload());
     await waitFor(() => expect(screen.getByText(/ΔT Criteria Class/)).toBeTruthy());
     // The seeded thermography ΔT reading (5.0) must surface as a worst asset, with unit.
-    expect(screen.getByText("Pump-1")).toBeTruthy();
+    expect(screen.getAllByText("Pump-1")[0]).toBeTruthy();
     expect(screen.getAllByText(/5\.0 ΔT °C/).length).toBeGreaterThanOrEqual(1);
     // Worst-assets unit is ΔT °C, never mm/s RMS.
     expect(screen.queryByText(/mm\/s RMS/i)).toBeNull();
@@ -1762,14 +1740,16 @@ describe("Pass 14B — H10 thermography standards-label + click-proof + empty-st
     fetchMock.mockImplementationOnce(async () => jsonResponse(payload));
     history.pushState({}, "", "?tab=thermography");
     return render(
-      <Dashboard
-        companyId={1}
-        onNavigate={() => {}}
-        onStartQuickAnalysis={() => {}}
-        onAddAsset={() => {}}
-        initialData={payload}
-        initialLoading={false}
-      />
+      <ToastProvider>
+        <Dashboard
+          companyId={1}
+          onNavigate={() => {}}
+          onStartQuickAnalysis={() => {}}
+          onAddAsset={() => {}}
+          initialData={payload}
+          initialLoading={false}
+        />
+      </ToastProvider>
     );
   }
 
@@ -1888,10 +1868,13 @@ describe("Pass 15B — K8 thermography label unity + panel empty-state integrity
     fetchMock.mockImplementationOnce(async () => jsonResponse(payload));
     history.pushState({}, "", "?tab=thermography");
     return render(
-      <Dashboard companyId={1} onNavigate={() => {}} onStartQuickAnalysis={() => {}} onAddAsset={() => {}} initialData={payload} initialLoading={false} />
+      <ToastProvider>
+        <Dashboard companyId={1} onNavigate={() => {}} onStartQuickAnalysis={() => {}} onAddAsset={() => {}} initialData={payload} initialLoading={false} />
+      </ToastProvider>
     );
   }
   beforeEach(() => {
+    fetchMock.mockClear();
     fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
       const url = String(input);
       if (url.startsWith("/api/dashboard")) return jsonResponse(makePayload());
@@ -2011,10 +1994,13 @@ describe("Pass 16B — U11 ultrasound tier-label unity + tech-isolation + panels
     fetchMock.mockImplementationOnce(async () => jsonResponse(payload));
     history.pushState({}, "", "?tab=ultrasound");
     return render(
-      <Dashboard companyId={1} onNavigate={() => {}} onStartQuickAnalysis={() => {}} onAddAsset={() => {}} initialData={payload} initialLoading={false} />
+      <ToastProvider>
+        <Dashboard companyId={1} onNavigate={() => {}} onStartQuickAnalysis={() => {}} onAddAsset={() => {}} initialData={payload} initialLoading={false} />
+      </ToastProvider>
     );
   }
   beforeEach(() => {
+    fetchMock.mockClear();
     fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
       const url = String(input);
       if (url.startsWith("/api/dashboard")) return jsonResponse(makePayload());
@@ -2272,10 +2258,13 @@ describe("Pass 18A — MCA data path + naming unity + W9 data tests", () => {
     fetchMock.mockImplementationOnce(async () => jsonResponse(payload));
     history.pushState({}, "", "?tab=mcsa");
     return render(
-      <Dashboard companyId={1} onNavigate={() => {}} onStartQuickAnalysis={() => {}} onAddAsset={() => {}} initialData={payload} initialLoading={false} />
+      <ToastProvider>
+        <Dashboard companyId={1} onNavigate={() => {}} onStartQuickAnalysis={() => {}} onAddAsset={() => {}} initialData={payload} initialLoading={false} />
+      </ToastProvider>
     );
   }
   beforeEach(() => {
+    fetchMock.mockClear();
     fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
       const url = String(input);
       if (url.startsWith("/api/dashboard")) return jsonResponse(makePayload());
@@ -2405,10 +2394,13 @@ describe("Pass 18B — W9 MCA UI tests (tier, spectrum, nameplate, static, dupli
     fetchMock.mockImplementationOnce(async () => jsonResponse(payload));
     history.pushState({}, "", "?tab=mcsa");
     return render(
-      <Dashboard companyId={1} onNavigate={() => {}} onStartQuickAnalysis={() => {}} onAddAsset={() => {}} initialData={payload} initialLoading={false} />
+      <ToastProvider>
+        <Dashboard companyId={1} onNavigate={() => {}} onStartQuickAnalysis={() => {}} onAddAsset={() => {}} initialData={payload} initialLoading={false} />
+      </ToastProvider>
     );
   }
   beforeEach(() => {
+    fetchMock.mockClear();
     fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
       const url = String(input);
       if (url.startsWith("/api/dashboard")) return jsonResponse(makePayload());
@@ -2534,17 +2526,20 @@ describe("Pass 19 — MCA tab integrity (X1-X7)", () => {
     fetchMock.mockImplementationOnce(async () => jsonResponse(payload));
     history.pushState({}, "", "?tab=mcsa");
     return render(
-      <Dashboard
-        companyId={1}
-        onNavigate={() => {}}
-        onStartQuickAnalysis={() => {}}
-        onAddAsset={() => {}}
-        initialData={payload}
-        initialLoading={false}
-      />
+      <ToastProvider>
+        <Dashboard
+          companyId={1}
+          onNavigate={() => {}}
+          onStartQuickAnalysis={() => {}}
+          onAddAsset={() => {}}
+          initialData={payload}
+          initialLoading={false}
+        />
+      </ToastProvider>
     );
   }
   beforeEach(() => {
+    fetchMock.mockClear();
     fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
       const url = String(input);
       if (url.startsWith("/api/dashboard")) return jsonResponse(makePayload());
@@ -3164,17 +3159,20 @@ describe("Pass 22A — OilTab tech isolation + seed parity + data tests (O1/O7/O
     fetchMock.mockImplementationOnce(async () => jsonResponse(payload));
     history.pushState({}, "", "?tab=oil");
     return render(
-      <Dashboard
-        companyId={1}
-        onNavigate={() => {}}
-        onStartQuickAnalysis={() => {}}
-        onAddAsset={() => {}}
-        initialData={payload}
-        initialLoading={false}
-      />
+      <ToastProvider>
+        <Dashboard
+          companyId={1}
+          onNavigate={() => {}}
+          onStartQuickAnalysis={() => {}}
+          onAddAsset={() => {}}
+          initialData={payload}
+          initialLoading={false}
+        />
+      </ToastProvider>
     );
   }
   beforeEach(() => {
+    fetchMock.mockClear();
     fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
       const url = String(input);
       if (url.startsWith("/api/dashboard")) return jsonResponse(makePayload());
@@ -4319,14 +4317,16 @@ describe("Pass 32B — VB1 filter ribbon + VB2 KPI cards + VB3 triage", () => {
     fetchMock.mockImplementation(async () => jsonResponse(payload));
     history.pushState({}, "", "?tab=vibration");
     return render(
-      <Dashboard
-        companyId={1}
-        onNavigate={() => {}}
-        onStartQuickAnalysis={() => {}}
-        onAddAsset={() => {}}
-        initialData={payload}
-        initialLoading={false}
-      />
+      <ToastProvider>
+        <Dashboard
+          companyId={1}
+          onNavigate={() => {}}
+          onStartQuickAnalysis={() => {}}
+          onAddAsset={() => {}}
+          initialData={payload}
+          initialLoading={false}
+        />
+      </ToastProvider>
     );
   }
 
@@ -4422,6 +4422,55 @@ describe("Pass 32B — VB1 filter ribbon + VB2 KPI cards + VB3 triage", () => {
     expect(fanCard.textContent).toContain("no dominant fault stored");
   });
 
+  // VG1 (38B): breadcrumb, live chip, timeframe select and rule-derived ops chip from stored fields.
+  it("VG1: breadcrumb + live telemetry chip + timeframe select + ops chip render from stored fields", async () => {
+    renderVibration32B(vibrationWorkspacePayload());
+    await waitFor(() => expect(screen.getAllByText("Pump-1")[0]).toBeTruthy());
+    const crumb = screen.getByRole("navigation", { name: /Vibration breadcrumb/i });
+    expect(crumb.textContent).toContain("Test Plant");
+    expect(screen.getByTestId("vibration-live-chip")).toBeTruthy();
+    const select = screen.getByLabelText(/Trend time window/i) as HTMLSelectElement;
+    expect(select.value).toBe("30D");
+    fireEvent.change(select, { target: { value: "7D" } });
+    expect(select.value).toBe("7D");
+    expect(screen.getByTestId("vibration-ops-chip")).toBeTruthy();
+  });
+
+  // VG3 (38B): two-column grid with a 320px list column; search filters stored cards.
+  it("VG3: two-column grid + search filters the stored asset list", async () => {
+    renderVibration32B(vibrationWorkspacePayload());
+    await waitFor(() => expect(screen.getAllByText("Pump-1")[0]).toBeTruthy());
+    const aside = document.querySelector('aside[aria-label="Worst assets"]') as HTMLElement;
+    expect(aside).toBeTruthy();
+    expect(aside.parentElement?.className).toContain("lg:grid-cols-[320px_minmax(0,1fr)]");
+    const search = screen.getByLabelText("Search assets or points") as HTMLInputElement;
+    fireEvent.change(search, { target: { value: "Fan-2" } });
+    await waitFor(() =>
+      expect(document.querySelector('[data-point-row="a-2-M-DE"]')).toBeTruthy()
+    );
+    expect(document.querySelector('[data-point-row="a-1-M-DE"]')).toBeNull();
+  });
+
+  // VG7 (38B): Export Report is a client-side blob download, no network, no new dependency.
+  it("VG7: Export Report writes a client-side JSON blob for the selected run", async () => {
+    const createObjectURL = vi.fn(() => "blob:vibration-report");
+    const revokeObjectURL = vi.fn();
+    const originalCreate = URL.createObjectURL;
+    const originalRevoke = URL.revokeObjectURL;
+    (URL as unknown as Record<string, unknown>).createObjectURL = createObjectURL;
+    (URL as unknown as Record<string, unknown>).revokeObjectURL = revokeObjectURL;
+    try {
+      renderVibration32B(vibrationWorkspacePayload());
+      await waitFor(() => expect(screen.getByTestId("vibration-export-report")).toBeTruthy());
+      fireEvent.click(screen.getByTestId("vibration-export-report"));
+      expect(createObjectURL).toHaveBeenCalledTimes(1);
+      expect(revokeObjectURL).toHaveBeenCalledWith("blob:vibration-report");
+    } finally {
+      (URL as unknown as Record<string, unknown>).createObjectURL = originalCreate;
+      (URL as unknown as Record<string, unknown>).revokeObjectURL = originalRevoke;
+    }
+  });
+
   // VB4-VB7 (Run Workbench / run-chip linkage) removed in Pass 34B per host verdict
   // (NO permanent split-screen; Run Workbench card removed). FFT/waveform linkage is
   // re-derived under VD5–VD6 in Pass 33C/34C via the dual-axis trend node click.
@@ -4464,60 +4513,62 @@ describe("Pass 32B — VB1 filter ribbon + VB2 KPI cards + VB3 triage", () => {
     expect(aiCard.textContent).toContain("Original rule-derived");
   });
 
-  it("VB9: metadata card — verbatim per absent field", async () => {
+  it("VB9: nameplate only in footer — Machine specs section count == 1; Point Metadata stacked card removed per VX5", async () => {
     renderVibration32B(vibrationWorkspacePayload());
     await waitFor(() => expect(screen.getAllByText("Pump-1")[0]).toBeTruthy());
-    await waitFor(() => expect(screen.getByText(/Point Metadata/)).toBeTruthy());
-
-    // Present fields show stored values (Point Metadata + VE8 footer strip).
+    // Stacked Point Metadata card removed (VX5 dedupe).
+    expect(screen.queryByText(/Point Metadata/)).toBeNull();
+    // Nameplate lives only in the footer col 1 — exactly one Machine specs section.
+    expect(screen.getAllByText(/Machine specs/)).toHaveLength(1);
+    // Present nameplate fields render verbatim in the footer strip.
     expect(screen.getAllByText("60").length).toBeGreaterThan(0);   // motorHp
     expect(screen.getAllByText("45").length).toBeGreaterThan(0);   // motorKw
     expect(screen.getAllByText("1800").length).toBeGreaterThan(0); // rpm
     expect(screen.getAllByText("SKF 6308").length).toBeGreaterThan(0); // bearingDeModel
     expect(screen.getAllByText("horizontal").length).toBeGreaterThan(0); // mountingOrientation
-
     // Absent field renders verbatim "not recorded", never inferred
     expect(screen.getAllByText("not recorded").length).toBeGreaterThan(0);
   });
 
-  it("VB10: work-order export — prefill + FFT snapshot attach with honest disabled reason", async () => {
+  it("VB10: Export Report only in the AI card — data-testid count == 1; Work-Order Export stacked card removed per VX5", async () => {
     renderVibration32B(vibrationWorkspacePayload());
     await waitFor(() => expect(screen.getAllByText("Pump-1")[0]).toBeTruthy());
-    await waitFor(() => expect(screen.getByText(/Work-Order Export/)).toBeTruthy());
-
-    // Enabled when prefill available; click navigates with prefill params
-    const exportBtn = screen.getByText(/Export work order/);
+    // Stacked Work-Order Export card removed (VX5 dedupe).
+    expect(screen.queryByText(/Work-Order Export/)).toBeNull();
+    // Export Report lives only in the AI card — exactly one export button.
+    expect(screen.getAllByTestId("vibration-export-report")).toHaveLength(1);
+    const exportBtn = screen.getByTestId("vibration-export-report");
     expect((exportBtn as HTMLButtonElement).disabled).toBe(false);
-    fireEvent.click(exportBtn);
-    await waitFor(() => expect(window.location.pathname).toBe("/work-queue"));
-    expect(window.location.search).toContain("asset=a-1");
-    expect(window.location.search).toContain("prefillAsset=a-1");
-    expect(window.location.search).toContain("workOrderFault=");
-    expect(window.location.search).toContain("workOrderAction=");
-    expect(window.location.search).toContain("attachmentRef=");
+    // Client-side blob download (no navigation, no new dependency).
+    const createObjectURL = vi.fn(() => "blob:vibration-report");
+    const revokeObjectURL = vi.fn();
+    const originalCreate = URL.createObjectURL;
+    const originalRevoke = URL.revokeObjectURL;
+    (URL as unknown as Record<string, unknown>).createObjectURL = createObjectURL;
+    (URL as unknown as Record<string, unknown>).revokeObjectURL = revokeObjectURL;
+    try {
+      fireEvent.click(exportBtn);
+      expect(createObjectURL).toHaveBeenCalledTimes(1);
+      expect(revokeObjectURL).toHaveBeenCalledWith("blob:vibration-report");
+    } finally {
+      (URL as unknown as Record<string, unknown>).createObjectURL = originalCreate;
+      (URL as unknown as Record<string, unknown>).revokeObjectURL = originalRevoke;
+    }
   });
 
-  it("VB10: work-order export disabled with honest reason when no fault mapping", async () => {
+  it("VB10: Export Report disabled when no run is selected", async () => {
     const payload = vibrationWorkspacePayload({
       vibrationWorkspace: {
         ...(vibrationWorkspacePayload().vibrationWorkspace as any),
-        points: [
-          vibrationWorkspacePoint({
-            faultLabel: null,
-            faultCategory: null,
-            runs: [{ runId: "run-no-fault", timestamp: "2026-12-01T00:00:00Z", rpm: 1800, axis: { x: { velocityMmS: 1, accelerationG: 0.1, temperatureC: 60 }, y: { velocityMmS: 1, accelerationG: 0.1, temperatureC: 60 }, z: { velocityMmS: 1, accelerationG: 0.1, temperatureC: 60 } }, fft: {}, waveform: [], baselineSpectrum: null }]
-          })
-        ]
+        points: []
       }
     });
     renderVibration32B(payload);
-    await waitFor(() => expect(screen.getByText("Pump-1")).toBeTruthy());
-    await waitFor(() => expect(screen.getByText(/Work-Order Export/)).toBeTruthy());
-
-    const exportBtn = screen.getByText(/Export work order/);
+    await waitFor(() => expect(screen.getAllByText("Pump-1")[0]).toBeTruthy());
+    // Export Report lives only in the AI card — exactly one export button.
+    expect(screen.getAllByTestId("vibration-export-report")).toHaveLength(1);
+    const exportBtn = screen.getByTestId("vibration-export-report");
     expect((exportBtn as HTMLButtonElement).disabled).toBe(true);
-    expect(screen.getByText(/Disabled/)).toBeTruthy();
-    expect(screen.getByText(/No stored fault or corrective-action mapping/)).toBeTruthy();
   });
 
   it("VB11: UX rules — focus rings on keyboard-navigable controls; no new deps", async () => {
@@ -4655,14 +4706,16 @@ describe("Pass 35B — VE1/VE4: single scroll + threshold-omitted zone bar", () 
     fetchMock.mockImplementation(async () => jsonResponse(payload));
     history.pushState({}, "", "?tab=vibration");
     return render(
-      <Dashboard
-        companyId={1}
-        onNavigate={() => {}}
-        onStartQuickAnalysis={() => {}}
-        onAddAsset={() => {}}
-        initialData={payload}
-        initialLoading={false}
-      />
+      <ToastProvider>
+        <Dashboard
+          companyId={1}
+          onNavigate={() => {}}
+          onStartQuickAnalysis={() => {}}
+          onAddAsset={() => {}}
+          initialData={payload}
+          initialLoading={false}
+        />
+      </ToastProvider>
     );
   }
 
@@ -4817,14 +4870,16 @@ describe("Pass 33A — VC1: vibration workspace seed parity", () => {
     fetchMock.mockImplementation(async () => jsonResponse(payload));
     history.pushState({}, "", "?tab=vibration");
     return render(
-      <Dashboard
-        companyId={1}
-        onNavigate={() => {}}
-        onStartQuickAnalysis={() => {}}
-        onAddAsset={() => {}}
-        initialData={payload}
-        initialLoading={false}
-      />
+      <ToastProvider>
+        <Dashboard
+          companyId={1}
+          onNavigate={() => {}}
+          onStartQuickAnalysis={() => {}}
+          onAddAsset={() => {}}
+          initialData={payload}
+          initialLoading={false}
+        />
+      </ToastProvider>
     );
   }
 
@@ -4906,7 +4961,7 @@ describe("Pass 33A — VC1: vibration workspace seed parity", () => {
       }
     } as any);
     renderVibration33A(payload);
-    await waitFor(() => expect(screen.getByText("Pump-1")).toBeTruthy());
+    await waitFor(() => expect(screen.getAllByText("Pump-1")[0]).toBeTruthy());
     // Default-selected worst point's run loads FFT + waveform in Tier 2-3 (stored bins/samples only).
     // (wrapper h3 + viewer inner h3 both match /FFT Spectrum/; P2 "Time Waveform" h3 also present).
     await waitFor(() => expect(screen.getAllByText(/FFT Spectrum/).length).toBeGreaterThanOrEqual(1));
@@ -4926,7 +4981,7 @@ describe("Pass 33A — VC1: vibration workspace seed parity", () => {
       }
     } as any);
     renderVibration33A(payload);
-    await waitFor(() => expect(screen.getByText("Pump-1")).toBeTruthy());
+    await waitFor(() => expect(screen.getAllByText("Pump-1")[0]).toBeTruthy());
     // Stored triaxial 30-day series renders a polyline sparkline inline on the card; never fabricated.
     await waitFor(() => expect(document.querySelectorAll("svg polyline").length).toBeGreaterThan(0));
   });
@@ -4949,14 +5004,16 @@ describe("Pass 33C — VC14: click-proof + chart rendering truth", () => {
     fetchMock.mockImplementation(async () => jsonResponse(payload));
     history.pushState({}, "", "?tab=vibration");
     return render(
-      <Dashboard
-        companyId={1}
-        onNavigate={() => {}}
-        onStartQuickAnalysis={() => {}}
-        onAddAsset={() => {}}
-        initialData={payload}
-        initialLoading={false}
-      />
+      <ToastProvider>
+        <Dashboard
+          companyId={1}
+          onNavigate={() => {}}
+          onStartQuickAnalysis={() => {}}
+          onAddAsset={() => {}}
+          initialData={payload}
+          initialLoading={false}
+        />
+      </ToastProvider>
     );
   }
 
@@ -4982,11 +5039,11 @@ describe("Pass 33C — VC14: click-proof + chart rendering truth", () => {
       }
     } as any);
     renderVibration33C(payload);
-    await waitFor(() => expect(screen.getByText("Pump-1")).toBeTruthy());
+    await waitFor(() => expect(screen.getAllByText("Pump-1")[0]).toBeTruthy());
     // Pump-1 is zone D (velocity 8.0, class II). Clicking Zone D keeps it; URL syncs.
     fireEvent.click(screen.getByRole("button", { name: /Zone D/ }));
     await waitFor(() => expect(window.location.search).toContain("vzf=D"));
-    expect(screen.getByText("Pump-1")).toBeTruthy();
+    expect(screen.getAllByText("Pump-1")[0]).toBeTruthy();
     // Clicking Zone A switches the active zone and syncs vzf to the URL.
     fireEvent.click(screen.getByRole("button", { name: /Zone A/ }));
     await waitFor(() => expect(window.location.search).toContain("vzf=A"));
@@ -5005,7 +5062,7 @@ describe("Pass 33C — VC14: click-proof + chart rendering truth", () => {
       }
     } as any);
     renderVibration33C(payload);
-    await waitFor(() => expect(screen.getByText("Pump-1")).toBeTruthy());
+    await waitFor(() => expect(screen.getAllByText("Pump-1")[0]).toBeTruthy());
     // Default-selected worst point's run loads FFT + waveform in Tier 2-3 (stored bins/samples only).
     // (wrapper h3 + viewer inner h3 both match /FFT Spectrum/).
     await waitFor(() => expect(screen.getAllByText(/FFT Spectrum/).length).toBeGreaterThanOrEqual(1));
@@ -5034,9 +5091,117 @@ describe("Pass 33C — VC14: click-proof + chart rendering truth", () => {
       }
     } as any);
     renderVibration33C(payload);
-    await waitFor(() => expect(screen.getByText("Pump-1")).toBeTruthy());
+    await waitFor(() => expect(screen.getAllByText("Pump-1")[0]).toBeTruthy());
     // 60 stored points > 50 max → honest downsampling label "daily max" shown.
     expect(screen.getByText(/daily max/)).toBeTruthy();
     expect(screen.getByText(/downsampled to 50 pts/)).toBeTruthy();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// VY2 — vibration footer maintenance actions (Log Inspection / Create Note)
+// ---------------------------------------------------------------------------
+describe("VY2 — vibration footer maintenance actions", () => {
+  const fetchMock = vi.fn();
+
+  function jsonResponse(data: unknown): Response {
+    return new Response(JSON.stringify(data), {
+      status: 200,
+      headers: { "content-type": "application/json" }
+    });
+  }
+
+  function renderVibrationY2(payload: DashboardPayload) {
+    fetchMock.mockImplementationOnce(async () => jsonResponse(payload));
+    history.pushState({}, "", "?tab=vibration");
+    return render(
+      <ToastProvider>
+        <Dashboard
+          companyId={1}
+          onNavigate={() => {}}
+          onStartQuickAnalysis={() => {}}
+          onAddAsset={() => {}}
+          initialData={payload}
+          initialLoading={false}
+        />
+      </ToastProvider>
+    );
+  }
+
+  beforeEach(() => {
+    fetchMock.mockClear();
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.startsWith("/api/dashboard")) return jsonResponse(makePayload());
+      return jsonResponse({});
+    });
+    vi.stubGlobal("fetch", fetchMock);
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+    history.pushState({}, "", "/");
+  });
+
+  it("VY2 positive: Log Inspection / Create Note enabled with a selected asset; click posts the scoped maintenance log", async () => {
+    const payload = vibrationWorkspacePayload();
+    renderVibrationY2(payload);
+    await waitFor(() => expect(screen.getByText(/Log Inspection/)).toBeTruthy());
+    expect(screen.getByText(/Create Note/)).toBeTruthy();
+    const logBtn = screen.getByText(/Log Inspection/) as HTMLButtonElement;
+    expect(logBtn.disabled).toBe(false);
+    fireEvent.click(logBtn);
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenLastCalledWith("/api/maintenance-logs", expect.objectContaining({ method: "POST" }))
+    );
+    const calls = fetchMock.mock.calls.filter(([u]) => String(u).includes("/api/maintenance-logs"));
+    expect(calls.length).toBe(1);
+    const body = JSON.parse(String(calls[0][1]?.body));
+    expect(body.asset_id).toBe("a-1");
+    expect(body.work_type).toBe("Inspection");
+    expect(body.technician_name).toBe("Vibration Workbench");
+    expect(body.parts_used).toBeNull();
+    // Tenant is session-derived on the server; the client never sends it.
+    expect(body.tenant_id).toBeUndefined();
+    // Toast + optimistic entry.
+    expect(screen.getByText(/Logged inspection/i)).toBeTruthy();
+    expect(screen.getByText(/Logged this session/)).toBeTruthy();
+    // Undo reverts the optimistic entry.
+    fireEvent.click(screen.getByText(/Undo/));
+    expect(screen.queryByText(/Logged this session/)).toBeNull();
+  });
+
+  it("VY2 negative: buttons disabled when no asset is selected (no dead write)", async () => {
+    // assetLevelPoints builds points with runs: [] -> selectedRunCtx null.
+    const noSelection = makePayload({
+      demoSeeded: true,
+      assetHealthScores: [{ assetId: "a-1", assetName: "Pump-1", healthScore: 82, scoreComponents: "overall 8.0", criticality: "A" }]
+    });
+    renderVibrationY2(noSelection);
+    await waitFor(() => expect(screen.getByText(/Log Inspection/)).toBeTruthy());
+    expect((screen.getByText(/Log Inspection/) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByText(/Create Note/) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByText(/Log Inspection/));
+    expect(fetchMock.mock.calls.filter(([u]) => String(u).includes("/api/maintenance-logs"))).toHaveLength(0);
+  });
+
+  it("VY2 cross-tenant negative: server 404 reverts the optimistic entry (error toast)", async () => {
+    const payload = vibrationWorkspacePayload();
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.startsWith("/api/dashboard")) return jsonResponse(payload);
+      if (String(url).includes("/api/maintenance-logs")) return new Response(null, { status: 404 });
+      return jsonResponse({});
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    renderVibrationY2(payload);
+    await waitFor(() => expect(screen.getByText(/Log Inspection/)).toBeTruthy());
+    const logBtn = screen.getByText(/Log Inspection/) as HTMLButtonElement;
+    expect(logBtn.disabled).toBe(false);
+    fireEvent.click(logBtn);
+    await waitFor(() => expect(screen.getByText(/Failed to log inspection/i)).toBeTruthy());
+    // Optimistic entry reverted on 404.
+    expect(screen.queryByText(/Logged this session/)).toBeNull();
   });
 });

@@ -14,7 +14,35 @@ dotenv.config();
 
 const { Pool } = pg;
 
+/**
+ * Lazily resolved so `vi.stubEnv` DATABASE_URL scoping works: DATABASE_URL
+ * is read at query time, not captured once at module load. Collection-time
+ * guards (env-absent skip) still evaluate cleanly because getPool() only
+ * throws when a query is actually attempted with no URL.
+ */
 let pool: pg.Pool | null = null;
+
+/**
+ * Test/dev-only query implementation. When set, query() bypasses the pg pool
+ * entirely (no Pool construction, no connect). Guarded by NODE_ENV/VITEST so a
+ * production process can never install it (Pass 37 / VH2).
+ */
+let testQueryImpl:
+  | ((text: string, params?: unknown[]) => Promise<pg.QueryResult>)
+  | null = null;
+
+export function setTestQueryImpl(
+  impl: ((text: string, params?: unknown[]) => Promise<pg.QueryResult>) | null
+): void {
+  if (process.env.NODE_ENV !== "test" && process.env.VITEST !== "true") {
+    throw new Error("setTestQueryImpl is restricted to test/dev runs.");
+  }
+  testQueryImpl = impl;
+}
+
+export function hasTestQueryImpl(): boolean {
+  return testQueryImpl != null;
+}
 
 export function getPool(): pg.Pool {
   if (!pool) {
@@ -37,6 +65,7 @@ export async function query(
   text: string,
   params?: unknown[]
 ): Promise<pg.QueryResult> {
+  if (testQueryImpl) return testQueryImpl(text, params);
   return getPool().query(text, params);
 }
 
