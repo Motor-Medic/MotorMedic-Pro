@@ -38,7 +38,7 @@ const harness = setupHarness();
 
 afterAll(() => printGoogleChecklist("ultrasound-us1"));
 
-const TS = "2026-11-16T09:00:00.000Z";
+const TS = "2026-12-20T09:00:00.000Z";
 
 function row(id: string, peaks: Array<Record<string, unknown>>): Record<string, unknown> {
   return {
@@ -231,6 +231,42 @@ describe("SLICE-US1 negative dBµV and untouched locks", () => {
       "Measured dBµV readings only",
       "power-domain mean"
     ]);
+  });
+
+  it("renders a negative stored leak dBµV reading verbatim beside a positive control", async () => {
+    loadFixture(
+      harness,
+      fixtureWith([
+        row("us1-negative-control", [
+          {
+            type: "ultrasound",
+            mode: "leak",
+            probe_type: "airborne",
+            peak_dbmv: -5,
+            baseline_dbmv: -15,
+            delta_db: 10,
+            baseline_source: "stored"
+          }
+        ]),
+        row("us1-positive-control", [
+          {
+            type: "ultrasound",
+            mode: "leak",
+            probe_type: "airborne",
+            peak_dbmv: 42,
+            baseline_dbmv: 30,
+            delta_db: 12,
+            baseline_source: "stored"
+          }
+        ])
+      ])
+    );
+    await openTech("ultrasound", "Compressed Air Leaks");
+
+    expectTextRendered(/-5\.0 dBµV/);
+    expectTextRendered(/42\.0 dBµV/);
+    expectTextRendered(/-15\.0 dBµV/);
+    expectTextRendered(/10\.0 dB/);
   });
 
   it("keeps the CF as a linear peak/RMS ratio, never the dB difference", () => {

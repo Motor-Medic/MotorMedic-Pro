@@ -3734,3 +3734,39 @@ Surface: shared tech harness (`src/test/harness/**`), `src/components/TrendAnaly
 4. Paid-provider call? -> None.
 5. Destructive SQL? -> None.
 6. Test count decrease? -> No (env-loaded 2103 -> 2108; env-absent 2098 -> 2103, skipped 5 unchanged); increase, not decrease.
+
+---
+
+## Pass 41B decisions (verdict log) — STORED NEGATIVE dBµV VERBATIM (standing audit block v2)
+
+Surface: shared tech harness `src/test/harness/ultrasoundUs1.test.tsx` (SLICE-US1), leak inventory render path in `src/components/TrendAnalyzer.tsx` (`ueLeakReadingRows` from `windowedUeLeakAnalyses` at 5332-5334; table cell `${row.peakDb.toFixed(1)} dBµV` at 9274-9276). Trigger: env-loaded failure `ContractViolation [gate-present-when-stored] expected rendered text not found in DOM: /-5\.0 dBµV/` at `src/test/harness/contract.tsx:300` via `ultrasoundUs1.test.tsx:227`. Proved from source AND runtime; nothing contradicts tenant scoping, role gating, security middleware, or the honesty doctrine. No `.env`/secret values read or printed. No new npm dependency. No tests deleted or weakened. No commit.
+
+| # | Decision | File:line | Reason |
+|---|----------|-----------|--------|
+| 41B-1 | VZ7 breach class: `gate-present-when-stored` — a stored negative leak reading must render verbatim (`-5.0 dBµV`, ASCII hyphen-minus, one decimal, `dBµV` unit). | `contract.tsx:288-305`; `ultrasoundUs1.test.tsx:227` | Present-if-stored contract on the negative side. |
+| 41B-2 | VZ7 root cause: the leak inventory is keyed on `windowedUeLeakAnalyses` (rolling 30D window, `filterTrendByTimeRange` exact-ms predicate `trendSeries.ts:53-64`); fixture `TS = "2026-11-16"` had aged out (cutoff 2026-11-21), so the row never reached the DOM — no value existed to format. The windowing itself is intended and tested (`leaksManual.test.tsx:278` asserts the empty-window state for out-of-window scans), so the source is correct; the fixture date was the time-bomb (`ultrasoundFixtures.ts:18-23` warns fixed absolute dates roll out of window). | `TrendAnalyzer.tsx:5332-5334`; `trendSeries.ts:53-64`; `ultrasoundUs1.test.tsx:41` | Deterministic fixture date, not a source or formatter defect. |
+| 41B-3 | VZ7 formatter sweep: `${row.peakDb.toFixed(1)} dBµV` (`TrendAnalyzer.tsx:9274-9276`) and `formatUeDeltaDb` (`bearingDeltaProvenance.ts:146-147`) both use `.toFixed(1)` which preserves the sign and one decimal for negatives (`(-5).toFixed(1)` = `-5.0`, ASCII hyphen-minus, no unicode minus, no trimming). No formatter class sibling drops the sign/decimal/unit; nothing to change there. | `TrendAnalyzer.tsx:9274-9276`; `bearingDeltaProvenance.ts:146-148` | Verified by runtime DOM, not assumed. |
+| 41B-4 | VZ7 fix: `TS` moved into the window (`2026-12-20T09:00:00.000Z`, 1 day old, within the 30D window and `<= now`). The stored leak reading now renders `-5.0 dBµV`, `-15.0 dBµV`, and `10.0 dB` verbatim. | `ultrasoundUs1.test.tsx:41` | Source contract satisfied; test data corrected, no assertion weakened. |
+| 41B-5 | VZ8 demo-payload DOM regression lock: new test asserting the negative stored leak dBµV string verbatim (visible or sr-only via `bodyText()`) plus one positive-control reading (`42.0 dBµV`), keeping all existing assertions in the sibling test. | `ultrasoundUs1.test.tsx:236-282` | Positive control confirms the same formatter path for positives; negative confirms sign/decimal/unit. |
+| 41B-6 | VZ9 docs: this section records the breach class (fixture date aged out of the leak window), the formatter sweep result (`.toFixed(1)` is correct for negatives; no sibling fix needed), and the fix. | `docs/PAGE_AUDIT.md` (this section) | Standing-audit documentation. |
+
+### Gates (Pass 41B)
+- `npx tsc --noEmit` exit 0.
+- env-loaded full suite, parallel: 174 files, **2109 passed, 0 failed, 0 skipped** (baseline 2108; +1 VZ8).
+- env-loaded full suite, serial (`--no-file-parallelism`): **2109 passed, 0 failed, 0 skipped** - identical to parallel.
+- env-absent full suite (`VITEST_SKIP_ENV_FILE=1`), parallel: **2104 passed, 0 failed, exactly 5 skipped** (baseline 2103; +1 VZ8).
+- env-absent full suite, serial: **2104 passed, 0 failed, exactly 5 skipped** - identical to parallel.
+- `node scripts/auditRepo.mjs`: exit 0, HIGH=0 (51 hits, all MED R08/R11).
+- Targeted `ultrasoundUs1.test.tsx`: 9/9 passed (incl. VZ8).
+- Demo counts identical (seed untouched; no reseed).
+- Single window scroller retained (`VE1`); mockup visuals preserved (no visual changes; no `VibrationTab.tsx` edit this pass).
+- Edit bound: 3 edits (`ultrasoundUs1.test.tsx` TS date + VZ8 test; `docs/PAGE_AUDIT.md` this section); no new npm dependency; no `.env`/secret values read; no commit.
+- All edits are source fixes over test rewrites where a source fix existed; no tests deleted or weakened.
+
+### Security gate (six questions) - Pass 41B
+1. Touches tenant-owned data? -> No new data access; the leak inventory renders the tenant-scoped stored payload; no tenant predicate added/removed/weakened.
+2. Adds a route? -> No.
+3. Touches secrets/config? -> None; no `.env`/secret values read or printed.
+4. Paid-provider call? -> None.
+5. Destructive SQL? -> None.
+6. Test count decrease? -> No (env-loaded 2108 -> 2109; env-absent 2103 -> 2104, skipped 5 unchanged); increase, not decrease.
