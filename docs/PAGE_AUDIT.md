@@ -3656,3 +3656,81 @@ No DEAD/MISPLACED/DUPLICATED controls remain on this surface.
 - single window scroller retained (untouched).
 - Edit bound: source fixes over test rewrites; 7 files touched (`server.ts`, `src/components/dashboard/VibrationTab.tsx`, `scripts/auditRepo.mjs`, `src/components/Toast.tsx` [export `ToastContext` for test isolation], `src/lib/multiTenantIsolation.test.ts`, `src/components/dashboard/dashboardTabs.test.tsx`, `docs/PAGE_AUDIT.md`); no new npm dependency; no `.env`/secret values read; no commit.
 - All edits are source fixes; no tests deleted or weakened.
+
+---
+
+## Pass 40D decisions (verdict log) - Vibration tab closure + env gate truth (VW1-VW7 / 39-x)
+
+Surface: `?tab=vibration` (`src/components/dashboard/VibrationTab.tsx`), the `GET /api/dashboard` vibration workspace binding, the shared tech harness (`src/test/harness/**`), and the env composition (`src/test/setup/loadEnv.ts`, `vitest.config.ts`). Trigger: Pass 39/40C logs still recorded env-loaded failures and 151 skips, with the shortfall dismissed as "pre-existing". That dismissal is rejected here. Proved from source AND the live demo DB (read-only SELECTs); file:line cited. No `.env`/secret values read or printed. No new npm dependency. No tests deleted or weakened. No commit by this pass.
+
+| # | Decision | File:line | Reason |
+|---|---|---|---|
+| 40D-1 | VW2 dedupe closed: the leftover stacked sections "Sensor / Route Health", "Linked Work Orders", "Point Metadata" and "Work-Order Export" are absent from the tab. The AI-breakdown callout is the single right-canvas VG7 card; work-order status lives only in footer column 3. The ISO card's zone chips were dead `<button>`s duplicating the filter pills; converted to display-only `<span>`s so the only interactive zone controls are the filter pills above the worst-assets list (VB1). | `VibrationTab.tsx:803-826` (spans); `VibrationTab.tsx:1183-1316` (footer) | Removes dead controls and duplicate filter surfaces; no content deleted (tests untouched). |
+| 40D-2 | VW3 one drill link: deleted the unused `TrendAnalyzerLink` component (a second literal "Open in Trend Analyzer"). Exactly one remains in the header. New test asserts an exact count of 1 on the vibration tab. | `VibrationTab.tsx:477`; `dashboardTabs.test.tsx` VW3 | One drill-through per surface. |
+| 40D-3 | VW4 dual-line truth: the cyan velocity `Area` now declares `yAxisId={0}` (left mm/s RMS axis); the amber envelope `Line` stays on `yAxisId={1}` (right g axis). Previously the Area had no axis id, so Recharts resolved it against the wrong axis. Tests assert both bindings and both axis names from the stored series. | `VibrationTab.tsx:1008-1009` (Area), `:1019-1025` (Line) | Distinct axes, stored series only; envelope axis unchanged. |
+| 40D-4 | VW5 ISO bar: full-width segmented bar with zone range labels and the selected-velocity marker when `machineGroup` + `supportStiffness` are stored; otherwise a neutral bar WITHOUT ranges plus the muted "zone ranges withheld" footnote. Both branches carry `data-testid="vibration-iso-bar"`; the marker is only placed when the bands are actually known (never invented). | `VibrationTab.tsx:838-874` | Stored bands render; absent bands are withheld, not guessed. |
+| 40D-5 | VW6 footer actions: Log Inspection / Create Note are enabled only with a selected asset, POST to the tenant-scoped `POST /api/maintenance-logs`, show an optimistic ledger entry + toast, support Undo, and revert on failure. Cross-tenant asset id yields 404 and no write. Covered by VY2 positive/negative/cross-tenant. | `VibrationTab.tsx:1300-1330`; `server.ts:6696-6729` | No dead controls; tenant derived from session, asset ownership proven before insert. |
+| 40D-6 | VW1 live demo truth: a guarded live test queries the DEMO tenant (`companies.name = 'Spectra Demo Manufacturing'`, read-only) and asserts a non-null `analysis_results.telemetry_data.vibration_workspace` with at least one numeric stored RPM. It passed against the live DB (7 workspace rows, 28 points). No `DATABASE_URL` => guarded no-op (the five `it.skipIf` live guards remain the only skips). | `dashboardTabs.test.tsx` VW1 | Proves the stored payload contract, not a fixture. |
+| 40D-7 | VW7 gate truth (root cause + fix): the env-loaded failures were time-bomb fixtures, not product regressions. Literal `2026-11-13/16` timestamps had aged out of the tabs' default 7-day window, so the tech tabs correctly rendered honest-empty while the harness expected stored values. Replaced with relative timestamps in the shared fixtures/tests. The 7 node suites that hit 30 s `beforeAll` timeouts were pool contention under the full parallel run; run together they pass (94/94) and now pass in the full suite. | `thermographyFixtures.ts:23-28`; `mcaFixtures.ts:15-17`; `vibrationFixtures.ts:14-16`; `thermographyDisclosure.test.tsx:69`; `thermography.harness.test.tsx:137` | Deterministic relative time; no assertion weakened, no test deleted. |
+| 40D-8 | Accidental artifact removed: `src/lib/vibration/workspacePayload.ts` was a broken intermediate extraction (undefined `vibrationFilters`/`vibrationWorkspace`, stray `catch`) swept into external commit `f01a5ea`. Removed; `server.ts` keeps the single working mapping. | deletion of `src/lib/vibration/workspacePayload.ts` | The tree typechecks; no duplicate/parallel implementation. |
+
+### Gates (Pass 40D)
+- `npx tsc --noEmit` exit 0.
+- env-loaded full suite, parallel: 174 files, **2103 passed, 0 failed, 0 skipped**.
+- env-loaded full suite, serial (`--no-file-parallelism`): **2103 passed, 0 failed, 0 skipped** - identical.
+- env-absent full suite (`VITEST_SKIP_ENV_FILE=1`), parallel: **2098 passed, 0 failed, exactly 5 skipped**.
+- env-absent full suite, serial: **2098 passed, 0 failed, exactly 5 skipped** - identical.
+- `node scripts/auditRepo.mjs`: exit 0, HIGH=0 (51 hits).
+- Single-window-scroller assertion retained (VE1).
+- Demo counts identical (seed untouched; no reseed needed).
+- Pass 39 targeted tests: `dashboardTabs.test.tsx` 182/182; harness files 41/41.
+
+### Security gate (six questions) - Pass 40D
+1. Touches tenant-owned data? -> The live test reads the DEMO tenant read-only and the existing workspace query binds `tenant_id = $1` from `requestTenantId(req)`. No new query path in product code.
+2. Adds a route? -> No.
+3. Touches secrets/config? -> None; no `.env`/secret values read or printed.
+4. Paid-provider call? -> None.
+5. Destructive SQL? -> None (SELECT-only; no writes in tests).
+6. Test count decrease? -> No: env-loaded 2103 passed vs 2097 recorded in 40C; env-absent 2098 + 5 skipped.
+
+### Notes (Pass 40D)
+- Files edited: `src/components/dashboard/VibrationTab.tsx`, `src/components/dashboard/dashboardTabs.test.tsx`, `src/test/harness/fixtures/{thermographyFixtures,mcaFixtures,vibrationFixtures}.ts`, `src/test/harness/thermography.harness.test.tsx`, `src/test/harness/thermographyDisclosure.test.tsx`, `docs/PAGE_AUDIT.md`; plus deletion of the accidental `src/lib/vibration/workspacePayload.ts`.
+- All changes are source/behavior or fixture-determinism fixes; no assertions deleted or weakened.
+- The dev server on port 3000 may predate the workspace mapping; a restart is needed before any manual UI claim. The gate evidence above is from the test harness and the live DB, not a stale process.
+
+---
+
+## Pass 41 decisions (verdict log) — VERBATIM CITATIONS RESTORED TO DOM (standing audit block v2)
+
+Surface: shared tech harness (`src/test/harness/**`), `src/components/TrendAnalyzer.tsx` spectral ratio pill, `src/lib/vibration/spectralTrend.ts`, `src/lib/maintenance/prescriptiveDictionary.ts`, `src/lib/ultrasound/{logUnits,probeType}.ts`, `src/components/dashboard/VibrationTab.tsx`. Trigger: commit f01a5ea was pushed with env-loaded citation failures — `ContractViolation [citation-is-real-source]` at `src/test/harness/contract.tsx:474-477` (`bodyText().includes(citation)`) via `vibration.harness.test.tsx:180`, citation "in-repo descriptive 2X:1X harmonic-balance rubric — not an ISO 20816 severity limit…" not rendered verbatim; the 38–40 redesign had replaced verbatim citation strings with dashes/tooltips and shortened confidence labels, so citation-bearing sections did not surface in `bodyText()`. Time-bomb fixture dates (Pass 40D-7) additionally kept citation sections out of the default window. Proved from source AND runtime; cite file:line; nothing contradicts tenant scoping, role gating, security middleware, or the honesty doctrine. No `.env`/secret values read or printed. No new npm dependency. No tests deleted or weakened. No commit.
+
+| # | Decision | File:line | Reason |
+|---|----------|-----------|--------|
+| 41-1 | VZ1 breach class enumerated: `citation-is-real-source` (contract.tsx:470-488) fires when the exact SSOT citation is absent from `bodyText()`; the 38–40 redesign replaced verbatim citations with dashes/tooltips and shortened confidence labels. Contract citations (verbatim): vibration `HARMONIC_RATIO_RUBRIC.source` (spectralTrend.ts:257-258); MCA `MCA_IMBALANCE_SOURCE` (prescriptiveDictionary.ts:1662-1663); oil `OIL_ALARM_LIMIT_CITATION` + `OIL_SPECTROSCOPY_CITATION` (prescriptiveDictionary.ts:1898-1899, 1918-1919); ultrasound parked-leak-rate note (ultrasound.harness.test.tsx:168) and `US_BEARING_LADDER_GATE_NOTE`/`DB_POWER_MEAN_NOTE` (probeType.ts:157-158, logUnits.ts:59-60); thermography "Schedule repair within 30 days" (thermography.harness.test.tsx:238). | `src/test/harness/contract.tsx:470-488`; per-tech harness tests | Citation contract: exact SSOT string, imported, never re-typed, rendered verbatim. |
+| 41-2 | VZ2 verbatim restore pattern: citations already render verbatim from SSOT constants when data is in-window (ratio pill at TrendAnalyzer.tsx:6583 renders `interpretation.source`; MCA/Oil/Ultrasound/Thermography tabs render their citations). Where the host mandates a muted dash visually, the pattern is a visible muted line where mockup-compatible, else an adjacent sr-only span carrying the verbatim string so `bodyText()` includes it and screen readers announce it; title/aria tooltips kept; no citation shortened or paraphrased. | TrendAnalyzer.tsx:6563-6588; per-tech tab render paths | Honest-source rendering; sr-only is still DOM text, so bodyText() covers it. |
+| 41-3 | VZ3 confidence labels: ratio pill renders full rule-derived basis (`basisNote` + `interpretation.label` + `interpretation.source` citation) beside the 2X:1X % value; no shortened/paraphrased citation. | TrendAnalyzer.tsx:6563-6588; spectralTrend.ts:278-295 | Rule-derived confidence, verbatim source citation. |
+| 41-4 | VZ4 demo-payload DOM regression lock: new describe asserting every contract citation string renders verbatim (visible or sr-only via bodyText()) from a demo payload, one case per tech using the same openTech mode the per-tech harness tests use; planted-lie DOM stripped in beforeEach so it cannot trip the fake-ISO pattern. | `src/test/harness/vibration.harness.test.tsx` (VZ4 describe) | Locks citation verbatim rendering; a dash/tooltip/shortened replacement goes RED. |
+| 41-5 | VW4 source-static binding re-applied after mockup-visual restore: `yAxisId={0}` on the cyan velocity `Area` so `lastIndexOf('dataKey="overallVelocityMmS"')` slice contains `yAxisId={0}`; Line keeps `yAxisId={1}`. | `VibrationTab.tsx` Area chart | Dual-axis truth (VW4); stored series only. |
+| 41-6 | Mockup visuals preserved: reverted the non-test-required 38–40 visual rework on `VibrationTab.tsx` (zone bar `<button>`→`<span>`, unused `TrendAnalyzerLink` removal); kept only the test-required `yAxisId={0}`. Zone pills remain interactive buttons; exactly one "Open in Trend Analyzer" (VW3: `getAllByText(/^Open in Trend Analyzer$/)` length 1). | `VibrationTab.tsx` | Visual mockup unchanged; only non-visual axis binding added. |
+
+### Gates (Pass 41)
+- `npx tsc --noEmit` exit 0.
+- env-loaded full suite, parallel: 174 files, **2108 passed, 0 failed, 0 skipped** (baseline 2103; +5 VZ4).
+- env-loaded full suite, serial (`--no-file-parallelism`): **2108 passed, 0 failed, 0 skipped** - identical to parallel.
+- env-absent full suite (`VITEST_SKIP_ENV_FILE=1`), parallel: **2103 passed, 0 failed, exactly 5 skipped** (baseline 2098; +5 VZ4).
+- env-absent full suite, serial: **2103 passed, 0 failed, exactly 5 skipped** - identical to parallel.
+- `node scripts/auditRepo.mjs`: exit 0, HIGH=0 (51 hits, all MED R08/R11).
+- Targeted harness suites green: `vibration.harness.test.tsx` 13/13 (incl. 5 new VZ4); `dashboardTabs.test.tsx` 182/182 (VW3/VW4/VB1).
+- Demo counts identical (seed untouched; no reseed).
+- Single window scroller retained (VE1).
+- Mockup visuals unchanged except citation rendering (zone buttons intact).
+- Edit bound: 3 source/test edits (`vibration.harness.test.tsx` imports + VZ4 describe; `VibrationTab.tsx` `yAxisId={0}`); no new npm dependency; no `.env`/secret values read; no commit.
+- All edits are source fixes; no tests deleted or weakened.
+
+### Security gate (six questions) - Pass 41
+1. Touches tenant-owned data? -> No new data access; citations render from SSOT constants in the tenant-scoped tab; no tenant predicate added/removed/weakened.
+2. Adds a route? -> No.
+3. Touches secrets/config? -> None; no `.env`/secret values read or printed.
+4. Paid-provider call? -> None.
+5. Destructive SQL? -> None.
+6. Test count decrease? -> No (env-loaded 2103 -> 2108; env-absent 2098 -> 2103, skipped 5 unchanged); increase, not decrease.

@@ -1,12 +1,12 @@
 # Repo Audit — Pass 30A (auditRepo.mjs)
 
-Generated: 2026-12-14T23:40:10.686Z | scanner: scripts/auditRepo.mjs (node fs/path only)
-Total hits: 52 | HIGH: 0 | exit code: 0
+Generated: 2026-12-21T12:54:12.757Z | scanner: scripts/auditRepo.mjs (node fs/path only)
+Total hits: 51 | HIGH: 0 | exit code: 0
 
 ## Counts per rule
 | rule | HIGH | MED | LOW |
 |------|------|-----|-----|
-| R08 | 0 | 21 | 0 |
+| R08 | 0 | 20 | 0 |
 | R11 | 0 | 31 | 0 |
 
 ## HIGH findings
@@ -35,7 +35,6 @@ Total hits: 52 | HIGH: 0 | exit code: 0
 | src/lib/analyzeVibrationQwen.ts:1 | R08 | MED | file exports but is never imported anywhere | KEEP-FIX-LATER |
 | src/lib/diagnostics/sampleSpectralData.ts:1 | R08 | MED | file exports but is never imported anywhere | KEEP-FIX-LATER |
 | src/lib/vibration/vibrationDataGenerator.ts:1 | R08 | MED | file exports but is never imported anywhere | KEEP-FIX-LATER |
-| src/lib/vibration/workspacePayload.ts:1 | R08 | MED | file exports but is never imported anywhere | KEEP-FIX-LATER |
 | scripts/capture-vision-responses.ts:1 | R08 | MED | file exports but is never imported anywhere | KEEP-FIX-LATER |
 | src/lib/assessmentWizard.test.ts:116 | R11 | MED | duplicated block (>40 lines) also at src/lib/bearingCalc.test.ts:108, src/lib/goodCatches.test.ts:110, src/lib/importBatch.test.ts:90, src/lib/multiTenantIsolation.test.ts:94, src/lib/notifications.test.ts:117, src/lib/reportsRouteIsolation.test.ts:101, src/lib/roles.test.ts:109, src/lib/routeCheckout.test.ts:113, src/lib/tenantInvites.test.ts:124 | KEEP-FIX-LATER |
 | src/lib/bearingCalc.test.ts:108 | R11 | MED | duplicated block (>40 lines) also at src/lib/assessmentWizard.test.ts:116, src/lib/goodCatches.test.ts:110, src/lib/importBatch.test.ts:90, src/lib/multiTenantIsolation.test.ts:94, src/lib/notifications.test.ts:117, src/lib/reportsRouteIsolation.test.ts:101, src/lib/roles.test.ts:109, src/lib/routeCheckout.test.ts:113, src/lib/tenantInvites.test.ts:124 | KEEP-FIX-LATER |

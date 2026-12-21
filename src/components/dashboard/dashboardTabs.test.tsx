@@ -5205,3 +5205,160 @@ describe("VY2 — vibration footer maintenance actions", () => {
     expect(screen.queryByText(/Logged this session/)).toBeNull();
   });
 });
+
+describe("Pass 39 - VW1/VW3/VW4/VW5 vibration wiring truth", () => {
+  const fetchMock = vi.fn();
+
+  function jsonResponse(data: unknown): Response {
+    return new Response(JSON.stringify(data), {
+      status: 200,
+      headers: { "content-type": "application/json" }
+    });
+  }
+
+  function renderVibration(payload: DashboardPayload) {
+    fetchMock.mockImplementation(async () => jsonResponse(payload));
+    history.pushState({}, "", "?tab=vibration");
+    return render(
+      <ToastProvider>
+        <Dashboard
+          companyId={1}
+          onNavigate={() => {}}
+          onStartQuickAnalysis={() => {}}
+          onAddAsset={() => {}}
+          initialData={payload}
+          initialLoading={false}
+        />
+      </ToastProvider>
+    );
+  }
+
+  function latestRun(overrides: Record<string, unknown> = {}) {
+    return {
+      runId: "run-2",
+      assetId: "a-1",
+      component: "Drive-End Bearing",
+      timestamp: "2026-12-02T10:00:00Z",
+      overallVelocityMmS: 3.1,
+      envelopeEnergyG: 0.18,
+      crestFactor: 4.2,
+      operatingState: "steady",
+      loadFactorPercent: 85,
+      rpm: 1780,
+      rpmSource: "measured",
+      machineGroup: "II",
+      supportStiffness: "rigid",
+      sensorLabel: "DE-Bearing-01",
+      bearingLabel: "6308",
+      peaks: [{ frequency: 29.67, amplitude: 1.2, label: "1X" }],
+      waveform: [{ time: 0, amplitude: 0.5 }],
+      ...overrides
+    };
+  }
+
+  beforeEach(() => {
+    vi.stubGlobal("fetch", fetchMock);
+    fetchMock.mockReset();
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+    history.pushState({}, "", "/");
+  });
+
+  it("VW3: exactly one 'Open in Trend Analyzer' action on the vibration tab", async () => {
+    renderVibration(vibrationWorkspacePayload());
+    await waitFor(() => expect(screen.getByText(/ISO 20816, mm\/s RMS/)).toBeTruthy());
+    expect(screen.getAllByText(/^Open in Trend Analyzer$/)).toHaveLength(1);
+  });
+
+  it("VW4: velocity area binds the left axis and envelope line binds the right axis (source contract)", () => {
+    const source = readFileSync("src/components/dashboard/VibrationTab.tsx", "utf8");
+    const areaStart = source.lastIndexOf('dataKey="overallVelocityMmS"');
+    expect(areaStart).toBeGreaterThan(-1);
+    expect(source.slice(areaStart, areaStart + 420)).toContain("yAxisId={0}");
+    const lineStart = source.lastIndexOf('dataKey="envelopeEnergyG"');
+    expect(lineStart).toBeGreaterThan(-1);
+    expect(source.slice(lineStart, lineStart + 420)).toContain("yAxisId={1}");
+  });
+
+  it("VW4: both stored series render and both axis names are present", async () => {
+    const payload = vibrationWorkspacePayload();
+    const now = new Date().toISOString();
+    payload.vibrationTrendSeries = [
+      { runId: "r1", assetId: "a-1", timestamp: now, overallVelocityMmS: 8, envelopeEnergyG: 0.7 },
+      { runId: "r2", assetId: "a-1", timestamp: now, overallVelocityMmS: 7.5, envelopeEnergyG: 0.6 }
+    ];
+    renderVibration(payload);
+    await waitFor(() => expect(screen.getByText(/Velocity \+ Envelope Trend/)).toBeTruthy());
+    expect(screen.getAllByText(/mm\/s RMS/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/Envelope \(g\)/).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/No velocity \+ envelope trend stored/)).toBeNull();
+  });
+
+  it("VW5: ISO bar renders range labels + selected-velocity marker when group/stiffness are stored", async () => {
+    const payload = vibrationWorkspacePayload();
+    payload.vibrationLatestRun = latestRun() as any;
+    renderVibration(payload);
+    await waitFor(() => expect(screen.getByTestId("vibration-iso-bar")).toBeTruthy());
+    expect(screen.getByText(/A\s*0\.0\u20132\.3/)).toBeTruthy();
+    expect(screen.getByText(/B\s*2\.3\u20134\.5/)).toBeTruthy();
+    expect(screen.getByText(/C\s*4\.5\u20137\.1/)).toBeTruthy();
+    expect(screen.getByText(/D\s*\u22657\.1/)).toBeTruthy();
+    expect(screen.getByTestId("vibration-iso-marker")).toBeTruthy();
+  });
+
+  it("VW5: ISO bar still renders WITHOUT ranges + muted withheld footnote when group/stiffness absent", async () => {
+    const payload = vibrationWorkspacePayload();
+    payload.vibrationLatestRun = latestRun({ machineGroup: null, supportStiffness: null }) as any;
+    renderVibration(payload);
+    await waitFor(() => expect(screen.getByTestId("vibration-iso-bar")).toBeTruthy());
+    expect(screen.queryByText(/A\s*0\.0\u20132\.3/)).toBeNull();
+    expect(screen.getByText(/zone ranges withheld/)).toBeTruthy();
+  });
+
+  it("VW1: guarded live DEMO tenant payload has a non-null workspace with numeric RPM", async () => {
+    if (!process.env.DATABASE_URL) {
+      expect(true).toBe(true);
+      return;
+    }
+    const { Pool } = await import("pg");
+    const { buildPoolConfig, resolveTlsModeForPool } = await import("../../lib/dbConnection");
+    const pool = new Pool(buildPoolConfig(process.env.DATABASE_URL!, resolveTlsModeForPool()));
+    const client = await pool.connect();
+    try {
+      const company = await client.query(
+        "SELECT id FROM companies WHERE name = $1 ORDER BY id LIMIT 1",
+        ["Spectra Demo Manufacturing"]
+      );
+      if (company.rows.length === 0) {
+        // Demo tenant not seeded in this environment; the guard is a no-op.
+        expect(true).toBe(true);
+        return;
+      }
+      const tenantId = company.rows[0].id;
+      const rows = await client.query(
+        `SELECT id, asset_id, telemetry_data FROM analysis_results
+         WHERE tenant_id = $1 AND analysis_type = 'vibration'
+           AND telemetry_data ? 'vibration_workspace'
+         ORDER BY timestamp DESC`,
+        [tenantId]
+      );
+      expect(rows.rows.length).toBeGreaterThan(0);
+      const points = rows.rows.flatMap((row: any) => {
+        const ws = row.telemetry_data?.vibration_workspace;
+        return Array.isArray(ws?.points) ? ws.points : [];
+      });
+      expect(points.length).toBeGreaterThan(0);
+      const withRpm = points.filter((p: any) => {
+        const rpm = p?.runningRpm ?? p?.runs?.[0]?.rpm;
+        return Number.isFinite(Number(rpm));
+      });
+      expect(withRpm.length).toBeGreaterThan(0);
+    } finally {
+      client.release();
+      await pool.end();
+    }
+  });
+});

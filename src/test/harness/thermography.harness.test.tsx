@@ -134,7 +134,7 @@ describe("SLICE-THERMO-FAULT — small-ΔT stored-verdict honesty", () => {
         id: "thermo-small-delta-unclassified",
         asset_id: "M-101",
         analysis_type: "thermography",
-        timestamp: "2026-11-13T09:00:00.000Z",
+        timestamp: new Date(Date.now() - 86_400_000).toISOString(),
         health_score: 90,
         primary_fault: null,
         recommendations: [],

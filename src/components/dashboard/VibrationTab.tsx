@@ -1009,6 +1009,7 @@ export default function VibrationTab({
                   <Area
                     type="monotone"
                     dataKey="overallVelocityMmS"
+                    yAxisId={0}
                     stroke="#22d3ee"
                     strokeWidth="2"
                     dot={false}

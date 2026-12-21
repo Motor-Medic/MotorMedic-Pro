@@ -11,8 +11,10 @@
  */
 import type { TechFixtures } from "../contract";
 
-const TS_A = "2026-11-13T09:00:00.000Z";
-const TS_B = "2026-11-13T11:00:00.000Z";
+// Relative, not pinned: the vibration tech tab filters stored runs against the
+// default window, so literal dates age out and the gates read "empty".
+const TS_A = new Date(Date.now() - 86_400_000).toISOString();
+const TS_B = new Date(Date.now() - 86_400_000 + 2 * 3_600_000).toISOString();
 
 type Row = Record<string, unknown>;
 

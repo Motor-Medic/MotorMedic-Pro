@@ -1,6 +1,6 @@
 {
-  "generatedAt": "2026-12-14T23:40:10.678Z",
-  "totalHits": 52,
+  "generatedAt": "2026-12-21T12:54:12.749Z",
+  "totalHits": 51,
   "highCount": 0,
   "rules": [
     {
@@ -12,7 +12,7 @@
     {
       "rule": "R08",
       "HIGH": 0,
-      "MED": 21,
+      "MED": 20,
       "LOW": 0
     }
   ],
@@ -180,15 +180,6 @@
       }
     ],
     "src/lib/vibration/vibrationDataGenerator.ts": [
-      {
-        "line": 1,
-        "rule": "R08",
-        "severity": "MED",
-        "evidence": "file exports but is never imported anywhere",
-        "disposition": "KEEP-FIX-LATER"
-      }
-    ],
-    "src/lib/vibration/workspacePayload.ts": [
       {
         "line": 1,
         "rule": "R08",

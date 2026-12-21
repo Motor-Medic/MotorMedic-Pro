@@ -13,7 +13,7 @@
  *
  * MUTATION TESTS prove every contract can FAIL (a planted lie must go RED).
  */
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { cleanup } from "@testing-library/react";
 
 import {
@@ -33,7 +33,22 @@ import {
   printGoogleChecklist,
   setupHarness
 } from "./contract";
-import { vibrationFixtures } from "./fixtures";
+import {
+  mcaFixtures,
+  oilFixtures,
+  thermographyFixtures,
+  ultrasoundFixtures,
+  vibrationFixtures
+} from "./fixtures";
+import { HARMONIC_RATIO_RUBRIC } from "../../lib/vibration/spectralTrend";
+import {
+  MCA_IMBALANCE_SOURCE,
+  OIL_ALARM_LIMIT_CITATION,
+  OIL_SPECTROSCOPY_CITATION
+} from "../../lib/maintenance/prescriptiveDictionary";
+import { saveEquipmentStore } from "../../data/equipmentDb";
+import type { TechFixtureState, TechId } from "./contract";
+import { equipmentStoreWithVoltage } from "./contract";
 
 const harness = setupHarness();
 
@@ -196,3 +211,74 @@ function screen_getRatio(): HTMLElement {
   if (!el) throw new Error("spectral-2x1x-ratio not rendered");
   return el as HTMLElement;
 }
+
+/**
+ * Pass 41 VZ4 — demo-payload DOM regression lock.
+ *
+ * Every contract citation string (enforced by expectCitationIsRealSource in
+ * the per-tech harness tests) must render verbatim from a demo payload,
+ * whether visible or sr-only (bodyText() covers both). A redesign that
+ * replaces a citation with a dash, tooltip, or shortened label goes RED here.
+ * Mirrors the per-tech known-good openTech + citation contract so the mode
+ * each citation appears under is the same one the harness tests use.
+ */
+describe("SLICE-HARNESS demo-payload citation verbatim (Pass 41 VZ4)", () => {
+  // M4 plants a lie directly on document.body (not a React container), so it is
+  // not removed by testing-library cleanup. Strip it before each VZ4 case so
+  // the fabricated ISO claim cannot trip the citation fake-pattern check.
+  beforeEach(() => {
+    document
+      .querySelectorAll('[data-harness-mutation="planted-lie"]')
+      .forEach((el) => el.remove());
+  });
+
+  const cases: Array<{
+    tech: TechId;
+    fixture: TechFixtureState;
+    mode?: string | RegExp;
+    setup?: () => void;
+    citations: string[];
+  }> = [
+    {
+      tech: "vibration",
+      fixture: vibrationFixtures.edge,
+      mode: "Spectral & Harmonics",
+      citations: [HARMONIC_RATIO_RUBRIC.source]
+    },
+    {
+      tech: "mca",
+      fixture: mcaFixtures.good,
+      setup: () => saveEquipmentStore(equipmentStoreWithVoltage("460 V")),
+      citations: [MCA_IMBALANCE_SOURCE]
+    },
+    {
+      tech: "oil_analysis",
+      fixture: oilFixtures.good,
+      citations: [OIL_ALARM_LIMIT_CITATION, OIL_SPECTROSCOPY_CITATION]
+    },
+    {
+      tech: "ultrasound",
+      fixture: ultrasoundFixtures.good,
+      mode: "Compressed Air Leaks",
+      citations: [
+        "Measured dBµV readings only — the derived leak-rate model is parked (SLICE-VS8) and does not run on this tab."
+      ]
+    },
+    {
+      tech: "thermography",
+      fixture: thermographyFixtures.good,
+      citations: ["Schedule repair within 30 days"]
+    }
+  ];
+
+  for (const c of cases) {
+    it(`renders every ${c.tech} contract citation verbatim from demo payload`, async () => {
+      c.setup?.();
+      loadFixture(harness, c.fixture);
+      await openTech(c.tech, c.mode);
+      for (const citation of c.citations) {
+        expectCitationIsRealSource(citation);
+      }
+    });
+  }
+});

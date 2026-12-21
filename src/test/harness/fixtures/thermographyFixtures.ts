@@ -20,7 +20,12 @@
  */
 import type { TechFixtureState, TechFixtures } from "../contract";
 
-const TS_A = "2026-11-13T09:00:00.000Z";
+/**
+ * Relative, not pinned: the tech tabs filter stored runs against the default
+ * 7D window, so a literal date becomes a time bomb (fails ~7 days after it is
+ * written). daysAgoIso is hoisted from the bottom of this module.
+ */
+const TS_A = daysAgoIso(1);
 
 type Row = Record<string, unknown>;
 

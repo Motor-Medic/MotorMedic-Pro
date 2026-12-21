@@ -66,7 +66,7 @@ function row(
     asset_id: "asset-1",
     component: null,
     analysis_type: "thermography",
-    timestamp: "2026-11-13T09:00:00.000Z",
+    timestamp: new Date(Date.now() - 86_400_000).toISOString(),
     health_score: 60,
     primary_fault: "Loose connection",
     fault_list: [],

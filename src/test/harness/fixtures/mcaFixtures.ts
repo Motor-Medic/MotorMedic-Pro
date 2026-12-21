@@ -14,7 +14,9 @@
 import type { TechFixtures } from "../contract";
 import { MCA_IMBALANCE_SOURCE } from "../../../lib/maintenance/prescriptiveDictionary";
 
-const TS_A = "2026-11-13T09:00:00.000Z";
+// Relative, not pinned: MCA trend/KPI gates read the default 7D window, so a
+// literal date becomes a time bomb once it ages out of the window.
+const TS_A = new Date(Date.now() - 86_400_000).toISOString();
 
 type Row = Record<string, unknown>;
 
