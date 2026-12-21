@@ -25,7 +25,7 @@ export default defineConfig({
           environment: 'jsdom',
           include: ['src/**/*.test.tsx'],
           exclude: [...configDefaults.exclude, ...NODE_RUNTIME_TSX_TESTS],
-          setupFiles: ['./src/test/setup/jsdomStorage.ts'],
+          setupFiles: ['./src/test/setup/loadEnv.ts', './src/test/setup/jsdomStorage.ts'],
         },
       },
       {
@@ -34,6 +34,7 @@ export default defineConfig({
           name: 'node',
           environment: 'node',
           include: ['src/**/*.test.ts', ...NODE_RUNTIME_TSX_TESTS],
+          setupFiles: ['./src/test/setup/loadEnv.ts'],
         },
       },
     ],
