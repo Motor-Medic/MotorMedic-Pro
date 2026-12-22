@@ -1,6 +1,6 @@
 # Repo Audit — Pass 30A (auditRepo.mjs)
 
-Generated: 2026-12-22T13:15:24.710Z | scanner: scripts/auditRepo.mjs (node fs/path only)
+Generated: 2026-12-22T14:47:39.225Z | scanner: scripts/auditRepo.mjs (node fs/path only)
 Total hits: 51 | HIGH: 0 | exit code: 0
 
 ## Counts per rule

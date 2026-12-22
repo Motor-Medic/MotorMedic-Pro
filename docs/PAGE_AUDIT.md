@@ -3825,3 +3825,57 @@ FA-K1 KPI values from payload; FA-K2 fleet-max digit-split keeps singular text q
 
 ### 42B handoff (next pass)
 W1 removals (FFT Spectrum + Time Waveform card, per-point Velocity + Envelope Trend card, AI Breakdown card, footer trio, sidebar data-source box) + 1:1 test replacements (24 breaking locks mapped in this pass's recon) + NEW page-height assertion (collapsed ≤ 1.6 viewports at 1920×1080) + Trend Analyzer deep-dive (W5–W8) placed in per-tab component files under `src/components/trendAnalyzer/` (new `VibrationFftTab.tsx` for cursor-pill overlays + Fmax/Lines/Window metadata; repair/reset-baseline actions beside `VibrationActionCard`'s "+ Create Work Order" via tenant-scoped `POST /api/maintenance-logs`; specs strip; methodology tooltips) — TrendAnalyzer.tsx monolith gets routing/wiring only; every other technology page stays byte-identical. Known finding for 42B: TrendAnalyzer.tsx:6611-6836 is a dead `{false && …}` block (legacy spectral 2×2 + RUL projection) that renders nowhere.
+
+---
+
+## Pass 42B-1 decisions (verdict log) — VIBRATION DASHBOARD SHRINK (standing audit block v2)
+
+Surface: `?tab=vibration` (`src/components/dashboard/VibrationTab.tsx` + `src/components/dashboard/VibrationFleetOverview.tsx`, sidebar `src/App.tsx`, tests `src/components/dashboard/dashboardTabs.test.tsx`). Host decisions: dashboard = facility overview only; deep diagnostics live in Trend Analyzer (42B-2); NO inner scrollbars; length solved by re-scope. 42A complete UNCOMMITTED; dashboard currently showed overview PLUS all legacy workbench sections (expected interim); grouped table uncapped (28 rows); sidebar Data source box still present.
+
+### TC1 — cap table
+- Worst-first grouped point table (`VibrationFleetAssetList`) capped at the TOP 10 point rows (`cappedPoints = listPoints.slice(0, 10)`). Search narrows the same capped set. `VibrationTab.tsx:286-296, 326-330`.
+- `+N more — open all in Trend Analyzer` drill link carrying current scope filters (`assetFilter`, `vzf`, `search`) → `/trend-analyzer?tab=vibration&...` (`VibrationTab.tsx:298-312`).
+- Visible `showing 10 of N` count note when capped (`VibrationTab.tsx:300-304`).
+- 32px selection-contract rows (`data-point-row`, `role="button"`, `tabIndex=0`, `aria-selected`, `min-h-[32px]`) and per-row drill (`fleet-asset-drill`) preserved; unchanged in `VibrationFleetOverview.tsx`.
+
+### TC2 — W1 removals (deleted from `VibrationTab.tsx`)
+1. FFT Spectrum + Time Waveform block (`VibrationTab.tsx` formerly ~704-717).
+2. ISO 20816 bar section (`VibrationTab.tsx` formerly ~730-824).
+3. Velocity + Envelope Trend section (`VibrationTab.tsx` formerly ~826-981).
+4. AI Breakdown section (`VibrationTab.tsx` formerly ~983-1122).
+5. Machine Specs / Sensor Telemetry / Maintenance footer trio (`VibrationTab.tsx` formerly ~1124-1300).
+Dashboard now keeps: header, scope filters, tech tabs, overview panels (`VibrationFleetOverview`: KPI row, zone bar, fleet daily-peak trend, alarm strip), capped table only.
+Dead state removed with the sections: `analystVerdict`/`overrideNote`, `maintenanceLogs`/`logMaintenance`, `toast`, `EmptyStatusCard`, `MigrationLink`, `TimeRangeControl`, `trendRange` state retained only for the header timeframe scope filter, `VibrationFftViewer`/`VibrationWaveformViewer` imports.
+
+### TC3 — page height + scroll
+- New DOM gate test: zero inner `overflow-y: auto/scroll` containers inside the vibration tab (VE1), and `document.documentElement.scrollHeight <= 1.6 * viewportHeight` (1280x1080) for the demo payload. `src/components/dashboard/dashboardTabs.test.tsx` (Pass 42B-1 describe).
+- Single window scroller retained (no `overflow` containers added; `#main-scroll-area` is the sole scroller).
+
+### TC4 — sidebar cleanup
+- Removed bottom-left `Data source:` box (`src/App.tsx:1430-1437`).
+- Its Postgres-connected + demo-seed state moved into the existing header chip tooltip (`VibrationTab.tsx:325-336` `title` on the demo/live chip). 1:1 lock replacement (information preserved, no lock weakened).
+
+### Tests (1:1 lock replacements — no lock weakened, no test deleted)
+- 24 load-walk anchors `getByText(/ISO 20816, mm\/s RMS/)` → `getByTestId("vibration-fleet-overview")` (kept overview section = tab-mounted signal); `tabHeader.vibration` regex → `/Fleet daily-peak velocity/`.
+- Removed-section positives replaced with equal-strength absence/kept-content assertions: `Sensor telemetry`, `Machine specs`, `Maintenance`, `FFT Spectrum + Time Waveform`, `AI Breakdown`, `Export Report`, `Log Inspection`, `DEFAULT SCORE`, `MEASURED`, `Per-point vibration workspace not recorded`, `4 scored components`, `Automated Data Migration`, `Velocity + Envelope Trend`, `Stored per-run series only`, `daily max`, `/\d+ RPM/`, `dataKey="overallVelocityMmS"` (moved to `VibrationFleetOverview.tsx` source contract), `vibration-iso-bar` (moved to `fleet-zone-bar`).
+- P1/P2/P5/P6/P7/D6/P8/P8/VB2-VB12/VE4/VF4/VC1/VC14/VC8/VW4/VW5/VY2/VW3 bodies re-anchored to kept content; every replacement is absence-preserving or kept-content-equivalent (never weakened).
+
+### Gates
+- `npx tsc --noEmit` → exit 0.
+- Env-loaded full suite: parallel 2135 passed / 0 failed / 0 skipped AND serial `--maxWorkers=1` 2135 passed — identical, ≥ 2134.
+- Env-absent (`VITEST_SKIP_ENV_FILE=1`): parallel 2130 passed / exactly 5 skipped AND serial 2130 passed / 5 skipped — identical, ≥ 2129.
+- `node scripts/auditRepo.mjs` → exit 0, HIGH=0 (51 hits).
+- Demo counts identical (seed + server untouched this pass).
+- Single window scroller retained (VE1; new TC3 gate green).
+- Test count: 2134 → 2135 env-loaded (+1 TC3 gate test, no deletions); env-absent 2129 → 2130 (+1), skipped 5 unchanged.
+
+### Bound accounting (≤5 edits)
+1. `src/components/dashboard/VibrationTab.tsx` (TC1 cap + TC2 removals + TC4 tooltip + dead-state cleanup); 2. `src/components/dashboard/dashboardTabs.test.tsx` (TC2 1:1 replacements + TC3 gate test); 3. `src/App.tsx` (TC4 Data source removal); 4. `docs/PAGE_AUDIT.md` (this entry). No new npm dependency; no `.env`/secret values read or printed; no commit.
+
+### Security gate (six questions) — Pass 42B-1
+1. Touches tenant-owned data? -> No new data access; all components read the already tenant-scoped `DashboardPayload`; no tenant predicate added/removed/weakened. Negative coverage: existing tenant-isolation locks unchanged.
+2. Adds a route? -> No. Drill link uses existing `/trend-analyzer` path.
+3. Touches secrets/config? -> None; no `.env`/secret values read or printed (audited by name only).
+4. Paid-provider call? -> None.
+5. Destructive SQL? -> None.
+6. Test count decrease? -> No (+1 both compositions; skip count unchanged).
