@@ -19,13 +19,14 @@ import {
 import { type DashboardPayload } from "../Dashboard";
 import VibrationFftViewer from "./VibrationFftViewer";
 import VibrationWaveformViewer from "./VibrationWaveformViewer";
+import VibrationFleetOverview, {
+  VibrationFleetAssetList,
+  VibrationProvenanceBadge
+} from "./VibrationFleetOverview";
 import {
   computeVibrationKpis,
   faultCallout,
-  ISO_ZONE_COLOR,
   pointIsoZone,
-  vibrationTriageRows,
-  triaxialSparklinePaths,
   assetLevelPoints,
   type VibrationPoint,
   type VibrationPointRun,
@@ -243,7 +244,19 @@ export default function VibrationTab({
     }
     return pts;
   }, [classScopedPoints, zoneFilter]);
-  const triageRows = useMemo(() => vibrationTriageRows(focusedPoints), [focusedPoints]);
+  // Aside search state — declared before the list memo that reads it.
+  const [assetSearch, setAssetSearch] = useState("");
+  // Search narrows the grouped asset list (same haystack as the pre-42A cards);
+  // non-matching groups unmount entirely (VG3 lock).
+  const listPoints = useMemo(() => {
+    const needle = assetSearch.trim().toLowerCase();
+    if (needle === "") return focusedPoints;
+    return focusedPoints.filter((point) =>
+      `${point.assetName ?? ""} ${point.location ?? ""} ${point.pointId}`
+        .toLowerCase()
+        .includes(needle)
+    );
+  }, [focusedPoints, assetSearch]);
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
   const [analystVerdict, setAnalystVerdict] = useState<"agree" | "override" | null>(null);
   const [overrideNote, setOverrideNote] = useState<string | null>(null);
@@ -270,11 +283,6 @@ export default function VibrationTab({
       return tb - ta;
     });
   }, [workspacePoints]);
-
-  function pathsVisible(point: VibrationPoint): boolean {
-    const tri = point.triaxial30d ?? [];
-    return ["h", "v", "a"].some((key) => tri.some((s) => s[key] != null && Number.isFinite(s[key])));
-  }
 
   function MiniStat({
     title,
@@ -303,7 +311,6 @@ export default function VibrationTab({
     );
   }
 
-  const [assetSearch, setAssetSearch] = useState("");
   // Toast is provided by the app shell (main.tsx wraps in ToastProvider). In
   // tests that render the tab without a provider, degrade to a no-op instead
   // of throwing so the tab stays renderable in isolation.
@@ -414,31 +421,17 @@ export default function VibrationTab({
           </span>
         </nav>
         <div className="flex items-center gap-2">
-          {/* VG1: live telemetry chip only when sensor status is stored, else muted dash. */}
-          {(() => {
-            const sensorStatus =
+          {/* VG1 + W3: provenance badge — demo seeds render the amber seeded-feed
+           *  badge (never green live); green live telemetry only when the sensor
+           *  status is stored on a non-demo tenant; else muted dash. */}
+          <VibrationProvenanceBadge
+            demo={demo}
+            sensorStatus={
               data?.vibrationRouteHealth?.sensorStatus ??
               selectedPointRunCtx?.point.sensor?.status ??
-              null;
-            return sensorStatus != null ? (
-              <span
-                data-testid="vibration-live-chip"
-                className="inline-flex items-center gap-1 rounded border border-emerald-500/40 bg-emerald-500/10 px-2 py-0.5 text-[9px] font-bold uppercase text-emerald-400"
-                title={`Sensor status: ${sensorStatus}`}
-              >
-                <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" aria-hidden="true" />
-                Live telemetry · {sensorStatus}
-              </span>
-            ) : (
-              <span
-                data-testid="vibration-live-chip"
-                className="inline-flex items-center gap-1 rounded border border-white/10 bg-slate-950 px-2 py-0.5 text-[9px] font-bold uppercase text-slate-500"
-              >
-                <span className="h-1.5 w-1.5 rounded-full bg-slate-600" aria-hidden="true" />
-                Live telemetry <NotRecordedDash title="sensor status not recorded" />
-              </span>
-            );
-          })()}
+              null
+            }
+          />
           <label
             htmlFor="vibration-timeframe"
             className="text-[10px] uppercase tracking-wider text-slate-500"
@@ -606,6 +599,21 @@ export default function VibrationTab({
         />
       </div>
 
+      {/* PASS 42A: facility-wide fleet overview (W2) — KPI row, ISO zone bar,
+       *  fleet daily-peak trend, alarm strip. The grouped asset list lives in
+       *  the aside below; zone pills stay the fleet filter; all values
+       *  stored-only. */}
+      <div className="px-4 pt-1">
+        <VibrationFleetOverview
+          data={data}
+          demo={demo}
+          points={classScopedPoints}
+          zoneCounts={zoneCounts}
+          criticalAlarms={activeAlarms.critical}
+          warningAlarms={activeAlarms.warning}
+        />
+      </div>
+
       <div className="grid grid-cols-1 items-start gap-3 px-4 pb-4 lg:grid-cols-[320px_minmax(0,1fr)]">
         {/* VG3: left Worst Assets column — the window is the only scrollbar (no inner scroll containers). */}
         <aside
@@ -668,98 +676,28 @@ export default function VibrationTab({
             />
           </div>
           <p className="mb-1.5 text-[9px] text-slate-500">
-            {triageRows.filter((row) => {
-              const haystack = `${row.point.assetName ?? ""} ${row.point.location ?? ""} ${row.point.pointId}`.toLowerCase();
-              return assetSearch.trim() === "" || haystack.includes(assetSearch.trim().toLowerCase());
-            }).length}{" "}
-            of {triageRows.length} stored points · click a card to load the right pane
+            {listPoints.length}{" "}
+            of {focusedPoints.length} stored points · click a card to load the right pane
           </p>
 
-          <div className="space-y-1.5">
-            {triageRows.length === 0 ? (
-              <div className="rounded-lg border border-white/10 bg-slate-950/40 px-3 py-2 text-[10px] text-slate-400">
-                {zoneCountsTotal === 0
-                  ? "No vibration measurement points stored for this tenant — triage not recorded, never inferred."
-                  : `No stored measurement point matches Zone ${zoneFilter ?? "filters"} — widen the search or zone filter.`}
-              </div>
-            ) : (
-              triageRows.map((row) => {
-                const p = row.point;
-                const haystack = `${p.assetName ?? ""} ${p.location ?? ""} ${p.pointId}`.toLowerCase();
-                if (assetSearch.trim() !== "" && !haystack.includes(assetSearch.trim().toLowerCase())) {
-                  return null;
-                }
-              const selected = p.pointId === selectedPointId;
-              const crest: string | React.ReactNode =
-                p.crestFactor == null && p.kurtosis == null
-                  ? <NotRecordedDash title="crest / kurtosis not recorded" />
-                  : `${p.crestFactor != null ? p.crestFactor.toFixed(2) : "not recorded"} / ${
-                      p.kurtosis != null ? p.kurtosis.toFixed(2) : "not recorded"
-                    }`;
-              return (
-                <div
-                  key={p.pointId}
-                  data-point-row={p.pointId}
-                  tabIndex={0}
-                  role="button"
-                  aria-selected={selected}
-                  aria-label={`Point ${p.location || p.pointId}, ${p.assetName}, ${p.velocityMmS != null ? p.velocityMmS.toFixed(2) + " mm/s RMS" : "not recorded"}`}
-                  onClick={() => setSelectedPointId(p.pointId)}
-                  onKeyDown={(event) => {
-                    if (event.key === "Enter" || event.key === " ") {
-                      event.preventDefault();
-                      setSelectedPointId(p.pointId);
-                    }
-                  }}
-                  className={`rounded-lg border p-2.5 text-[10px] transition-colors cursor-pointer focus-visible:ring-2 focus-visible:ring-white outline-none ${selected ? "bg-cyan-500/10 border-cyan-400" : "border-white/10 bg-slate-950/50 hover:border-white/30"}`}
-                >
-                  <div className="flex items-center gap-2 mb-1">
-                    <span className={`w-2 h-2 rounded-full ${p.velocityMmS != null && p.velocityMmS > (p.overallLimitMmS ?? 999) ? "bg-red-500" : p.velocityMmS != null && p.velocityMmS > (p.overallLimitMmS ?? 999) / 2 ? "bg-amber-500" : "bg-green-500"}`} />
-                    <span className="font-semibold text-slate-200 truncate">{p.assetName ?? p.location ?? "location not recorded"}</span>
-                    <span className="text-[9px] text-slate-500 ml-1">{p.location}</span>
-                    <span className="ml-auto font-mono text-slate-300">
-                      {p.velocityMmS != null ? `${p.velocityMmS.toFixed(2)} mm/s` : <NotRecordedDash title="velocity not recorded" />}
-                    </span>
-                  </div>
-                  <div className="text-[9px] text-slate-400 mb-1">
-                    {p.runningRpm != null ? `${p.runningRpm} RPM` : "RPM not recorded"} &nbsp;·&nbsp;
-                    <span className={`inline-flex rounded border px-1 py-0.5 text-[8px] font-bold uppercase ${row.zone ? ISO_ZONE_COLOR[row.zone] : "border-slate-600 text-slate-500"}`}>
-                      {row.zone ?? <NotRecordedDash title="zone not recorded" />}
-                    </span>
-                  </div>
-                  <div className="text-[9px] text-slate-500">
-                    {row.callout.fault != null ? row.callout.fault : "no dominant fault stored"} &nbsp;
-                    {row.callout.confidence != null ? `(rule-derived · ${row.callout.confidence})` : ""}
-                  </div>
-                  <div className="mt-1 flex items-center gap-1 text-[9px]">
-                    <span className="text-[8px] font-mono leading-none">{pathsVisible(p) ? "H" : <NotRecordedDash title="H axis not recorded" />}</span>
-                    <span className="text-[8px] font-mono leading-none">{pathsVisible(p) ? "V" : <NotRecordedDash title="V axis not recorded" />}</span>
-                    <span className="text-[8px] font-mono leading-none">{pathsVisible(p) ? "A" : <NotRecordedDash title="A axis not recorded" />}</span>
-                    <span className="ml-auto text-slate-500">{crest}</span>
-                  </div>
-                  {pathsVisible(p) && (
-                    <div className="mt-1 flex items-end gap-1 h-5">
-                      {["h", "v", "a"].map((key, i) => {
-                        const path = triaxialSparklinePaths(p)[key as "h"];
-                        if (!path) return null;
-                        return (
-                          <svg key={key} viewBox="0 0 24 10" className="h-4 w-6" fill="none">
-                            <polyline
-                              points={path}
-                              stroke={i === 0 ? "#22d3ee" : i === 1 ? "#34d399" : "#fbbf24"}
-                              strokeWidth="1.2"
-                              fill="none"
-                            />
-                          </svg>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-              );
-            })
+          {/* PASS 42A: the asset list is the worst-first GROUPED-BY-ASSET table
+           *  (host verdict 3). Groups default OPEN so the point-row selection
+           *  contract (P3/VB3/S3/VG3) stays click-proof; the chevron collapses
+           *  in place. No inner scroll container — the window is the only
+           *  scroller (VE1). */}
+          {focusedPoints.length === 0 ? (
+            <div className="rounded-lg border border-white/10 bg-slate-950/40 px-3 py-2 text-[10px] text-slate-400">
+              {zoneCountsTotal === 0
+                ? "No vibration measurement points stored for this tenant — triage not recorded, never inferred."
+                : `No stored measurement point matches Zone ${zoneFilter ?? "filters"} — widen the search or zone filter.`}
+            </div>
+          ) : (
+            <VibrationFleetAssetList
+              points={listPoints}
+              selectedPointId={selectedPointId}
+              onSelectPoint={setSelectedPointId}
+            />
           )}
-        </div>
         </aside>
 
         <main className="min-w-0 space-y-3">

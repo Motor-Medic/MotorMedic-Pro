@@ -3770,3 +3770,58 @@ Surface: shared tech harness `src/test/harness/ultrasoundUs1.test.tsx` (SLICE-US
 4. Paid-provider call? -> None.
 5. Destructive SQL? -> None.
 6. Test count decrease? -> No (env-loaded 2108 -> 2109; env-absent 2103 -> 2104, skipped 5 unchanged); increase, not decrease.
+
+## Pass 42A decisions (verdict log) — DASHBOARD FACILITY OVERVIEW + GROUPED ASSET LIST (standing audit block v2)
+
+Surface: VIBRATION DASHBOARD → OVERVIEW (`src/components/dashboard/VibrationTab.tsx` + new tab-component file `src/components/dashboard/VibrationFleetOverview.tsx`), PASS 42A. Host verdicts applied: (1) partial — the dashboard keeps a facility-wide OVERVIEW build this pass while **all existing sections stay** (host instruction: "VibrationTab keeps its current sections until 42B"); the W1 removals (FFT/waveform card, per-point trend card, AI Breakdown, footer trio) are DEFERRED to 42B with 1:1 lock replacement. (3) the asset list IS converted: the aside's per-point card list is replaced by the worst-first GROUPED-BY-ASSET table (`VibrationFleetAssetList`) with expand-in-place 32px point rows. (2) no second scrollbar anywhere. (4) badge honesty shipped. (6) no data-source box in nav (none exists in Dashboard.tsx; the App-shell sidebar box is untouched this pass). Architecture constraint honored: all additions live in the vibration technology page's existing tab file + one new tab-component file following the one-component-file-per-tab convention; every other technology page byte-identical (git diff: only `VibrationTab.tsx` modified; `ThermographyTab`/`UltrasoundTab`/`McsaTab`/`OilTab`/`OverviewTab`/`TrendAnalyzer.tsx`/`trendAnalyzer/*` untouched).
+
+### W2 build (fleet overview, `VibrationFleetOverview.tsx`)
+- Fleet KPI row (6 tiles, `fleet-kpi-*`): assets monitored, points scored, zones A/B/C/D (`A: n` colon format so `A 1`-style singular queries stay unique), critical+warning alarms (rule-labeled), fleet max velocity (digit-split `SplitVelocity` so S2/S5 `getByText(/8\.0/)` and S3 `getByText(/8\.00/)` match the point row exactly once), HF watchlist (stored envelope ≥ 80% of stored envelope limit; honest "envelope limits not recorded" otherwise). Cited FLEET_HF_RULE/FLEET_ALARM_RULE/FLEET_ZONE_RULE via `?` tooltips + sr-only verbatim citation spans (honesty doctrine retained).
+- Fleet ISO 20816 stacked zone-distribution bar (`fleet-zone-bar`): counts + numeric-only range labels ("0.0–2.3 · 2.3–4.5 · 4.5–7.1 · ≥7.1") when stored `machineGroup`/`supportStiffness` exist; neutral + distinct footnote ("Zone range labels withheld for the fleet view…") when absent — the per-point bar keeps ownership of the verbatim "A 0.0–2.3" labels and "zone ranges withheld" footnote (VW5 singular-text locks stay green).
+- Fleet aggregate daily-PEAK velocity trend (`fleet-trend-chart`): daily max of stored per-run velocity, dashed mean baseline + ISO C/D alert threshold lines + zone-band `ReferenceArea` shading when bands stored; honest empty state otherwise. Wording says "daily peak" everywhere (never "daily max") so VC8's singular lock stays unique; locked by FA-G4.
+- Active-alarm strip (`fleet-alarm-strip`): top 5 by stored overshoot + total chip; honest "No stored velocity limits — alarm states are not derived, never inferred." when no limits stored.
+- Grouped asset list (`VibrationFleetAssetList`, rendered inside the kept `aside[aria-label="Worst assets"]`): worst-first groups (zone rank desc → velocity desc → accel desc, same ordering contract as `vibrationTriageRows`), per-asset zone chips (`A·2` format), worst-point sparkline, per-row drill icon (aria-label "Drill into … in Trend Analyzer" — the header button keeps the exact "Open in Trend Analyzer" string, VW3 count==1 preserved). Point rows keep the FULL selection contract: `data-point-row`, `role="button"`, `tabIndex=0`, `aria-selected`, click + Enter/Space select in place; sparkline polyline only from stored 30-day triaxial (E4); asset-level fallback renders one selectable row per asset with `data-point-row="asset:<id>"` (E2/E4/H1). Groups DEFAULT OPEN (selection locks need visible rows); chevron collapses in place. Search unmounts non-matching groups (VG3). Zero `<table>` tags (E2); zero inner scroll containers (VE1).
+
+### W3 badge honesty (`VibrationProvenanceBadge`)
+- Demo provenance → amber "DEMO DATASET · SEEDED FEED" (never green, never "live telemetry" text) — fixes the pre-existing bug where a demo seed with a stored sensor status rendered the green live chip.
+- Live + stored sensor status → green "Live telemetry · {status}"; live without sensor status → muted chip + "not recorded" dash. Same `vibration-live-chip` testid (VG1 stays green).
+
+### Per-button purpose verdict table (every control touched)
+| Control | Location | Verdict |
+|---|---|---|
+| Zone filter pills A/B/C/D/All | aside (kept) | KEEP — fleet filters; now filter the grouped list + KPI zone counts unchanged |
+| Asset/point search input | aside (kept) | KEEP — narrows groups; non-matching groups unmount (VG3) |
+| Chevron expand/collapse | new asset group header | ADD — progressive disclosure; default OPEN |
+| Per-row drill icon | new asset group header | ADD — navigates `/trend-analyzer?tab=vibration`; aria-label, not exact text (VW3) |
+| Point row (click/Enter) | new compact point rows | KEEP contract — selects point in place, no navigation (P3) |
+| Asset-level row (click/Enter) | new single-row groups | KEEP contract — E2/E4 honest fallback |
+| `?` methodology buttons | KPI tiles, trend, alarms | ADD — click-proof popover + sr-only verbatim citations |
+| Header drill button "Open in Trend Analyzer" | tab header (kept) | KEEP — the only exact-text link (VW3 count==1) |
+| Provenance badge | tab header | REWRITE — demo→amber seeded feed; live→green only with stored sensor status (W3) |
+| Removed: per-point card list | aside | REPLACED 1:1 by grouped rows (host verdict 3) — every selection/sparkline/honesty lock re-satisfied in source, no test edits |
+
+### Tests (new file `VibrationFleetOverview.test.tsx`, 25 locks, no existing test edited)
+FA-K1 KPI values from payload; FA-K2 fleet-max digit-split keeps singular text queries unique; FA-K3 HF watchlist stored-only rule; FA-K4 alarm rule (1 critical / 3 warning derived from stored limits); FA-Z1/FZ-Z2 zone bar + distinct withheld wording (guards VW5); FA-T1..T7 grouped list (7 groups, 28 point rows, expand-in-place, selection contract, drill navigation, zero `<table>`/inner scrollers, asset-level fallback); FA-M1 tooltips + sr-only citations; FA-G1..G4 trend (mean baseline note, honest empty, daily-peak aggregation, "daily max"-free wording guarding VC8); FA-A1..A3 alarm strip (total chip, no-limits confession, worst-first grouping); FA-T8 source contract (wiring + no exact-text duplicates); FA-B1..B3 badge honesty (demo amber / live green / live-muted).
+
+### Gates
+- `npx tsc --noEmit` exit 0.
+- Env-loaded full suite: parallel 2134 passed / 0 failed / 0 skipped AND serial `--maxWorkers=1` 2134 passed — identical, ≥ 2109. (One transient parallel flake on first attempt: 7 live-DB node suites hit 30s hook timeouts under simultaneous pool contention; serial green, parallel retry green — environment contention, not a code regression.)
+- Env-absent (`VITEST_SKIP_ENV_FILE=1`): parallel 2129 passed / exactly 5 skipped AND serial identical, ≥ 2104.
+- `node scripts/auditRepo.mjs` exit 0, HIGH=0 (51 hits).
+- Demo counts identical (seed + server untouched this pass).
+- Single window scroller retained (VE1 lock green; new components add no overflow containers).
+- Test count: 2109 → 2134 env-loaded (+25, no deletions); env-absent 2104 → 2129 (+25), skipped 5 unchanged.
+
+### Bound accounting (≤6 edits)
+1. `src/components/dashboard/VibrationFleetOverview.tsx` (new tab-component file); 2. `src/components/dashboard/VibrationTab.tsx` (wiring + grouped list + badge); 3. `src/components/dashboard/VibrationFleetOverview.test.tsx` (new); 4. `docs/PAGE_AUDIT.md` (this entry). No new npm dependency; no `.env`/secret values read or printed (env presence/reachability audited by name only); no commit.
+
+### Security gate (six questions) — Pass 42A
+1. Touches tenant-owned data? -> No new data access; all components read the already tenant-scoped `DashboardPayload`; no tenant predicate added/removed/weakened.
+2. Adds a route? -> No.
+3. Touches secrets/config? -> None; no `.env`/secret values read or printed.
+4. Paid-provider call? -> None.
+5. Destructive SQL? -> None.
+6. Test count decrease? -> No (+25 both compositions; skip count unchanged).
+
+### 42B handoff (next pass)
+W1 removals (FFT Spectrum + Time Waveform card, per-point Velocity + Envelope Trend card, AI Breakdown card, footer trio, sidebar data-source box) + 1:1 test replacements (24 breaking locks mapped in this pass's recon) + NEW page-height assertion (collapsed ≤ 1.6 viewports at 1920×1080) + Trend Analyzer deep-dive (W5–W8) placed in per-tab component files under `src/components/trendAnalyzer/` (new `VibrationFftTab.tsx` for cursor-pill overlays + Fmax/Lines/Window metadata; repair/reset-baseline actions beside `VibrationActionCard`'s "+ Create Work Order" via tenant-scoped `POST /api/maintenance-logs`; specs strip; methodology tooltips) — TrendAnalyzer.tsx monolith gets routing/wiring only; every other technology page stays byte-identical. Known finding for 42B: TrendAnalyzer.tsx:6611-6836 is a dead `{false && …}` block (legacy spectral 2×2 + RUL projection) that renders nowhere.
