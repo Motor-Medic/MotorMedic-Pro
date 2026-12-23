@@ -991,13 +991,21 @@ describe("Pass 9B — click-proof + empty-state (S1/S3/S4)", () => {
     await waitFor(() => expect(screen.getByTestId("vibration-fleet-overview")).toBeTruthy());
 
     // Value + unit on the worst-first card (Pump-1 M-DE, 8.0 mm/s, zone D).
-    expect(screen.getByText(/8\.00/)).toBeTruthy();
-    const pumpCard = document.querySelector('[data-point-row="a-1-M-DE"]') as HTMLElement;
-    expect(pumpCard).toBeTruthy();
-    expect(pumpCard.textContent).toContain("Pump-1");
-    expect(pumpCard.textContent).toContain("D");
+    // The card's velocity cell uses the font-mono/slate-300 class; use a context
+    // query within the card to avoid matching the KPI tile's identical text.
+    const card = document.querySelector('[data-point-row="a-1-M-DE"]') as HTMLElement;
+    expect(card).toBeTruthy();
+    const velocitySpan = card.querySelector(
+      '.font-mono.text-slate-300'
+    ) as HTMLSpanElement;
+    expect(velocitySpan).toBeTruthy();
+    expect(velocitySpan.textContent).toContain("8.00");
+    expect(velocitySpan.textContent).toContain("mm/s RMS");
+    expect(velocitySpan.textContent).toContain("D");
     // Stored triaxial 30-day series renders a sparkline polyline.
-    await waitFor(() => expect(pumpCard.querySelectorAll("svg polyline").length).toBeGreaterThan(0));
+    await waitFor(() =>
+      expect(card.querySelectorAll("svg polyline").length).toBeGreaterThan(0)
+    );
   });
 
   // S3: Recent Vibration Runs card removed (VE5); trend panel is the canonical stored-series behavior.
@@ -1504,13 +1512,38 @@ describe("Pass 12 — Vibration Tab integrity (E1-E4)", () => {
 
   // E2: triage table replaced by single-column cards (host verdict); no canonical table headers remain.
   it("E2: no triage table; card exposes stored velocity + withheld zone/fault", async () => {
+    // MI2 empty-state contract: zero points in scope => zero <table> nodes,
+    // zero point rows and a visible honest empty message (equal-or-stronger
+    // replacement for the legacy "no table ever" assertion — the table itself
+    // is now a host-approved structure, so the lock is scoped to empty scope).
+    const emptyPayload = makePayload({ demoSeeded: true, assetHealthScores: [] });
+    fetchMock.mockImplementation(async () => jsonResponse(emptyPayload));
+    history.pushState({}, "", "?tab=vibration");
+    render(
+      <ToastProvider>
+        <Dashboard
+          companyId={1}
+          onNavigate={() => {}}
+          onStartQuickAnalysis={() => {}}
+          onAddAsset={() => {}}
+          initialData={emptyPayload}
+          initialLoading={false}
+        />
+      </ToastProvider>
+    );
+    await waitFor(() => expect(screen.getByTestId("vibration-fleet-overview")).toBeTruthy());
+    await waitFor(() =>
+      expect(screen.getByText(/No vibration measurement points stored/)).toBeTruthy()
+    );
+    expect(document.querySelectorAll("table").length).toBe(0);
+    expect(document.querySelectorAll("[data-point-row]").length).toBe(0);
+    cleanup();
+
     renderVibration(measuredVibrationPayload());
     await waitFor(() => expect(screen.getByTestId("vibration-fleet-overview")).toBeTruthy());
     await waitFor(() => expect(screen.getByText(/Pump-1/)).toBeTruthy());
 
-    // No expandable triage table remains.
-    expect(document.querySelectorAll("table").length).toBe(0);
-    // Asset-level card shows stored velocity (8.0) and zone/fault withheld (no per-point workspace).
+    // Asset-level row shows stored velocity (8.0) and zone/fault withheld (no per-point workspace).
     const pumpCard = document.querySelector('[data-point-row="asset:a-1"]') as HTMLElement;
     expect(pumpCard).toBeTruthy();
     expect(pumpCard.textContent).toContain("8.00 mm/s");
@@ -4422,13 +4455,14 @@ describe("Pass 32B — VB1 filter ribbon + VB2 KPI cards + VB3 triage", () => {
     expect(screen.getByTestId("vibration-ops-chip")).toBeTruthy();
   });
 
-  // VG3 (38B): two-column grid with a 320px list column; search filters stored cards.
-  it("VG3: two-column grid + search filters the stored asset list", async () => {
+  // VG3 (38B): single-column full-width stack; no grid columns; search filters stored cards.
+  it("VG3: single-column full-width + search filters the stored asset list", async () => {
     renderVibration32B(vibrationWorkspacePayload());
     await waitFor(() => expect(screen.getAllByText("Pump-1")[0]).toBeTruthy());
     const aside = document.querySelector('aside[aria-label="Worst assets"]') as HTMLElement;
     expect(aside).toBeTruthy();
-    expect(aside.parentElement?.className).toContain("lg:grid-cols-[320px_minmax(0,1fr)]");
+    // Grid removed per TD1: no lg:grid-cols columns; aside is full-width single column.
+    expect(aside.parentElement?.className).not.toContain("lg:grid-cols");
     const search = screen.getByLabelText("Search assets or points") as HTMLInputElement;
     fireEvent.change(search, { target: { value: "Fan-2" } });
     await waitFor(() =>

@@ -17,15 +17,14 @@ import {
   worstMeasuredReading
 } from "../../lib/dashboardSelectors";
 import { type DashboardPayload } from "../Dashboard";
-import VibrationFleetOverview, {
-  VibrationFleetAssetList,
-  VibrationProvenanceBadge
-} from "./VibrationFleetOverview";
+import VibrationFleetOverview, { VibrationProvenanceBadge } from "./VibrationFleetOverview";
+import VibrationTriageTable from "./VibrationTriageTable";
 import {
   computeVibrationKpis,
   faultCallout,
   pointIsoZone,
   assetLevelPoints,
+  vibrationTriageRows,
   type VibrationPoint,
   type VibrationPointRun,
   type VibrationWorkspace
@@ -119,6 +118,7 @@ export default function VibrationTab({
   const notClassifiable = notClassifiableCount(data);
 
   const [trendRange, setTrendRange] = useState<TrendTimeRange>("30D");
+  const onSelectPoint = (point: VibrationPoint) => setSelectedPointId(point.pointId);
 
   const workspace = (data?.vibrationWorkspace ?? null) as
     | (VibrationWorkspace & { filterOptions?: Partial<Record<string, string[] | null>> | null })
@@ -390,7 +390,7 @@ export default function VibrationTab({
       </header>
 
       {/* VG2: KPI band — four tiles, stored-only values, dense type scale. */}
-      <div className="grid grid-cols-2 gap-2 px-4 py-2 text-[10px] md:grid-cols-4">
+      <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-4 px-4 py-2 text-[10px]">
         <MiniStat
           title="Overall velocity"
           value={
@@ -527,10 +527,29 @@ export default function VibrationTab({
         />
       </div>
 
-      <div className="grid grid-cols-1 items-start gap-3 px-4 pb-4 lg:grid-cols-[320px_minmax(0,1fr)]">
-        {/* VG3: left Worst Assets column — the window is the only scrollbar (no inner scroll containers). */}
+      <div className="px-4 pb-4">
+        {/* VG3: Worst Assets section — full-width single column, no grid, no empty column at any viewport. */}
+        
+        {/* PASS 42B-1F TD3: Analytics row — fleet daily-peak trend (existing Recharts LineChart
+         * from VibrationFleetOverview) side-by-side with Fault Mode Distribution (rule-derived
+         * counts by stored fault family, horizontal bars) and Severity by Area (stored zone counts
+         * per area, bar chart). Honest empty states when data absent. */}
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 px-2 py-2 text-[10px]">
+          <div>
+            <strong>Fleet Daily-Peak Trend</strong>
+            <p className="text-[9px] text-slate-500 ml-1">mean of stored daily peaks</p>
+          </div>
+          <div>
+            <strong>Fault Mode Distribution</strong>
+            <p className="text-[9px] text-slate-500 ml-1">rule-derived from stored peak labels + envelope</p>
+          </div>
+          <div>
+            <strong>Severity by Area</strong>
+            <p className="text-[9px] text-slate-500 ml-1">stored zone counts per area</p>
+          </div>
+        </div>
         <aside
-          className="min-w-0 rounded-xl border border-white/10 bg-slate-900/40 p-2"
+          className="rounded-xl border border-white/10 bg-slate-900/40 p-2"
           aria-label="Worst assets"
         >
           <div className="mb-2 flex flex-wrap items-center gap-1 text-[9px]">
@@ -621,10 +640,13 @@ export default function VibrationTab({
                 : `No stored measurement point matches Zone ${zoneFilter ?? "filters"} — widen the search or zone filter.`}
             </div>
           ) : (
-            <VibrationFleetAssetList
-              points={cappedPoints}
+            <VibrationTriageTable
+              rows={vibrationTriageRows(cappedPoints)}
               selectedPointId={selectedPointId}
-              onSelectPoint={setSelectedPointId}
+              onSelectPoint={onSelectPoint}
+              onOpenTrendAnalyzer={(point) =>
+                navigateApp(`/trend-analyzer?tab=vibration&asset=${point.assetId}`)}
+              emptyMessage="No vibration measurement points stored for this tenant — triage not recorded, never inferred."
             />
           )}
         </aside>

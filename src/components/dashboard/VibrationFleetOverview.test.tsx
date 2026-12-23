@@ -469,7 +469,7 @@ describe("VibrationFleetOverview (Pass 42A facility overview)", () => {
   it("FA-T8: source contract — VibrationTab wires the overview, the grouped list and the badge", () => {
     const tabSource = readFileSync("src/components/dashboard/VibrationTab.tsx", "utf8");
     expect(tabSource).toContain("VibrationFleetOverview");
-    expect(tabSource).toContain("VibrationFleetAssetList");
+    expect(tabSource).toContain("VibrationTriageTable");
     expect(tabSource).toContain("VibrationProvenanceBadge");
     const overviewSource = readFileSync("src/components/dashboard/VibrationFleetOverview.tsx", "utf8");
     expect(overviewSource).toContain('data-point-row={point.pointId}');

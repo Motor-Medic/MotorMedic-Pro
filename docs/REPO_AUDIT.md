@@ -1,12 +1,12 @@
 # Repo Audit — Pass 30A (auditRepo.mjs)
 
-Generated: 2026-12-22T14:47:39.225Z | scanner: scripts/auditRepo.mjs (node fs/path only)
-Total hits: 51 | HIGH: 0 | exit code: 0
+Generated: 2026-12-23T13:07:02.947Z | scanner: scripts/auditRepo.mjs (node fs/path only)
+Total hits: 50 | HIGH: 0 | exit code: 0
 
 ## Counts per rule
 | rule | HIGH | MED | LOW |
 |------|------|-----|-----|
-| R08 | 0 | 20 | 0 |
+| R08 | 0 | 19 | 0 |
 | R11 | 0 | 31 | 0 |
 
 ## HIGH findings
@@ -22,7 +22,6 @@ Total hits: 51 | HIGH: 0 | exit code: 0
 | src/components/AnalysisReport.tsx:1 | R08 | MED | file exports but is never imported anywhere | KEEP-FIX-LATER |
 | src/components/dashboard/VibrationFilterBar.tsx:1 | R08 | MED | file exports but is never imported anywhere | KEEP-FIX-LATER |
 | src/components/dashboard/VibrationKpiCards.tsx:1 | R08 | MED | file exports but is never imported anywhere | KEEP-FIX-LATER |
-| src/components/dashboard/VibrationTriageTable.tsx:1 | R08 | MED | file exports but is never imported anywhere | KEEP-FIX-LATER |
 | src/components/diagnostics/KinematicsSpecsSection.tsx:1 | R08 | MED | file exports but is never imported anywhere | KEEP-FIX-LATER |
 | src/components/diagnostics/MeasurementMetadataSection.tsx:1 | R08 | MED | file exports but is never imported anywhere | KEEP-FIX-LATER |
 | src/components/diagnostics/TelemetryContextSection.tsx:1 | R08 | MED | file exports but is never imported anywhere | KEEP-FIX-LATER |
