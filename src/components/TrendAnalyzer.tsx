@@ -293,6 +293,9 @@ import {
   VibrationIsoMatrix,
   VibrationKpiSummary
 } from "./trendAnalyzer/VibrationSeverityPanels";
+import VibrationWorkbenchTab from "./trendAnalyzer/VibrationWorkbenchTab";
+import VibrationCloseLoop from "./trendAnalyzer/VibrationCloseLoop";
+import type { VibrationPoint } from "../lib/vibration/vibrationWorkspace";
 import {
   KinematicSpecsEmptyState
 } from "./KinematicSpecsNotice";
@@ -1417,23 +1420,6 @@ const OIL_SUB_TABS: {
   { id: "ferrography", label: "Ferrography & Varnish" }
 ];
 
-function buildRulCone(speedFactor: number) {
-  // Higher operational speed accelerates degradation → shorter RUL
-  const accel = Math.max(0.5, Math.min(2, speedFactor));
-  const days = [0, 7, 14, 21, 28, 35, 42];
-  return days.map((day) => {
-    const mostLikely = 3.45 + (day / 14) * 1.2 * accel;
-    const best = mostLikely - 0.35 * (day / 14) - 0.1;
-    const worst = mostLikely + 0.55 * (day / 14) * accel;
-    return {
-      day: `D+${day}`,
-      best: Number(best.toFixed(2)),
-      mostLikely: Number(mostLikely.toFixed(2)),
-      worst: Number(worst.toFixed(2)),
-      alarm: 7.1
-    };
-  });
-}
 
 const chartMargin = { top: 16, right: 24, bottom: 12, left: 48 };
 
@@ -2730,7 +2716,6 @@ export default function TrendAnalyzer({
   const [timeRange, setTimeRange] = useState<TimeRange>("30D");
   const [runningOnly, setRunningOnly] = useState(true);
   const [overlayParam, setOverlayParam] = useState<OverlayParam>(null);
-  const [speedFactor, setSpeedFactor] = useState(1.0);
   const [showThresholds, setShowThresholds] = useState(true);
   const [expandedChart, setExpandedChart] =
     useState<ExpandedTrendChartId | null>(null);
@@ -2746,6 +2731,10 @@ export default function TrendAnalyzer({
     string | null
   >(null);
   const seededFromPropRef = useRef<string | null>(null);
+  /** PASS 42B-2 (TE4): ?point= deep-link value, validated against stored points. */
+  const [urlPointParam, setUrlPointParam] = useState<string | null>(null);
+  /** Per-point workbench cursor/selection state (session-scoped). */
+  const [workbenchPointId, setWorkbenchPointId] = useState<string | null>(null);
 
   // Seed selection from Equipment DB once per navigation prop — do not reset on Refresh
   useEffect(() => {
@@ -2765,6 +2754,38 @@ export default function TrendAnalyzer({
     }
     setSelectedRouteName((prev) => prev || routeOptions[0]?.name || "");
   }, [equipmentRoutes, routeOptions, flatEquipment, selectedAssetId]);
+
+  /**
+   * PASS 42B-2 (TE4): dashboard drills deep-link with ?asset= & ?point=.
+   * Both are applied ONLY when the value resolves inside this tenant's own
+   * stored equipment — a foreign or unknown id never preselects, so the
+   * deep-link is never an access grant (tenant scoping preserved).
+   */
+  const urlPreselectAppliedRef = useRef(false);
+  useEffect(() => {
+    if (urlPreselectAppliedRef.current) return;
+    const params = new URLSearchParams(window.location.search);
+    const point = params.get("point");
+    if (point) setUrlPointParam(point);
+    const asset = params.get("asset");
+    if (!asset) {
+      urlPreselectAppliedRef.current = true;
+      return;
+    }
+    const match =
+      flatEquipment.find((a) => a.id === asset || a.tag === asset) || null;
+    if (!match) {
+      // Unknown/foreign asset never preselects; stop re-checking once the
+      // tenant's equipment DB has actually loaded.
+      if (flatEquipment.length > 0) urlPreselectAppliedRef.current = true;
+      return;
+    }
+    urlPreselectAppliedRef.current = true;
+    seededFromPropRef.current = match.id;
+    setSelectedRouteName(match.routeName);
+    setSelectedAssetKey(match.id);
+    setSelectedComponent("");
+  }, [flatEquipment]);
 
   const routeAssets = useMemo(() => {
     if (!selectedRouteName) return [] as FlatEquipAsset[];
@@ -5639,6 +5660,77 @@ export default function TrendAnalyzer({
     ]
   );
 
+  /* ------------------------------------------------------------------ */
+  /* PASS 42B-2 (TE1/TE2/TE4): per-point workbench + close-loop wiring.  */
+  /* ------------------------------------------------------------------ */
+
+  /**
+   * Stored per-point workspace read from run telemetry only
+   * (`telemetry_data.vibration_workspace`) — the newest vibration run that
+   * carries a workspace wins. Malformed rows are skipped, never synthesized.
+   */
+  const workbenchPoints = useMemo(() => {
+    for (const row of vibAnalyses) {
+      const td =
+        row.telemetry_data && typeof row.telemetry_data === "object"
+          ? (row.telemetry_data as Record<string, unknown>)
+          : null;
+      const ws = td?.vibration_workspace as { points?: unknown } | undefined;
+      if (!Array.isArray(ws?.points)) continue;
+      const points = (ws.points as unknown[]).filter(
+        (p): p is VibrationPoint =>
+          p != null &&
+          typeof p === "object" &&
+          typeof (p as VibrationPoint).pointId === "string"
+      );
+      if (points.length > 0) return points;
+    }
+    return [];
+  }, [vibAnalyses]);
+
+  /**
+   * Deep-linked ?point= only preselects when it exists in THIS tenant's stored
+   * workspace; a foreign/unknown point id falls back to the default selection.
+   */
+  const effectiveWorkbenchPointId = useMemo(() => {
+    const candidate = workbenchPointId ?? urlPointParam;
+    if (!candidate || workbenchPoints.length === 0) return null;
+    return workbenchPoints.some((p) => p.pointId === candidate)
+      ? candidate
+      : null;
+  }, [workbenchPointId, urlPointParam, workbenchPoints]);
+
+  const workbenchActivePoint = useMemo(() => {
+    if (workbenchPoints.length === 0) return null;
+    return (
+      workbenchPoints.find((p) => p.pointId === effectiveWorkbenchPointId) ??
+      workbenchPoints[0]
+    );
+  }, [workbenchPoints, effectiveWorkbenchPointId]);
+
+  /** Stored velocity baseline — only an analysis row flagged is_baseline. */
+  const workbenchVelocityBaselineMmS = useMemo(() => {
+    const baselineRow = vibAnalyses.find((r) => r.is_baseline);
+    if (!baselineRow) return null;
+    const v =
+      extractVibrationRecordFromAnalysis(baselineRow)?.broadband
+        .overallVelocity;
+    return Number.isFinite(v) && v > 0 ? v : null;
+  }, [vibAnalyses]);
+
+  /** Envelope trend (ISO timestamps) for the workbench — stored rows only. */
+  const workbenchEnvelopeSeries = useMemo(
+    () =>
+      envelopingTrendWindow.map((p) => ({
+        timestamp: p.timestamp || null,
+        peakGe: p.peakGe
+      })),
+    [envelopingTrendWindow]
+  );
+
+  const workbenchAssetTitle =
+    selectedAsset?.name ?? selectedAsset?.tag ?? "Selected asset";
+
   /**
    * ISO default-threshold basis. When kinematic specs are unconfigured the
    * chart falls back to the standard ISO 20816 B/C and C/D zone edges; that is
@@ -5706,22 +5798,6 @@ export default function TrendAnalyzer({
   const selectClass =
     "bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white focus:border-yellow-500 outline-none w-full";
 
-  const rulData = useMemo(() => buildRulCone(speedFactor), [speedFactor]);
-  const rulDisplayData = useMemo(
-    () =>
-      rulData.map((point) => ({
-        ...point,
-        best: velocityValueForDisplay(point.best, displayUnits.velocity),
-        mostLikely: velocityValueForDisplay(
-          point.mostLikely,
-          displayUnits.velocity
-        ),
-        worst: velocityValueForDisplay(point.worst, displayUnits.velocity),
-        alarm: velocityValueForDisplay(point.alarm, displayUnits.velocity)
-      })),
-    [rulData, displayUnits.velocity]
-  );
-  const projectedRulDays = Math.max(3, Math.round(14 / speedFactor));
 
   const closeExpandedChart = useCallback(() => setExpandedChart(null), []);
 
@@ -6470,6 +6546,35 @@ export default function TrendAnalyzer({
                 </p>
               </div>
 
+              {/* PASS 42B-2 (TE1): per-point workbench — FFT + waveform side-by-side
+                  with axis/unit toggles and ghosted stored baseline, cursor pills
+                  drawn at STORED frequencies, acquisition metadata line, ISO 20816
+                  bar, velocity + envelope trend, and the gSE/HFD KPI card. */}
+              <VibrationWorkbenchTab
+                points={workbenchPoints}
+                selectedPointId={workbenchActivePoint?.pointId ?? null}
+                onSelectPoint={setWorkbenchPointId}
+                assetTitle={workbenchAssetTitle}
+                machineSpecsPills={machineSpecs.pills}
+                velocityUnit={displayUnits.velocity}
+                machineClass={machineSpecs.isoClass}
+                thresholds={velocityThresholds}
+                timeRange={timeRange}
+                baselineVelocityMmS={workbenchVelocityBaselineMmS}
+                baselineEnvelopeGe={envelopeBaseline?.peakGe ?? null}
+                envelopeSeries={workbenchEnvelopeSeries}
+              />
+
+              {/* PASS 42B-2 (TE2): close-loop — AI Breakdown verdict controls plus
+                  tenant-scoped POST /api/maintenance-logs write-back (Mark Repaired /
+                  Reset Baseline) with optimistic update, toast and undo. */}
+              {workbenchActivePoint && (
+                <VibrationCloseLoop
+                  point={workbenchActivePoint}
+                  diagnosisId={activeRunKey || null}
+                />
+              )}
+
               {isUsingReferenceSpectralTrend && (
                 <div className="text-xs text-amber-400 bg-amber-500/10 px-3 py-1 rounded-full inline-flex items-center gap-1 mb-4">
                   <Activity className="h-3 w-3 shrink-0" />
@@ -6607,232 +6712,6 @@ export default function TrendAnalyzer({
                 {SPECTRAL_UNIT_PHYSICS_NOTE}
               </p>
             </div>
-          )}
-          {false && vibMode === "spectral" && (
-            <>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mb-6">
-                <div className={CARD}>
-                  <h3 className="text-base font-bold text-white mb-3">
-                    1X Running Speed Trend (Unbalance)
-                  </h3>
-                  <div className="h-56 bg-slate-950 rounded-lg border border-white/10 p-2">
-                    <ResponsiveContainer width="100%" height="100%">
-                      <LineChart data={VIB_SPECTRAL} margin={chartMargin}>
-                        <CartesianGrid strokeDasharray="3 3" stroke="#334155" />
-                        <XAxis dataKey="date" stroke="#94a3b8" tick={{ fontSize: 11 }} />
-                        <YAxis stroke="#22d3ee" tick={{ fontSize: 11 }} />
-                        <Tooltip contentStyle={tooltipStyle} />
-                        <Line
-                          type="monotone"
-                          dataKey="oneX"
-                          stroke="#22d3ee"
-                          strokeWidth={2.5}
-                          name="1X"
-                          dot={{ r: 3 }}
-                        />
-                      </LineChart>
-                    </ResponsiveContainer>
-                  </div>
-                </div>
-
-                <div className={CARD}>
-                  <h3 className="text-base font-bold text-white mb-3">
-                    2X Running Speed Trend (Misalignment)
-                  </h3>
-                  <div className="h-56 bg-slate-950 rounded-lg border border-white/10 p-2">
-                    <ResponsiveContainer width="100%" height="100%">
-                      <LineChart data={VIB_SPECTRAL} margin={chartMargin}>
-                        <CartesianGrid strokeDasharray="3 3" stroke="#334155" />
-                        <XAxis dataKey="date" stroke="#94a3b8" tick={{ fontSize: 11 }} />
-                        <YAxis stroke="#eab308" tick={{ fontSize: 11 }} />
-                        <Tooltip contentStyle={tooltipStyle} />
-                        <Line
-                          type="monotone"
-                          dataKey="twoX"
-                          stroke="#eab308"
-                          strokeWidth={2.5}
-                          name="2X"
-                          dot={{ r: 3 }}
-                        />
-                      </LineChart>
-                    </ResponsiveContainer>
-                  </div>
-                </div>
-
-                <div className={CARD}>
-                  <h3 className="text-base font-bold text-white mb-3">
-                    3X–10X Harmonics Trend (Looseness)
-                  </h3>
-                  <div className="h-56 bg-slate-950 rounded-lg border border-white/10 p-2">
-                    <ResponsiveContainer width="100%" height="100%">
-                      <LineChart data={VIB_SPECTRAL} margin={chartMargin}>
-                        <CartesianGrid strokeDasharray="3 3" stroke="#334155" />
-                        <XAxis dataKey="date" stroke="#94a3b8" tick={{ fontSize: 11 }} />
-                        <YAxis stroke="#f97316" tick={{ fontSize: 11 }} />
-                        <Tooltip contentStyle={tooltipStyle} />
-                        <Line
-                          type="monotone"
-                          dataKey="harmonics"
-                          stroke="#f97316"
-                          strokeWidth={2.5}
-                          name="3X–10X"
-                          dot={{ r: 3 }}
-                        />
-                      </LineChart>
-                    </ResponsiveContainer>
-                  </div>
-                </div>
-
-                <div className={CARD}>
-                  <h3 className="text-base font-bold text-white mb-3">
-                    Forcing Frequencies (VPF / GMF)
-                  </h3>
-                  <div className="h-56 bg-slate-950 rounded-lg border border-white/10 p-2">
-                    <ResponsiveContainer width="100%" height="100%">
-                      <LineChart data={VIB_SPECTRAL} margin={chartMargin}>
-                        <CartesianGrid strokeDasharray="3 3" stroke="#334155" />
-                        <XAxis dataKey="date" stroke="#94a3b8" tick={{ fontSize: 11 }} />
-                        <YAxis stroke="#94a3b8" tick={{ fontSize: 11 }} />
-                        <Tooltip contentStyle={tooltipStyle} />
-                        <Legend />
-                        <Line
-                          type="monotone"
-                          dataKey="vpf"
-                          stroke="#a855f7"
-                          strokeWidth={2.5}
-                          name="VPF"
-                          dot={{ r: 3 }}
-                        />
-                        <Line
-                          type="monotone"
-                          dataKey="gmf"
-                          stroke="#22c55e"
-                          strokeWidth={2.5}
-                          name="GMF"
-                          dot={{ r: 3 }}
-                        />
-                      </LineChart>
-                    </ResponsiveContainer>
-                  </div>
-                </div>
-              </div>
-
-      {/* ===== SECTION 4: RUL PROJECTION ===== */}
-      <div className={`${CARD} mb-6`}>
-        <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3 mb-4">
-          <div className="flex items-center gap-2">
-            <Clock className="h-4 w-4 text-red-500" />
-            <h3 className="text-lg font-bold text-white">Remaining Useful Life (RUL) Projection</h3>
-          </div>
-          <p className="text-sm font-semibold text-red-500">
-            Most Likely RUL: {projectedRulDays} days @ {speedFactor.toFixed(1)}x speed
-          </p>
-        </div>
-
-        <div className="mb-5 p-4 rounded-lg border border-white/10 bg-slate-950/50">
-          <div className="flex items-center justify-between gap-3 mb-2">
-            <p className="text-xs font-bold uppercase tracking-widest text-slate-400">
-              Interactive What-If Slope Slider
-            </p>
-            <p className="text-xs font-mono text-cyan-400">{speedFactor.toFixed(1)}x operational speed</p>
-          </div>
-          <input
-            type="range"
-            min={0.5}
-            max={2}
-            step={0.1}
-            value={speedFactor}
-            onChange={(e) => setSpeedFactor(Number(e.target.value))}
-            className="w-full accent-cyan-400 cursor-pointer"
-          />
-          <div className="flex justify-between text-[10px] text-slate-500 mt-1">
-            <span>0.5x</span>
-            <span>1.0x</span>
-            <span>2.0x</span>
-          </div>
-        </div>
-
-        <div className="h-72 bg-slate-950 rounded-lg border border-white/10 p-2">
-          <ResponsiveContainer width="100%" height="100%">
-            <ComposedChart data={rulDisplayData} margin={{ top: 20, right: 30, bottom: 20, left: 56 }}>
-              <CartesianGrid strokeDasharray="3 3" stroke="#334155" />
-              <XAxis dataKey="day" stroke="#94a3b8" tick={{ fontSize: 11 }} />
-              <YAxis
-                stroke="#94a3b8"
-                tick={{ fontSize: 11 }}
-                label={{
-                  value: `Velocity (${displayUnits.velocity})`,
-                  angle: -90,
-                  position: "insideLeft",
-                  fill: "#94a3b8",
-                  fontSize: 11
-                }}
-              />
-              <Tooltip
-                contentStyle={tooltipStyle}
-                formatter={(value: number, name: string) => [
-                  `${value} ${displayUnits.velocity}`,
-                  name
-                ]}
-              />
-              <Legend />
-              <Area
-                type="monotone"
-                dataKey="worst"
-                stroke="none"
-                fill="#ef4444"
-                fillOpacity={0.12}
-                name="Worst Case Band"
-              />
-              <Area
-                type="monotone"
-                dataKey="best"
-                stroke="none"
-                fill="#22c55e"
-                fillOpacity={0.12}
-                name="Best Case Band"
-              />
-              <Line
-                type="monotone"
-                dataKey="best"
-                stroke="#22c55e"
-                strokeWidth={2}
-                strokeDasharray="4 4"
-                name="Best Case"
-                dot={false}
-              />
-              <Line
-                type="monotone"
-                dataKey="mostLikely"
-                stroke="#eab308"
-                strokeWidth={2.5}
-                name="Most Likely"
-                dot={{ r: 3 }}
-              />
-              <Line
-                type="monotone"
-                dataKey="worst"
-                stroke="#ef4444"
-                strokeWidth={2}
-                strokeDasharray="4 4"
-                name="Worst Case"
-                dot={false}
-              />
-              <Line
-                type="monotone"
-                dataKey="alarm"
-                stroke="#f87171"
-                strokeWidth={1}
-                strokeDasharray="2 4"
-                name="ISO Alarm"
-                dot={false}
-              />
-            </ComposedChart>
-          </ResponsiveContainer>
-        </div>
-      </div>
-
-            </>
           )}
 
           {vibMode === "enveloping" && (

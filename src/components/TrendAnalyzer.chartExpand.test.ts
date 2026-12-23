@@ -311,12 +311,6 @@ describe("SLICE-Q every series chart enlarges through the same bodies", () => {
   });
 
   it("keeps excluded non-series surfaces icon-free", () => {
-    const rul = block(
-      "{/* ===== SECTION 4: RUL PROJECTION ===== */}",
-      '{vibMode === "enveloping"'
-    );
-    expect(rul).not.toContain("ChartExpandButton");
-
     const bearingBands = block(
       "Measured Bearing Band Amplitudes",
       "Enveloping History"

@@ -20,6 +20,9 @@ import TelemetryProvenanceBadge from "./diagnostics/TelemetryProvenanceBadge";
 import { confirmArtifactExport } from "./ArtifactDisclaimer";
 import { MissingRow, RecordedChip, ValueCard } from "./McaResultsDashboard";
 
+/* PASS 42B-2 (TE6): row cap for the diagnosis log table. */
+const TABLE_CAP = 10;
+
 /* ========================================================================== */
 /* Props (kept for History.tsx wrapper)                                       */
 /* ========================================================================== */

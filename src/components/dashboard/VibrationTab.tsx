@@ -610,7 +610,7 @@ export default function VibrationTab({
           {morePoints > 0 ? (
             <>
               <p className="mb-1.5 text-[9px] text-slate-500">
-                showing {cappedPoints.length} of {listPoints.length} stored points · click a card to load the right pane
+                showing {cappedPoints.length} of {listPoints.length} stored points · click a row to open it in Trend Analyzer
               </p>
               <button
                 type="button"
@@ -624,7 +624,7 @@ export default function VibrationTab({
           ) : (
             <p className="mb-1.5 text-[9px] text-slate-500">
               {listPoints.length}{" "}
-              of {focusedPoints.length} stored points · click a card to load the right pane
+              of {focusedPoints.length} stored points · click a row to open it in Trend Analyzer
             </p>
           )}
 

@@ -21,3 +21,5 @@ server.err
 .agentsroom/
 
 graphify-out/
+
+opencode.json

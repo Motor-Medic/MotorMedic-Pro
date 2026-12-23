@@ -42,7 +42,7 @@ export function RunHistoryTrigger({ onClick, viewDate, isLatest }: { onClick: ()
   );
 }
 
-const PAGE_SIZE = 25;
+const PAGE_SIZE = 10;
 const MODS = [{ k: "vibration", l: "VIB" }, { k: "mca", l: "MCA" }, { k: "ultrasound", l: "US" }, { k: "thermography", l: "IR" }] as const;
 const chipCls = (a: boolean) => `px-2 py-0.5 text-[11px] font-semibold rounded border transition-colors cursor-pointer select-none ${a ? "bg-cyan-500/20 border-cyan-500/50 text-cyan-300" : "bg-slate-800 border-slate-600 text-slate-400 hover:border-slate-500"}`;
 
