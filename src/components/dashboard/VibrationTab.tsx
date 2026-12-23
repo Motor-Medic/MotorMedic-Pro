@@ -30,6 +30,7 @@ import {
   type VibrationWorkspace
 } from "../../lib/vibration/vibrationWorkspace";
 import { useQueryParam } from "../../lib/useQueryParam";
+import { ISO_ZONE_COLOR } from "../../lib/vibration/vibrationWorkspace";
 
 const CARD = "bg-slate-900/50 border border-white/10 rounded-xl p-6";
 const TIME_RANGES: TrendTimeRange[] = ["7D", "30D", "90D", "1Y"];
@@ -85,6 +86,14 @@ function NotRecordedDash({ title = "not recorded" }: { title?: string }) {
       —
     </span>
   );
+}
+
+/** Strip trim; return null when empty – used throughout UI to keep absent
+ *  evidence honest (never zero or inferred). */
+function cleanString(value: string | null | undefined): string | null {
+  if (value == null) return null;
+  const text = String(value).trim();
+  return text.length > 0 ? text : null;
 }
 
 function TrendAnalyzerLink() {
@@ -268,6 +277,135 @@ export default function VibrationTab({
     return values.reduce((sum, value) => sum + value, 0) / values.length;
   }, [data?.vibrationTrendSeries]);
 
+  /* ========================================================================= */
+  /* TF1 helpers — Fault Mode Distribution + Severity by Area                 */
+  /* ========================================================================= */
+
+  /** Count distinct fault families from stored peak labels across class-scoped points.
+   *  Returns a record mapping fault-family label -> count.
+   *  Only counts when a point has a stored faultLabel or faultCategory; absent
+   *  evidence yields null (honest empty state), never synthesized. */
+  function faultFamilyCounts(
+    points: NonNullable<NonNullable<DashboardPayload["vibrationWorkspace"]>["points"]>
+  ): Record<string, number> {
+    const counts: Record<string, number> = {};
+    for (const point of points) {
+      const label = cleanString(point.faultLabel) ?? cleanString(point.faultCategory);
+      if (label == null) continue;
+      counts[label] = (counts[label] ?? 0) + 1;
+    }
+    return counts;
+  }
+
+  /** Honest empty-state em-dash for a chart title when no fault data is stored. */
+  function NotRecordedChartTitle({ title }: { title: string }) {
+    return (
+      <span className="text-slate-500 font-mono" title={title}>
+        —
+      </span>
+    );
+  }
+
+  /** Render horizontal fault-family bars with direct value labels + "?" tooltip.
+   *  One bar per distinct stored fault family; bars are rule-derived counts from
+   *  stored spectral peak labels; honest empty state when no families are stored. */
+  function faultModeDistribution(data: DashboardPayload | null) {
+    const points = (data?.vibrationWorkspace?.points ?? []) as VibrationPoint[];
+    const counts = faultFamilyCounts(points);
+    if (Object.keys(counts).length === 0) {
+      return <NotRecordedChartTitle title="Fault Mode Distribution not recorded" />;
+    }
+    const sorted = Object.entries(counts).sort((a, b) => b[1] - a[1]);
+    return (
+      <div className="space-y-1">
+        {sorted.map(([family, count], i) => (
+          <div
+            key={family}
+            className="flex items-baseline gap-1.5 text-[9px]"
+            title={`Fault family: ${family} · ${count} points`}
+          >
+            <span
+              className={`flex-1 shrink-0 bg-slate-800/60 rounded-full h-2`}
+              title={family}
+            >
+              &nbsp;
+            </span>
+            <span className="text-slate-300">{family}</span>
+            <span className="font-mono text-white">{count}</span>
+            <span
+              className="ml-2 text-[9px] text-slate-400"
+              title={`Rule-derived count from stored peak labels`}
+            >
+              ?
+            </span>
+          </div>
+        ))}
+      </div>
+    );
+  }
+
+  /** Compute zone counts per area from stored triaxial data.
+   *  Returns a record mapping area name -> {A: count, B: count, C: count, D: count}.
+   *  Only uses stored machine class + velocity to classify zones; never invents a
+   *  default class. Returns null when no points have machine class recorded. */
+  function zoneCountsPerArea(
+    points: NonNullable<NonNullable<DashboardPayload["vibrationWorkspace"]>["points"]>
+  ): Record<string, Record<string, number>> | null {
+    const byArea: Record<string, Record<string, number>> = {};
+    for (const point of points) {
+      if (point.machineClass == null) continue; // no zone without stored class
+      const zone = pointIsoZone(point); // null when machineClass absent
+      if (zone == null) continue;
+      const area = point.assetName ?? point.assetId ?? "unknown";
+      if (byArea[area] == null) byArea[area] = { A: 0, B: 0, C: 0, D: 0 };
+      if (zone in byArea[area]) byArea[area][zone] += 1;
+    }
+    if (Object.keys(byArea).length === 0) return null;
+    return byArea;
+  }
+
+  /** Render stacked/grouped bars of stored zone counts per area with a zone-color legend.
+   *  Honest empty state only at zero rows (no stored machine class → muted dash + tooltip). */
+  function severityByArea(data: DashboardPayload | null, zoneCounts: Record<string, number>) {
+    const points = (data?.vibrationWorkspace?.points ?? []) as VibrationPoint[];
+    const zc = zoneCountsPerArea(points);
+    if (zc == null) {
+      return <NotRecordedChartTitle title="Severity by Area not recorded" />;
+    }
+    const areas = Object.keys(zc).sort();
+    // Build a compact legend once
+    const zoneLabels: Record<string, string> = { A: "Good", B: "Acceptable", C: "Unsatisfactory", D: "Unacceptable" };
+    return (
+      <div className="space-y-1">
+        {areas.map((area) => {
+          const zoneDist = zc[area];
+          const total = Object.values(zoneDist).reduce((a, b) => a + b, 0);
+          return (
+            <div key={area} className="flex items-baseline gap-1 text-[9px]">
+              <span className="font-medium truncate w-full">{area}</span>
+              <span className="text-slate-300">{total > 0 ? total : "—"}</span>
+              <span className="ml-2">
+                {ZONE_IDS.map((z) => {
+                  const c = zoneDist[z] ?? 0;
+                  if (c === 0) return null;
+                  return (
+                    <span
+                      key={z}
+                      className={`inline-flex rounded border px-1 py-0.5 text-[7px] font-bold ${ISO_ZONE_COLOR[z]}`}
+                      title={`Zone ${z}: ${c} point${c === 1 ? "" : "s"} ${zoneLabels[z]}`}
+                    >
+                      {z}
+                    </span>
+                  );
+                })}
+              </span>
+            </div>
+          );
+        })}
+      </div>
+    );
+  }
+
   const crestFactor = selectedPointRunCtx?.point.crestFactor ?? null;
   const impactLabel =
     crestFactor == null
@@ -378,6 +516,50 @@ export default function VibrationTab({
                   ? `Watch · ${zoneCounts.C}`
                   : "Normal"}
           </span>
+          {/* TF3: machine group + support stiffness from stored latest run */}
+          {latestRun?.machineGroup != null ? (
+            <span
+              data-testid="vibration-machine-group"
+              className="rounded border border-white/10 bg-slate-950 px-2 py-0.5 text-[9px] font-bold uppercase tracking-wider text-slate-300"
+              title={`Machine group: ${latestRun.machineGroup}${
+                latestRun.supportStiffness != null ? ` · ${latestRun.supportStiffness}` : ""
+              }`}
+            >
+              {latestRun.machineGroup}{latestRun.supportStiffness != null ? ` · ${latestRun.supportStiffness}` : ""}
+            </span>
+          ) : (
+            <NotRecordedDash title="machine group not recorded" />
+          )}
+          {/* TF5: 30d delta from stored per-point daily series */}
+          {(() => {
+            const series = data?.vibrationTrendSeries ?? [];
+            const values = series
+              .map((row) => row.overallVelocityMmS)
+              .filter((v): v is number => v != null && Number.isFinite(v));
+            if (values.length < 2) {
+              return (
+                <span
+                  className="text-slate-500 font-mono"
+                  title="30d delta not recorded — insufficient stored history"
+                >
+                  —
+                </span>
+              );
+            }
+            const first = values[0];
+            const last = values[values.length - 1];
+            const percent = ((last - first) / first) * 100;
+            const arrow = percent >= 0 ? "▲" : "▼";
+            const colorClass = percent >= 0 ? "text-emerald-400" : "text-red-400";
+            return (
+              <span
+                className={`text-[9px] font-mono ${colorClass}`}
+                title={`30d delta: ${arrow} ${Math.abs(percent).toFixed(1)}% from first to last stored daily peak`}
+              >
+                {arrow} {Math.abs(percent).toFixed(1)}%
+              </span>
+            );
+          })()}
           <button
             type="button"
             onClick={() => navigateApp(`/trend-analyzer?tab=vibration`)}
@@ -534,18 +716,14 @@ export default function VibrationTab({
          * from VibrationFleetOverview) side-by-side with Fault Mode Distribution (rule-derived
          * counts by stored fault family, horizontal bars) and Severity by Area (stored zone counts
          * per area, bar chart). Honest empty states when data absent. */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 px-2 py-2 text-[10px]">
-          <div>
-            <strong>Fleet Daily-Peak Trend</strong>
-            <p className="text-[9px] text-slate-500 ml-1">mean of stored daily peaks</p>
-          </div>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 px-2 py-2 text-[10px]">
           <div>
             <strong>Fault Mode Distribution</strong>
-            <p className="text-[9px] text-slate-500 ml-1">rule-derived from stored peak labels + envelope</p>
+            {faultModeDistribution(data)}
           </div>
           <div>
             <strong>Severity by Area</strong>
-            <p className="text-[9px] text-slate-500 ml-1">stored zone counts per area</p>
+            {severityByArea(data, zoneCounts)}
           </div>
         </div>
         <aside

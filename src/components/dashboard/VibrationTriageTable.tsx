@@ -10,7 +10,7 @@ import {
   pointIsoZone,
   correctiveActionFor
 } from "../../lib/vibration/vibrationWorkspace";
-import { ISO_ZONE_LABELS, type IsoZone } from "../../lib/vibration/isoZone";
+import { ISO_ZONE_LABELS, classifyZone, type IsoZone } from "../../lib/vibration/isoZone";
 
 export interface VibrationTriageTableProps {
   rows: VibrationTriageRow[];
@@ -31,11 +31,25 @@ function ZoneBadge({ zone }: { zone: IsoZone | null }) {
   );
 }
 
+function triaxialZoneClass(
+  point: VibrationPoint,
+  axis: "h" | "v" | "a"
+): IsoZone | null {
+  const samples = point.triaxial30d ?? [];
+  const values = samples.map((sample) => sample[axis]).filter((v): v is number => v != null && Number.isFinite(v));
+  if (values.length === 0 || point.machineClass == null) return null;
+  const axisValue = values[values.length - 1]; // use latest stored value
+  return classifyZone(axisValue, point.machineClass);
+}
+
 function TriaxialSparkline({ point }: { point: VibrationPoint }) {
   const paths = triaxialSparklinePaths(point);
   if (paths.h == null && paths.v == null && paths.a == null) {
     return <span className="text-[9px] text-slate-500">not recorded</span>;
   }
+  const hZone = triaxialZoneClass(point, "h");
+  const vZone = triaxialZoneClass(point, "v");
+  const aZone = triaxialZoneClass(point, "a");
   return (
     <div className="flex items-center gap-1" aria-label="Triaxial 30-day sparkline H/V/A">
       <svg viewBox="0 0 100 30" className="h-6 w-20" fill="none" role="img">
@@ -45,11 +59,50 @@ function TriaxialSparkline({ point }: { point: VibrationPoint }) {
         {paths.a != null && <polyline points={paths.a} stroke="#fbbf24" strokeWidth="1.2" />}
       </svg>
       <span className="text-[8px] font-mono leading-none">
-        <span className="text-cyan-400">H</span>
-        <span className="text-emerald-400">V</span>
-        <span className="text-amber-400">A</span>
+        <span title="H axis">{hZone != null ? "H" : "—"}</span>
+        <span title="V axis">{vZone != null ? "V" : "—"}</span>
+        <span title="A axis">{aZone != null ? "A" : "—"}</span>
         {(paths.h == null || paths.v == null || paths.a == null) && (
           <span className="block text-slate-500">partial</span>
+        )}
+      </span>
+      {/* TF4: per-axis zone chips — tinted by stored per-axis zone, muted dash when absent */}
+      <span className="text-[7px] font-mono">
+        {hZone != null ? (
+          <span
+            className={`inline-flex rounded border px-1 py-0.5 text-[7px] font-bold ${ISO_ZONE_COLOR[hZone]}`}
+            title={`Zone ${hZone}: ${hZone} axis`}
+          >
+            H
+          </span>
+        ) : (
+          <span className="text-slate-500" title="axis zone withheld — machine class not recorded">
+            —
+          </span>
+        )}
+        {vZone != null ? (
+          <span
+            className={`inline-flex rounded border px-1 py-0.5 text-[7px] font-bold ${ISO_ZONE_COLOR[vZone]}`}
+            title={`Zone ${vZone}: ${vZone} axis`}
+          >
+            V
+          </span>
+        ) : (
+          <span className="text-slate-500" title="axis zone withheld — machine class not recorded">
+            —
+          </span>
+        )}
+        {aZone != null ? (
+          <span
+            className={`inline-flex rounded border px-1 py-0.5 text-[7px] font-bold ${ISO_ZONE_COLOR[aZone]}`}
+            title={`Zone ${aZone}: ${aZone} axis`}
+          >
+            A
+          </span>
+        ) : (
+          <span className="text-slate-500" title="axis zone withheld — machine class not recorded">
+            —
+          </span>
         )}
       </span>
     </div>
